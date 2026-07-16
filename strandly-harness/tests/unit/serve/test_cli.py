@@ -248,3 +248,161 @@ def test_brief_invoke(monkeypatch):
     assert "last 24h" in captured["prompt"] and "./briefs" in captured["prompt"]
     assert captured["session_id"].startswith("strandly-brief-")
     assert captured["session_id"][len("strandly-brief-"):].isdigit()
+
+
+def test_learn_dispatches_canonical_workflow(monkeypatch, capsys):
+    import subprocess
+
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured.update(command=command, kwargs=kwargs)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    from strandly_harness.serve.cli.main import main
+
+    assert main(["learn", "https://github.com/strands-agents/devtools/pull/75"]) == 0
+    assert captured["command"] == [
+        "gh",
+        "workflow",
+        "run",
+        "strandly-learn.yml",
+        "--repo",
+        "strands-agents/devtools",
+        "--raw-field",
+        "source_pr=strands-agents/devtools#75",
+    ]
+    assert captured["kwargs"] == {
+        "capture_output": True,
+        "text": True,
+        "check": False,
+    }
+    output = capsys.readouterr().out
+    assert "Dispatched Strandly Learn for strands-agents/devtools#75" in output
+    assert "actions/workflows/strandly-learn.yml" in output
+
+
+def test_learn_reports_missing_github_cli(monkeypatch, capsys):
+    import subprocess
+
+    def missing_gh(*args, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", missing_gh)
+
+    from strandly_harness.serve.cli.main import main
+
+    assert main(["learn", "strands-agents/devtools#75"]) == 1
+    assert "gh auth login" in capsys.readouterr().err
+
+
+def test_internal_learn_execution_flags_parsed(tmp_path):
+    args = build_parser().parse_args(
+        [
+            "learn",
+            "strands-agents/devtools#75",
+            "--execute",
+            "--out",
+            str(tmp_path),
+            "--requested-by",
+            "maintainer",
+            "--hitl",
+        ]
+    )
+    assert args.source_pr == "strands-agents/devtools#75"
+    assert args.execute is True
+    assert args.out == str(tmp_path)
+    assert args.requested_by == "maintainer"
+    assert args.hitl is True
+
+
+def test_learn_collects_then_activates_skill(tmp_path, monkeypatch):
+    import json
+    import os
+
+    import strandly_harness.learning.artifacts as artifacts
+    import strandly_harness.learning.evidence as evidence
+    import strandly_harness.serve.cli.repl as repl
+    from strandly_harness.core.config import Config
+
+    monkeypatch.setattr(
+        Config,
+        "load",
+        classmethod(
+            lambda cls: Config(values={"STRANDLY_GITHUB_TOKEN": "strandly-pat"})
+        ),
+    )
+    monkeypatch.setenv("STRANDLY_GITHUB_TOKEN", "strandly-pat")
+    monkeypatch.setattr(evidence, "GitHubClient", lambda token: object())
+    monkeypatch.setattr(
+        evidence, "verify_github_identity", lambda client: "strandly-the-agent"
+    )
+
+    def fake_collect(source_pr, out_dir, **kwargs):
+        path = __import__("pathlib").Path(out_dir)
+        path.mkdir(parents=True)
+        (path / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "run_id": "learning-run-123",
+                    "source_pr": {
+                        "owner": "strands-agents",
+                        "repo": "devtools",
+                        "number": 75,
+                    },
+                }
+            )
+        )
+        return path / "manifest.json"
+
+    monkeypatch.setattr(evidence, "collect_evidence", fake_collect)
+    monkeypatch.setattr(
+        artifacts,
+        "validate_run",
+        lambda run_dir: {
+            "episode_count": 2,
+            "candidate_learning_count": 2,
+            "final_learning_count": 1,
+            "valid": True,
+        },
+    )
+    captured = {}
+    monkeypatch.setattr(
+        repl,
+        "run_oneshot",
+        lambda config, prompt, session_id, hitl: captured.update(
+            config=config,
+            prompt=prompt,
+            session_id=session_id,
+            hitl=hitl,
+            token_visible_to_agent=os.environ.get("STRANDLY_GITHUB_TOKEN"),
+        ),
+    )
+
+    from strandly_harness.serve.cli.main import main
+
+    assert (
+        main(
+            [
+                "learn",
+                "strands-agents/devtools#75",
+                "--execute",
+                "--out",
+                str(tmp_path / "run"),
+                "--requested-by",
+                "maintainer",
+            ]
+        )
+        == 0
+    )
+    assert 'skill(action="activate", name="learn")' in captured["prompt"]
+    assert str((tmp_path / "run").resolve()) in captured["prompt"]
+    assert "Learn skill directory:" in captured["prompt"]
+    assert "https://github.com" not in captured["prompt"]
+    assert captured["session_id"] == "learning-run-123"
+    assert captured["config"].github_token is None
+    assert captured["config"].use_long_term_memory is False
+    assert captured["token_visible_to_agent"] is None
+    assert os.environ["STRANDLY_GITHUB_TOKEN"] == "strandly-pat"

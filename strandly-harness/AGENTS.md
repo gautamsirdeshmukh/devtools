@@ -17,6 +17,7 @@ uv sync --locked --all-extras         # install EXACTLY the committed uv.lock (c
 pytest                                # full suite (no AWS/network; FakeModel)
 ruff check .                          # lint — the gate
 strandly run "..."                    # one-shot; also: chat | serve {agentcore,mcp} | provision
+strandly learn owner/repo#123         # dispatch reviewer learning to the canonical GitHub Action
 ```
 
 Dependencies are uv-managed: `pyproject.toml` is the single source of truth and `uv.lock` is
@@ -142,6 +143,7 @@ src/strandly_harness/
   plugins/          goal (hardened judge, reads active GOALS.md) · event_context · github_threads/ (plugin = injector hook, fetch = pure enrichment) · system_prompt_skills · agentcore_session
   sandbox/          select.build_sandbox (local|agentcore) · agentcore (Code Interpreter)
   memory/           session (file|agentcore) · knowledge_base (long-term KB) · offload
+  learning/         immutable PR evidence · Episode/Learning models · artifact validation/reporting
   mcp_clients.py    build_mcp_clients (strands-agents always; web-search gated)
   skills/           built-in skill content (SKILL.md + optional GOALS.md) + loader.build_skills_plugin
   serve/            turn.run_turn + cache · cli/ (main, repl) · agentcore_app · mcp_server · deploy · provisioning

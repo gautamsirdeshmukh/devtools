@@ -5,6 +5,7 @@ Local agent:
 - ``chat``                     — interactive REPL (``--agentcore`` streams against the deployed runtime).
 - ``serve {agentcore,mcp}``    — start a serving surface locally.
 - ``brief``                    — produce the team morning brief.
+- ``learn <PR>``               — dispatch the reviewer-learning GitHub Action.
 
 Deployed AgentCore Runtime (the full lifecycle, one CLI):
 - ``provision``                — create the Secrets Manager secret + AgentCore backends.
@@ -22,8 +23,15 @@ work from any directory.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
+
+_LEARN_CONTROL_REPO = "strands-agents/devtools"
+_LEARN_WORKFLOW = "strandly-learn.yml"
+_LEARN_ACTIONS_URL = (
+    f"https://github.com/{_LEARN_CONTROL_REPO}/actions/workflows/{_LEARN_WORKFLOW}"
+)
 
 
 def _quiet_noisy_loggers() -> None:
@@ -119,6 +127,22 @@ def build_parser() -> argparse.ArgumentParser:
         "so each day is a fresh thread but a same-day rerun threads the same conversation.",
     )
 
+    p_learn = sub.add_parser("learn", help="dispatch reviewer learning for a GitHub pull request")
+    p_learn.add_argument(
+        "source_pr",
+        help="GitHub PR URL or owner/repo#number",
+    )
+    p_learn.add_argument("--execute", action="store_true", help=argparse.SUPPRESS)
+    p_learn.add_argument(
+        "--out",
+        help=argparse.SUPPRESS,
+    )
+    p_learn.add_argument(
+        "--requested-by",
+        help=argparse.SUPPRESS,
+    )
+    p_learn.add_argument("--hitl", action="store_true", help=argparse.SUPPRESS)
+
     p_deploy = sub.add_parser(
         "deploy", help="deploy to a hosted AgentCore Runtime (drives the agentcore toolkit)"
     )
@@ -172,6 +196,49 @@ def _parse_env(pairs: list[str]) -> dict[str, str]:
     return out
 
 
+def _dispatch_learning(source_pr: str) -> int:
+    """Dispatch the canonical reviewer-learning workflow through the authenticated GitHub CLI."""
+    import subprocess
+
+    from strandly_harness.learning.evidence import parse_source_pr
+
+    try:
+        owner, repo, number = parse_source_pr(source_pr)
+    except ValueError as exc:
+        print(f"learn: {exc}", file=sys.stderr)
+        return 2
+
+    canonical_source = f"{owner}/{repo}#{number}"
+    command = [
+        "gh",
+        "workflow",
+        "run",
+        _LEARN_WORKFLOW,
+        "--repo",
+        _LEARN_CONTROL_REPO,
+        "--raw-field",
+        f"source_pr={canonical_source}",
+    ]
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        print(
+            "learn: GitHub CLI (`gh`) is required; install it and run `gh auth login`",
+            file=sys.stderr,
+        )
+        return 1
+    if completed.returncode:
+        detail = completed.stderr.strip() or completed.stdout.strip()
+        if not detail:
+            detail = f"gh exited with status {completed.returncode}"
+        print(f"learn: workflow dispatch failed: {detail}", file=sys.stderr)
+        return 1
+
+    print(f"Dispatched Strandly Learn for {canonical_source}.")
+    print(f"Track the run at {_LEARN_ACTIONS_URL}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     _quiet_noisy_loggers()
@@ -210,8 +277,6 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.command in ("invoke", "poll"):
-        import json
-
         from strandly_harness.serve.deploy import resolve_region, resolve_runtime_arn
 
         runtime_arn = resolve_runtime_arn(args.runtime_arn)
@@ -251,9 +316,155 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, indent=2))
         return 0 if result.get("status") != "error" else 1
 
+    if args.command == "learn" and not args.execute:
+        return _dispatch_learning(args.source_pr)
+
     from strandly_harness.core.config import Config
 
     config = Config.load()
+
+    if args.command == "learn":
+        import os
+        from datetime import datetime, timezone
+        from pathlib import Path
+
+        from strandly_harness.learning.artifacts import (
+            ArtifactValidationError,
+            validate_evidence,
+            validate_run,
+        )
+        from strandly_harness.learning.evidence import (
+            GitHubApiError,
+            GitHubClient,
+            collect_evidence,
+            parse_source_pr,
+            verify_github_identity,
+        )
+        from strandly_harness.skills.loader import builtin_skills_dir
+
+        try:
+            owner, repo, number = parse_source_pr(args.source_pr)
+        except ValueError as exc:
+            print(f"learn: {exc}", file=sys.stderr)
+            return 2
+        token = config.github_token
+        if not token:
+            print(
+                "learn: STRANDLY_GITHUB_TOKEN is required and must belong to "
+                "strandly-the-agent",
+                file=sys.stderr,
+            )
+            return 1
+        requested_by = (
+            args.requested_by
+            or os.environ.get("GITHUB_ACTOR")
+            or os.environ.get("USER")
+            or "unknown"
+        )
+        suffix = os.environ.get("GITHUB_RUN_ID") or datetime.now(timezone.utc).strftime(
+            "%Y%m%d%H%M%S"
+        )
+        run_dir = (
+            Path(args.out)
+            if args.out
+            else Path(".strandly")
+            / "learning-runs"
+            / f"{owner}-{repo}-{number}-{suffix}"
+        ).resolve()
+        manifest_path = run_dir / "manifest.json"
+        client = GitHubClient(token)
+        try:
+            login = verify_github_identity(client)
+            if manifest_path.is_file():
+                validate_evidence(run_dir)
+                manifest = json.loads(manifest_path.read_text())
+                source = manifest.get("source_pr") or {}
+                frozen_source = (
+                    source.get("owner"),
+                    source.get("repo"),
+                    source.get("number"),
+                )
+                if frozen_source != (owner, repo, number):
+                    raise ArtifactValidationError(
+                        f"{run_dir} belongs to {frozen_source}, not {(owner, repo, number)}"
+                    )
+                if str(manifest.get("authenticated_as") or "").lower() != login.lower():
+                    raise ArtifactValidationError(
+                        f"{run_dir} was not collected as the verified identity {login}"
+                    )
+            else:
+                if run_dir.exists() and any(run_dir.iterdir()):
+                    raise ArtifactValidationError(
+                        f"refusing to collect into non-empty directory without a manifest: {run_dir}"
+                    )
+                collect_evidence(
+                    args.source_pr,
+                    run_dir,
+                    token=token,
+                    requested_by=requested_by,
+                    authenticated_as=login,
+                    client=client,
+                )
+        except (ArtifactValidationError, GitHubApiError, OSError, ValueError) as exc:
+            print(f"learn: evidence collection failed: {exc}", file=sys.stderr)
+            return 1
+
+        from strandly_harness.serve.cli.repl import run_oneshot
+
+        skills_dir = builtin_skills_dir()
+        reviewer_skill = (skills_dir / "code-review").resolve()
+        learn_skill = (skills_dir / "learn").resolve()
+        prompt = (
+            'skill(action="activate", name="learn")\n\n'
+            f"Execute the reviewer-learning pipeline for the already-frozen PR "
+            f"{owner}/{repo}#{number}.\n"
+            f"Run directory: {run_dir}\n"
+            f"Learn skill directory: {learn_skill}\n"
+            f"Current code-review skill directory: {reviewer_skill}\n"
+            f"Authenticated GitHub identity: {login}\n"
+            "Use only the frozen evidence in the run directory. Do not fetch live PR context."
+        )
+        run_id = json.loads(manifest_path.read_text()).get(
+            "run_id", f"strandly-learn-{number}"
+        )
+        # Collection needs the Strandly PAT; analysis must not. Remove every GitHub-capable,
+        # remote-sandbox, session, and long-term-memory gate before exposing bash to the agents.
+        # This also guarantees that run artifacts stay on the local Actions runner.
+        disabled = {
+            "AGENTCORE_CODE_INTERPRETER_ID",
+            "AGENTCORE_MEMORY_ID",
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "PAT_TOKEN",
+            "STRANDLY_AUDIT_TOKEN",
+            "STRANDLY_GITHUB_TOKEN",
+            "STRANDLY_KB_DATA_SOURCE_ID",
+            "STRANDLY_KB_ID",
+            "STRANDLY_NOTIFICATIONS_TOKEN",
+            "STRANDLY_SEARCH_MCP_TOKEN",
+            "STRANDLY_SEARCH_MCP_URL",
+        }
+        analysis_config = Config(
+            values={key: value for key, value in config.values.items() if key not in disabled}
+        )
+        saved_env = {key: os.environ[key] for key in disabled if key in os.environ}
+        for key in disabled:
+            os.environ.pop(key, None)
+        try:
+            run_oneshot(analysis_config, prompt, session_id=str(run_id), hitl=args.hitl)
+        finally:
+            os.environ.update(saved_env)
+        try:
+            result = validate_run(run_dir)
+        except ArtifactValidationError as exc:
+            print(f"learn: analysis did not produce a valid run: {exc}", file=sys.stderr)
+            return 1
+        print(
+            "learn: complete "
+            f"({result['episode_count']} episodes, "
+            f"{result['final_learning_count']} final learnings) -> {run_dir}"
+        )
+        return 0
 
     if args.command == "port":
         from strandly_harness.serve.cli.repl import run_oneshot

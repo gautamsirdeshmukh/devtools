@@ -92,6 +92,19 @@ async def test_critic_gets_actor_tools_sandbox_and_skills(patch_critic):
 async def test_pass_and_bypass_map_to_passed(patch_critic):
     outcome, _ = await _run(CriticEvaluation(verdict="PASS", reason="verified"))
     assert outcome.passed is True
+
+
+@pytest.mark.asyncio
+async def test_verification_required_skill_rejects_bypass(patch_critic, monkeypatch):
+    import strandly_harness.plugins.goal as goal
+
+    monkeypatch.setattr(goal, "_verification_required", lambda agent: True)
+    outcome, _ = await _run(
+        CriticEvaluation(verdict="BYPASS", reason="looks like a proposal")
+    )
+    assert outcome.passed is False
+    assert "VERIFICATION_REQUIRED" in outcome.feedback
+    monkeypatch.setattr(goal, "_verification_required", lambda agent: False)
     outcome, _ = await _run(CriticEvaluation(verdict="BYPASS", reason="just a question"))
     assert outcome.passed is True
 
@@ -192,4 +205,3 @@ def test_active_skill_goals_section_safe_without_state():
         pass
 
     assert _active_skill_goals_section(_Bare()) == ""
-

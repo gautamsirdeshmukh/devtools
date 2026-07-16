@@ -20,7 +20,7 @@ hand-mirrored into [`stacks/common.py`](./stacks/common.py) and guarded against 
 | `Strandly-Ingress-<env>` | `@mention` poller Lambda + EventBridge schedule | only synthesized when `-c runtime_arn=…` is given; imports the dedup table |
 | `Strandly-Scheduler-<env>` | one generic invoker Lambda + one EventBridge schedule per job in `scheduled/jobs.py` | only synthesized when `-c runtime_arn=…` is given; reuses the poller Lambda asset. See [docs/scheduled.md](../docs/scheduled.md) |
 | `Strandly-RuntimeIam-<env>` | supplemental data-plane policy on the toolkit-created runtime exec role | only synthesized when `-c exec_role_name=…` is given |
-| `Strandly-Oidc-<env>` | GitHub OIDC provider + a privileged **deploy** role and a minimal **invoke** role | role ARNs are stack outputs → set as repo secrets; replaces `setup-aws-oidc.sh`. See [docs/oidc.md](../docs/oidc.md) |
+| `Strandly-Oidc-<env>` | GitHub OIDC provider + scoped **deploy** and **invoke** roles | role ARNs are stack outputs → set as repo secrets; replaces `setup-aws-oidc.sh`. See [docs/oidc.md](../docs/oidc.md) |
 
 ## Deploy order
 
@@ -72,7 +72,7 @@ infra/scripts/build-poller-package.sh --local infra/build/poller
 | `poller_asset` | `infra/build/poller` | Ingress + Scheduler — the built Lambda asset dir |
 | `exec_role_name` | — | **gates** RuntimeIam synthesis; the toolkit-created exec role |
 | `kb_id` / `run_ledger_table` | — | RuntimeIam — scopes the data-plane grants |
-| `github_repo` | `mkmeral/strandly-harness` | Oidc — the `owner/repo` the trust policies pin to |
+| `github_repo` | `strands-agents/devtools` | Oidc — the `owner/repo` the trust policies pin to |
 | `deploy_subjects` / `invoke_subjects` | main (+ `production` for deploy) | Oidc — comma-separated `sub` claim patterns the roles trust |
 | `oidc_provider_arn` | — | Oidc — import an existing account-global provider instead of creating one |
 | `deploy_policy` | `scoped` | Oidc — `admin` swaps the curated deploy policy for `AdministratorAccess` |

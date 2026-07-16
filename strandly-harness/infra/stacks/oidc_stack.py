@@ -1,11 +1,11 @@
-"""OidcStack — GitHub Actions OIDC federation for deploying *and* invoking the agent.
+"""OidcStack — GitHub Actions OIDC federation for deploying and invoking Strandly.
 
 This replaces the imperative ``setup-aws-oidc.sh`` (create the OIDC provider + one all-powerful role
 with the AWS CLI) with a declarative, reviewable CDK stack. It stands up the GitHub OIDC identity
 provider and **two purpose-scoped roles**, and emits their ARNs as stack outputs you paste into the
 repo's GitHub secrets — no static AWS keys anywhere.
 
-Two roles, not one, because deploying and invoking the agent are different blast radii:
+Two roles, not one, because deployment and runtime invocation have different blast radii:
 
 - **Deploy role** (``<name>-<env>-gha-deploy``) — privileged. It runs ``strandly deploy`` (the
   bedrock-agentcore toolkit's cloud build → ECR → CreateAgentRuntime) and ``cdk deploy`` of every
@@ -17,6 +17,9 @@ Two roles, not one, because deploying and invoking the agent are different blast
   runtime when its ARN is known. A workflow that merely *talks to* the agent never gets the keys to
   *redeploy* it.
 
+Reviewer learning reuses the organization's existing ``AWS_ROLE_ARN`` and applies a Bedrock-only
+inline session policy, matching the existing Strands command and issue-labeler actions.
+
 Easier-devx knobs (the issue asked to "consider alternatives for easier devx"):
 
 - The OIDC provider is an **account-global singleton** — a second env (or a sibling repo) trying to
@@ -24,7 +27,7 @@ Easier-devx knobs (the issue asked to "consider alternatives for easier devx"):
   the existing one instead of creating it; the roles attach to it either way.
 - Everything else is a context knob with a sensible default: ``-c github_repo=`` (defaults to
   ``strands-agents/devtools``), ``-c deploy_subjects=`` / ``-c invoke_subjects=`` (comma-separated
-  ``sub`` claim patterns), ``-c runtime_arn=`` / ``-c memory_id=`` to scope the invoke role,
+  ``sub`` claim patterns), ``-c runtime_arn=`` / ``-c memory_id=`` to scope the invoke role, and
   ``-c deploy_policy=admin`` to swap the curated deploy policy for ``AdministratorAccess``.
 
 This stack is **always synthesized** (it has working defaults), but it owns no app state, so deploy

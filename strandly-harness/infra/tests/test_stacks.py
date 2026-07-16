@@ -596,12 +596,15 @@ def _policy_doc_with_sid(t: Template, sid: str) -> str:
 def test_oidc_creates_provider_and_two_roles():
     t = _oidc()
     t.resource_count_is("Custom::AWSCDKOpenIdConnectProvider", 1)
-    # Our two named roles (a third, unnamed role belongs to the provider's CR handler).
+    # Our two named roles (another unnamed role belongs to the provider's CR handler).
     role_names = {
         v["Properties"].get("RoleName")
         for v in t.find_resources("AWS::IAM::Role").values()
     }
-    assert {"strandly-dev-gha-deploy", "strandly-dev-gha-invoke"} <= role_names
+    assert {
+        "strandly-dev-gha-deploy",
+        "strandly-dev-gha-invoke",
+    } <= role_names
 
 
 def test_oidc_imports_provider_when_arn_given():
@@ -614,7 +617,10 @@ def test_oidc_imports_provider_when_arn_given():
         v["Properties"].get("RoleName")
         for v in t.find_resources("AWS::IAM::Role").values()
     }
-    assert {"strandly-dev-gha-deploy", "strandly-dev-gha-invoke"} <= role_names
+    assert {
+        "strandly-dev-gha-deploy",
+        "strandly-dev-gha-invoke",
+    } <= role_names
 
 
 def test_oidc_deploy_role_trust_locked_to_protected_refs_by_default():

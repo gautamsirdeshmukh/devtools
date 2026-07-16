@@ -21,9 +21,9 @@ One app, env-parameterized (``-c env=dev|prod``), stands up every AWS backend th
   ``-c alarm_email=…``. No fabricated token-derived dollar metric.
 - **Audit** (#356) — the independent, out-of-band GitHub write-audit Lambda + schedule + SNS;
   gated on ``-c audit_allowed_owners=…`` (the stack rejects an empty allow-list).
-- **Oidc** — GitHub Actions OIDC provider + two roles: a privileged *deploy* role (locked to the
-  repo's protected refs) and a minimal *invoke* role (``InvokeAgentRuntime`` + poll). Role ARNs are
-  stack outputs you set as repo secrets — replaces the imperative ``setup-aws-oidc.sh``.
+- **Oidc** — GitHub Actions OIDC provider + two roles: privileged *deploy* and minimal *invoke*
+  (``InvokeAgentRuntime`` + poll). Role ARNs are stack outputs you set as repo secrets — replaces
+  the imperative ``setup-aws-oidc.sh``.
 
 Deploy order: ``cdk deploy '*-Backend-*' '*-Data-*'`` → ``strandly deploy`` (toolkit) →
 ``cdk deploy`` the rest with the resolved runtime ARN / exec role name in context.
@@ -90,9 +90,9 @@ extra_secrets: dict[str, str] = {}
 if ctx("github_token"):
     extra_secrets["STRANDLY_GITHUB_TOKEN"] = ctx("github_token")  # type: ignore[assignment]
 
-# OIDC federation for GitHub Actions: a privileged deploy role (locked to protected refs) + a
-# minimal invoke role. Account-global provider — pass `-c oidc_provider_arn=…` to reuse an existing
-# one (e.g. a second env). Has working defaults, so it's always synthesized; deploy it on its own.
+# OIDC federation for GitHub Actions: privileged deploy and minimal runtime invoke roles.
+# Account-global provider — pass `-c oidc_provider_arn=…` to reuse an existing one (e.g. a second
+# env). Has working defaults, so it's always synthesized.
 OidcStack(
     app,
     naming.stack("Oidc"),

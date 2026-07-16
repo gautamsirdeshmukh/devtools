@@ -84,6 +84,9 @@ proposal — anything whose answer IS the deliverable, with no external state to
 actor produced a substantive, on-topic response, return BYPASS immediately. Do not manufacture
 gaps. (But if such a task produced an EMPTY/errored response, that's a RETRY — the reply that was
 the deliverable never came.)
+Exception: if an active skill goal contains `VERIFICATION_REQUIRED`, the task has declared
+verifiable external artifacts. You MUST inspect them with tools and return PASS or RETRY, never
+BYPASS.
 
 ## 2. Verify claims with tools — do not trust the transcript
 For a verifiable goal, enumerate every concrete ask, map each to the actor's claim, then CHECK it:
@@ -165,6 +168,19 @@ def _active_skill_goals_section(agent: Agent) -> str:
     return "\n\n".join(blocks)
 
 
+def _verification_required(agent: Agent) -> bool:
+    """Whether any active skill explicitly forbids the conversational BYPASS path."""
+    try:
+        from strandly_harness.plugins.system_prompt_skills import active_skill_goals
+
+        return any(
+            "VERIFICATION_REQUIRED" in text
+            for text in active_skill_goals(agent).values()
+        )
+    except Exception:  # noqa: BLE001 - absence of skill state keeps the default critic behavior
+        return False
+
+
 def _build_critic_prompt(goal: str, agent: Agent) -> str:
     """Assemble the critic's input: goal + actor's contract/skills + active skill goals + transcript."""
     from strands.vended_plugins.goal.judge import build_judge_prompt
@@ -216,6 +232,13 @@ def _make_critic_validator(goal: str) -> Any:
             logger.warning("critic produced no structured verdict; accepting")
             return ValidationOutcome(passed=True)
 
+        if verdict.verdict == "BYPASS" and _verification_required(agent):
+            feedback = (
+                "The active skill declares VERIFICATION_REQUIRED. Inspect its external artifacts "
+                "with tools and satisfy every active-skill goal before finishing."
+            )
+            logger.info("critic rejected BYPASS for a verification-required skill")
+            return ValidationOutcome(passed=False, feedback=feedback)
         if verdict.verdict in ("BYPASS", "PASS"):
             logger.info("critic %s — %s", verdict.verdict, verdict.reason)
             return ValidationOutcome(passed=True)

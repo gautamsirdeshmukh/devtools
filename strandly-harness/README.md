@@ -33,7 +33,11 @@ With no other configuration Strandly runs fully locally — a local sandbox, a f
 strandly run "explain what this repo does"        # one-shot, streams to the terminal
 strandly chat                                     # interactive REPL (Ctrl-D to exit)
 strandly run --hitl "delete the stale branches"   # approve/interrupt each tool call
+strandly learn owner/repo#123                     # dispatch reviewer learning to GitHub Actions
 ```
+
+`strandly learn` uses your existing GitHub CLI login (`gh auth login`) to request the run. The
+Action itself collects evidence as `strandly-the-agent` using the repository secret.
 
 Serve the same agent other ways:
 
@@ -73,10 +77,11 @@ eval "$(strandly provision --name strandly --region us-west-2)"
 
 The CDK app under [`infra/`](./infra/) provisions the full deployed footprint (data, backend, ingress, monitoring, dashboard, OIDC federation for GitHub Actions).
 
-Two repo workflows drive the deployed agent keylessly via that OIDC federation (see [`.github/workflows/`](../.github/workflows/)):
+Three repo workflows use that OIDC federation (see [`.github/workflows/`](../.github/workflows/)):
 
 - **`strandly-deploy.yml`** — provisions + deploys the AgentCore runtime when `strandly-harness/` changes on `main` (and on manual dispatch), using the privileged *deploy* role.
 - **`strandly-invoke.yml`** — invokes the *deployed* runtime with a prompt (manual dispatch, reusable `workflow_call`, or a maintainer `@strandly` mention on an issue/PR), using the minimal *invoke* role that can never redeploy.
+- **`strandly-learn.yml`** — freezes a PR and runs the reviewer-learning pipeline locally on the Actions runner, constraining the existing `AWS_ROLE_ARN` to Bedrock model invocation and using the `strandly-the-agent` PAT for evidence collection. Start it manually with a PR URL or comment exactly `/strandly learn` on a PR as an OWNER, MEMBER, or COLLABORATOR. It uploads immutable evidence, Episodes, curated Learnings, and a run report.
 
 ## Package Layout
 
