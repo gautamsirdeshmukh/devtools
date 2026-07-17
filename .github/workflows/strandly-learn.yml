@@ -1,0 +1,130 @@
+# Canonical reviewer-learning run. Manual dispatch, the CLI, and `/strandly learn` execute here;
+# future mention and autonomous ingresses must dispatch this workflow too so evidence, identity,
+# history, and artifacts stay in one Actions ledger.
+name: Strandly Learn
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_pr:
+        description: "GitHub pull request URL or owner/repo#number"
+        required: true
+        type: string
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: strandly-learn-${{ inputs.source_pr || format('{0}#{1}', github.repository, github.event.issue.number) }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  learn:
+    name: freeze + analyze + curate
+    # Slash ingress is deliberately exact, PR-only, and maintainer-gated. `issue_comment` runs the
+    # default-branch workflow, so its OIDC role and repo secrets remain available for fork PRs too.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request != null &&
+       github.event.comment.body == '/strandly learn' &&
+       github.event.comment.user.type != 'Bot' &&
+       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      AWS_REGION: ${{ secrets.AWS_REGION || 'us-west-2' }}
+      SOURCE_PR: ${{ inputs.source_pr || format('{0}#{1}', github.repository, github.event.issue.number) }}
+      REQUESTED_BY: ${{ github.event.comment.user.login || github.actor }}
+      RUN_DIR: ${{ github.workspace }}/learning-artifacts/${{ github.run_id }}
+    defaults:
+      run:
+        working-directory: strandly-harness
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@f98e06938123ccabd21905ea5d0069192241f9f1 # v8.3.1
+
+      - name: Assume the existing model role
+        uses: aws-actions/configure-aws-credentials@254c19bd240aabef8777f48595e9d2d7b972184b # v6.2.1
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-session-name: StrandlyLearn-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+          inline-session-policy: >-
+            {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "bedrock:InvokeModel",
+                    "bedrock:InvokeModelWithResponseStream"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+
+      - name: Install Strandly from the lock
+        run: uv sync --locked
+
+      - name: Verify the Strandly GitHub identity
+        env:
+          STRANDLY_GITHUB_TOKEN: ${{ secrets.STRANDLY_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$STRANDLY_GITHUB_TOKEN" || {
+            echo "::error::STRANDLY_GITHUB_TOKEN is not configured"
+            exit 1
+          }
+          LOGIN="$(curl --fail --silent --show-error \
+            --header "Authorization: Bearer $STRANDLY_GITHUB_TOKEN" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/user | python -c 'import json,sys; print(json.load(sys.stdin).get("login", ""))')"
+          test "$LOGIN" = "strandly-the-agent" || {
+            echo "::error::configured PAT belongs to '$LOGIN', expected 'strandly-the-agent'"
+            exit 1
+          }
+
+      - name: Run the reviewer-learning pipeline
+        # Scope the PAT only to collection. The CLI removes it before any evidence reaches an agent.
+        env:
+          STRANDLY_GITHUB_TOKEN: ${{ secrets.STRANDLY_GITHUB_TOKEN }}
+        run: >-
+          uv run --no-sync strandly learn "$SOURCE_PR"
+          --execute
+          --out "$RUN_DIR"
+          --requested-by "$REQUESTED_BY"
+
+      - name: Publish the run summary
+        if: always()
+        run: |
+          if [ -f "$RUN_DIR/report.md" ]; then
+            cat "$RUN_DIR/report.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "## Strandly Learn"
+              echo ""
+              echo "The run did not produce a final report. Inspect the uploaded partial artifacts."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload immutable evidence and learning artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: strandly-learning-${{ github.run_id }}
+          path: ${{ env.RUN_DIR }}
+          if-no-files-found: warn
+          retention-days: 90
