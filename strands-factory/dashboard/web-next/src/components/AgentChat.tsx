@@ -33,9 +33,14 @@
  * are memoized so a streaming turn re-renders only its own bubble, never every old Markdown one.
  *
  * Presentation (this file's JSX + AgentChat.module.css) is separate from the protocol above: the
- * driver, `applyEvent`, captions and cancel are untouched by layout changes.
- * `layout="fill"` makes the panel take its parent's height (the immersive /strandly/:id column);
- * the default `panel` layout keeps a fixed-height embed for issue/PR pages.
+ * driver, `applyEvent`, captions and cancel are untouched by layout changes. Strandly's replies
+ * are plain text beside the frog (in the color of the personality that wrote them), yours are
+ * green bubbles, tool calls are quiet one-line rows, and a reply that links a PR or issue gets a
+ * card under it. `layout="fill"` takes the parent's height (the chat page); the default `panel`
+ * layout keeps a fixed-height embed for issue/PR pages.
+ *
+ * Every send carries the `personality` prop; switching it shows "Switched to …" in the
+ * transcript, before the first message the new voice answers.
  */
 import {
   forwardRef,
@@ -49,16 +54,17 @@ import {
   useState,
   type ClipboardEvent,
   type DragEvent,
-  type KeyboardEvent,
+  type ReactNode,
 } from "react";
-import { ActionIcon, Alert, Badge, Loader, Text, Textarea, Tooltip, UnstyledButton } from "@mantine/core";
 import {
+  IconAlertCircle,
   IconArrowDown,
   IconArrowUp,
+  IconCheck,
   IconChevronDown,
   IconChevronRight,
-  IconPaperclip,
-  IconPlayerStopFilled,
+  IconMinus,
+  IconX,
 } from "@tabler/icons-react";
 import type {
   ChatAttachment,
@@ -73,7 +79,9 @@ import type {
 import { useApi } from "../api/ApiContext";
 import { ApiError, CursorExpiredError } from "../api/errors";
 import { useUser } from "../auth/auth";
-import { relTime } from "../lib/format";
+import { DEFAULT_PERSONALITY, Frog, personality, personalityForTurn, type PersonalityId } from "../ui";
+import { itemKey, linkedItems, type LinkedItem } from "../features/chat/items";
+import { ItemCard } from "../features/chat/ItemCard";
 import { getUserContext } from "../lib/userContext";
 import { readyToSend } from "../lib/attachments";
 import { useAttachments } from "../lib/useAttachments";
@@ -86,8 +94,9 @@ import {
   selectionForTurn,
   type ModelSelection,
 } from "../lib/modelChoice";
+import { Composer } from "./AgentChatComposer";
 import { Markdown } from "./Markdown";
-import { ModelPicker, RunModels } from "./ModelPicker";
+import { ModelPicker } from "./ModelPicker";
 import {
   applyEvent,
   emptyTurn,
@@ -101,6 +110,7 @@ import {
   anchoredScrollTop,
   clipDetail,
   contextLabel,
+  dayBreaks,
   foldToolTurns,
   groupBlocks,
   HISTORY_PAGE_SIZE,
@@ -113,9 +123,11 @@ import {
   nextPinState,
   prependPage,
   previewInput,
+  replyPersonalities,
   type ActivityRow,
   type ToolRow,
 } from "./chatView";
+import { activitySummary, FOLD_STEPS } from "./chatView";
 import { toolView } from "./tools/registry";
 import classes from "./AgentChat.module.css";
 
@@ -138,8 +150,9 @@ const MALFORMED_NOTE = "The runtime sent a response this page can't read. Refres
 const COLD_START_ATTACH_INTERVAL_MS = 5000;
 const COLD_START_ATTACH_TRIES = 36;
 
-const JOIN_NOTE = "joined this answer in progress — earlier parts of the turn are in the transcript above";
+const JOIN_NOTE = "joined this answer in progress; earlier parts of the turn are in the transcript above";
 const STOPPED_NOTE = "stopped before it finished";
+const WORKING = "Working…";
 
 export interface AgentChatProps {
   sessionId: string;
@@ -166,6 +179,12 @@ export interface AgentChatProps {
   initialMessage?: string;
   /** Fires when a run starts/stops streaming into the panel (the page header's Stop button reads it). */
   onBusyChange?: (busy: boolean) => void;
+  /** The preset personality the next message goes out with (the default voice when omitted). */
+  personality?: PersonalityId;
+  /** Opens a PR or issue a reply links to (the page's side panel); without it a card opens the item's page. */
+  onOpenItem?: (item: LinkedItem) => void;
+  /** The item the side panel shows (`itemKey`), marked on its card. */
+  openItemKey?: string | null;
 }
 
 /** What the surrounding page can drive imperatively. */
@@ -174,6 +193,8 @@ export interface AgentChatHandle {
   stop: () => Promise<void>;
   /** Focus the composer. */
   focus: () => void;
+  /** The user picked another personality: mark the switch where the next message goes out. */
+  noteSwitch: (next: PersonalityId) => void;
 }
 
 /** A run the panel will stream: which task, and HOW to attach to it. */
@@ -200,7 +221,18 @@ const freshPanelState = (): PanelState => ({
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function AgentChat(
-  { sessionId, contextHint, layout = "panel", height = 340, invocationContext, initialMessage, onBusyChange },
+  {
+    sessionId,
+    contextHint,
+    layout = "panel",
+    height = 340,
+    invocationContext,
+    initialMessage,
+    onBusyChange,
+    personality: persona = DEFAULT_PERSONALITY,
+    onOpenItem,
+    openItemKey,
+  },
   ref,
 ) {
   const api = useApi();
@@ -260,6 +292,28 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
   const initialRef = useRef(initialMessage);
   initialRef.current = initialMessage;
   const initialSentFor = useRef<string | null>(null);
+
+  // Personality: read at send time (the first message is sent from an effect). `applied` is the
+  // voice the last message went out with; a switch away from it waits in `pendingSwitch` and is
+  // pinned (as a marker) to the next message sent. `sentPersona` remembers each send's voice so
+  // its streamed reply keeps that frog color after a later switch.
+  const personaRef = useRef(persona);
+  personaRef.current = persona;
+  const appliedPersona = useRef(persona);
+  const [pendingSwitch, setPendingSwitch] = useState<PersonalityId | null>(null);
+  const pendingRef = useRef(pendingSwitch);
+  pendingRef.current = pendingSwitch;
+  const [switchMarks, setSwitchMarks] = useState<ReadonlyMap<number, PersonalityId>>(new Map());
+  const sentPersona = useRef(new Map<number, PersonalityId>());
+  const countRef = useRef(0);
+  countRef.current = messages.length;
+  // The voice the chat had before any switch: stored replies no run explains keep it.
+  const [openedPersona, setOpenedPersona] = useState(persona);
+  const switchedRef = useRef(false);
+  useEffect(() => {
+    if (pendingRef.current === null) appliedPersona.current = persona;
+    if (!switchedRef.current) setOpenedPersona(persona);
+  }, [persona]);
 
   // --- Auto-scroll: follow new content while the reader is at the bottom; otherwise offer a pill.
   const [pin, setPin] = useState({ pinned: true, unseen: false });
@@ -337,6 +391,19 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
     () => ({
       stop: () => stop(),
       focus: () => textareaRef.current?.focus(),
+      noteSwitch: (next: PersonalityId) => {
+        // An empty chat has nothing to mark the switch against.
+        if (countRef.current === 0) {
+          appliedPersona.current = next;
+          pendingRef.current = null;
+          setPendingSwitch(null);
+          return;
+        }
+        const pending = next === appliedPersona.current ? null : next;
+        if (pending) switchedRef.current = true;
+        pendingRef.current = pending;
+        setPendingSwitch(pending);
+      },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sessionId],
@@ -363,6 +430,13 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
     setOlderError(null);
     anchorRef.current = null;
     setPin({ pinned: true, unseen: false });
+    pendingRef.current = null;
+    setPendingSwitch(null);
+    setSwitchMarks(new Map());
+    sentPersona.current = new Map();
+    appliedPersona.current = personaRef.current;
+    switchedRef.current = false;
+    setOpenedPersona(personaRef.current);
     // The newest page only (HISTORY_PAGE_SIZE). Older history is walked back on demand — see
     // loadOlder — so a long-lived session never ships (or renders) its whole transcript.
     api
@@ -376,7 +450,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
           setHistory({ nextCursor: snap.nextCursor ?? null, boundary: snap.historyBoundary ?? null });
           setRuns(snap.runs ?? []);
           if (snap.activeTaskId && genRef.current === gen) {
-            setStatus("A run is already in progress on this session — attaching…");
+            setStatus("A run is in progress on this session, attaching…");
             watchTask(snap.activeTaskId, { tail: true });
             void drive(gen);
           }
@@ -430,7 +504,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
       if (genRef.current !== gen) return;
       const expired = e instanceof CursorExpiredError;
       setOlderError({
-        message: expired ? "History changed — reload" : "Couldn't load older messages: " + (e instanceof Error ? e.message : String(e)),
+        message: expired ? "History changed. Reload to see it." : "Couldn't load older messages: " + (e instanceof Error ? e.message : String(e)),
         expired,
       });
     } finally {
@@ -583,7 +657,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
         reuseTurn = true;
         applyEvent(live, ev);
         upsertLive(streamingMsg());
-        say("Transient error — retrying…");
+        say("Hit a transient error, retrying…");
         return;
       }
       applyEvent(live, ev);
@@ -669,12 +743,12 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
       } else {
         unknownStreak = 0;
       }
-      say(phase ?? `Agent is working — streaming live (${stStatus || "running"})…`);
+      say(phase ?? WORKING);
     }
     closeLive(
       live.text
         ? turnToMessage(live)
-        : turnToMessage(live, { text: "Still working — check back shortly; the run continues on the runtime." }),
+        : turnToMessage(live, { text: "Still working. Check back shortly; the run continues on the runtime." }),
     );
   }
   // Sending is never gated on `busy`: a message sent mid-run supersedes the running turn, and the
@@ -693,6 +767,16 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
     const st = stateRef.current;
     const midRun = st.driving && st.driverGen === gen;
     const id = ++msgIdRef.current;
+    const voice = personaRef.current;
+    sentPersona.current.set(id, voice);
+    const pending = pendingRef.current;
+    if (pending) {
+      setSwitchMarks((prev) => new Map(prev).set(id, pending));
+      pendingRef.current = null;
+      setPendingSwitch(null);
+    }
+    appliedPersona.current = voice;
+    const preset = personalityForTurn(voice);
     setPin({ pinned: true, unseen: false }); // your own message always scrolls into view
     setMessages((prev) => [
       ...prev,
@@ -700,7 +784,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
         role: "user",
         text,
         id,
-        note: midRun ? "sending — this replaces the turn in progress…" : "sending…",
+        note: midRun ? "sending; this replaces the turn in progress…" : "sending…",
         ...(attachments.length ? { attachments } : {}),
       },
     ]);
@@ -720,6 +804,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
         triggerSource: "portal:chat",
         invocationContext: context,
         ...selectionForTurn(selection),
+        ...(preset ? { personality: preset } : {}),
         ...(attachments.length ? { attachments } : {}),
       });
     } catch (e) {
@@ -730,8 +815,8 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
       noteFor(
         id,
         detail.includes("503")
-          ? "not sent — chat isn't enabled on this deployment (no runtime configured)"
-          : "not sent — " + (refusal ?? detail),
+          ? "not sent: chat isn't enabled on this deployment (no runtime configured)"
+          : "not sent: " + (refusal ?? detail),
         true,
       );
       return;
@@ -745,20 +830,26 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
       // The message reached the runtime but its session is cold-starting (a Runtime instance boots
       // in ~1 min, longer than the API's 30 s): the run WILL start. Don't call it "not sent" (that
       // invites a resend = a duplicate run) — wait for the run to appear on the session and attach.
-      noteFor(id, "sent — the agent is starting up (about a minute); its reply will appear here");
+      noteFor(id, "sent; Strandly is starting up (about a minute) and its reply will appear here");
       void attachWhenStarted(gen);
       return;
     }
     const taskId = launch.taskId;
     if (!taskId || launch.status === "rejected") {
-      noteFor(id, "not sent — " + (launch.reason || launch.error || "the runtime returned no task id"), true);
+      noteFor(id, "not sent: " + (launch.reason || launch.error || "the runtime returned no task id"), true);
       return;
     }
     noteFor(id, undefined);
     // The model this turn asked for; a default turn's model is known once the ledger records it.
     setRuns((prev) => [
       ...prev,
-      { taskId, startedAt: new Date().toISOString(), status: "running", ...selectionForTurn(selection) },
+      {
+        taskId,
+        startedAt: new Date().toISOString(),
+        status: "running",
+        ...selectionForTurn(selection),
+        ...(preset ? { personality: preset } : {}),
+      },
     ]);
     // The run answering this message is new, so it streams from its first event.
     watchTask(taskId);
@@ -788,7 +879,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
     setStatus("Stopping…");
     try {
       const res = await api.cancelChat(sessionId);
-      setStatus(res.status === "cancelled" ? "Stop requested — wrapping up…" : "Nothing is running.");
+      setStatus(res.status === "cancelled" ? "Stop requested, wrapping up…" : "Nothing is running.");
     } catch (e) {
       setStatus("Couldn't stop: " + (e instanceof Error ? e.message : String(e)));
     }
@@ -798,6 +889,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
   const fill = layout === "fill";
   const canSend = readyToSend(input, files.pending) && !launching && !recording;
   const uploading = files.pending.some((a) => a.status === "uploading");
+  const current = personality(persona);
 
   // Drag and drop over the whole chat. Enter/leave fire for every child, so count the depth.
   const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
@@ -830,13 +922,44 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
     files.add(pasted);
   };
 
-  const onComposerKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    // Enter sends, Shift+Enter inserts a newline. An IME composition's Enter is left alone.
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      send();
+  // Which personality wrote each reply (its frog's color) and where each day starts. While a reply
+  // streams, the run's status shows in that reply, not over the composer.
+  const voices = replyPersonalities(messages, runs, sentPersona.current, {
+    current: persona,
+    opened: openedPersona,
+    fallback: DEFAULT_PERSONALITY,
+  });
+  const days = dayBreaks(messages);
+  const streamingNow = !!messages[messages.length - 1]?.streaming;
+
+  const transcript: ReactNode[] = [];
+  let groupColor: string | null = null;
+  messages.forEach((m, i) => {
+    const key = m.historyId ?? m.id ?? `m${i}`;
+    const day = days.get(i);
+    if (day) {
+      transcript.push(<Divider key={`d-${key}`} label={day} />);
+      groupColor = null;
     }
-  };
+    const switched = m.id !== undefined ? switchMarks.get(m.id) : undefined;
+    if (switched) {
+      transcript.push(<SwitchMark key={`s-${key}`} to={switched} />);
+      groupColor = null;
+    }
+    const color = m.role === "agent" ? personality(voices[i]).color : null;
+    transcript.push(
+      <Message
+        key={key}
+        message={m}
+        frog={color && color !== groupColor ? color : null}
+        status={m.streaming ? status : undefined}
+        onOpenItem={onOpenItem}
+        openItemKey={openItemKey ?? null}
+      />,
+    );
+    groupColor = color;
+  });
+  if (pendingSwitch) transcript.push(<SwitchMark key="s-pending" to={pendingSwitch} />);
 
   return (
     <div
@@ -849,14 +972,9 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
       {dragging ? <DropOverlay /> : null}
       {!fill ? (
         <div className={classes.panelHeader}>
-          <Text size="sm" fw={600} className="truncate">
-            Talk to Strandly
-          </Text>
-          {contextHint ? (
-            <Badge size="sm" variant="light" radius="sm">
-              {contextHint}
-            </Badge>
-          ) : null}
+          <Frog color={current.color} size={18} />
+          <span className={classes.panelTitle}>Talk to {current.name}</span>
+          {contextHint ? <span className={classes.hint}>{contextHint}</span> : null}
         </div>
       ) : null}
 
@@ -868,15 +986,23 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
       >
         <div className={classes.column}>
           {loadingHistory ? (
-            <div className={classes.empty}>
-              <Loader size="xs" mr={8} style={{ verticalAlign: "middle" }} /> Loading the conversation…
+            <div className={classes.loading} role="status">
+              <span className={classes.spinner} aria-hidden /> Loading the conversation…
             </div>
           ) : messages.length === 0 ? (
-            <div className={classes.empty}>
-              {contextHint
-                ? "Ask about this item — e.g. “re-check finding 3 against the new commit” or “why did you flag the auth change?”."
-                : "Ask Strandly anything about the repos you maintain — it answers from this session's memory; nothing is posted to GitHub."}
-            </div>
+            fill ? (
+              <div className={classes.welcome}>
+                <Frog color={current.color} size={52} />
+                <h2>What should Strandly work on?</h2>
+                <p>It answers from this conversation's memory. Nothing is posted to GitHub unless you ask.</p>
+              </div>
+            ) : (
+              <div className={classes.empty}>
+                {contextHint
+                  ? "Ask about this item, for example “re-check finding 3 against the new commit” or “why did you flag the auth change?”."
+                  : "Ask Strandly anything about the repos you maintain. It answers from this session's memory; nothing is posted to GitHub."}
+              </div>
+            )
           ) : (
             <>
               <HistoryEdge
@@ -887,9 +1013,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
                 onLoad={() => void loadOlder()}
                 onReload={() => setReloadNonce((n) => n + 1)}
               />
-              {messages.map((m, i) => (
-                <Message key={m.historyId ?? m.id ?? `m${i}`} message={m} />
-              ))}
+              {transcript}
             </>
           )}
         </div>
@@ -897,14 +1021,14 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
 
       {pin.unseen && !pin.pinned ? (
         <div className={classes.pillWrap}>
-          <UnstyledButton className={classes.pill} onClick={() => scrollToBottom(true)}>
-            <IconArrowDown size={14} /> New messages
-          </UnstyledButton>
+          <button type="button" className={classes.pill} onClick={() => scrollToBottom(true)}>
+            <IconArrowDown size={14} stroke={2} aria-hidden /> New messages
+          </button>
         </div>
       ) : null}
 
       <div
-        className={classes.composer}
+        className={classes.composerWrap}
         onKeyDown={(e) => {
           // Escape cancels a recording only from the composer, and only when it is recording.
           if (e.key === "Escape" && voice.escape()) e.preventDefault();
@@ -912,106 +1036,62 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
       >
         <div className={classes.composerInner}>
           {error ? (
-            <Alert color="red" variant="light" p="xs" radius="md">
-              {error}
-            </Alert>
-          ) : null}
-          {status ? (
-            <div className={classes.status} title={status}>
-              {status}
+            <div className={`${classes.line} ${classes.lineFailed}`} role="alert">
+              <IconAlertCircle size={15} stroke={1.9} aria-hidden /> {error}
             </div>
           ) : null}
-          {files.notice ? (
-            <Alert color="orange" variant="light" p="xs" radius="md" role="alert">
-              {files.notice}
-            </Alert>
+          {status && !streamingNow ? (
+            <div className={classes.line} role="status" title={status}>
+              {busy ? <span className={classes.spinner} aria-hidden /> : null}
+              <span className={classes.lineText}>{status}</span>
+            </div>
           ) : null}
-          <VoiceStatus
-            state={voice.state}
-            onCancel={() => voice.cancel()}
-            onDismiss={() => voice.cancel()}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              files.add(Array.from(e.currentTarget.files ?? []));
+              e.currentTarget.value = "";
+            }}
           />
-          <ComposerAttachments items={files.pending} onRemove={(id) => files.remove(id)} />
-          <div className={classes.inputRow}>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              hidden
-              onChange={(e) => {
-                files.add(Array.from(e.currentTarget.files ?? []));
-                e.currentTarget.value = "";
-              }}
-            />
-            <Tooltip label="Attach files" withArrow>
-              <ActionIcon
-                size={40}
-                radius="xl"
-                variant="subtle"
-                color="gray"
-                onClick={() => fileInputRef.current?.click()}
-                aria-label="Attach files"
-              >
-                <IconPaperclip size={18} />
-              </ActionIcon>
-            </Tooltip>
-            <VoiceButton
-              state={voice.state}
-              onStart={() => void voice.start()}
-              onStop={() => voice.stop()}
-            />
-            <Textarea
-              ref={textareaRef}
-              className={classes.textarea}
-              variant="unstyled"
-              placeholder={
-                busy
-                  ? "Reply — it reaches the running agent at its next step…"
-                  : files.pending.length
-                    ? "Say what to do with the files…"
-                    : "Message Strandly…"
-              }
-              aria-label="Message"
-              value={input}
-              onChange={(e) => setInput(e.currentTarget.value)}
-              onKeyDown={onComposerKey}
-              onPaste={onPaste}
-              autosize
-              minRows={1}
-              maxRows={6}
-              enterKeyHint="send"
-              autoCapitalize="sentences"
-            />
-            {busy ? (
-              <Tooltip label="Stop the running turn" withArrow>
-                <ActionIcon
-                  size={40}
-                  radius="xl"
-                  variant="light"
-                  color="red"
-                  onClick={() => void stop()}
-                  aria-label="Stop"
-                >
-                  <IconPlayerStopFilled size={16} />
-                </ActionIcon>
-              </Tooltip>
-            ) : null}
-            <ActionIcon
-              size={40}
-              radius="xl"
-              variant="filled"
-              onClick={send}
-              disabled={!canSend}
-              loading={launching}
-              aria-label={recording ? "Send (finish the recording first)" : uploading ? "Send (waiting for uploads)" : "Send"}
-            >
-              <IconArrowUp size={18} stroke={2.5} />
-            </ActionIcon>
-          </div>
-          <div className={classes.modelRow}>
-            <ModelPicker selection={selection} onChange={pickModel} disabled={launching} />
-            <RunModels runs={runs} />
-          </div>
+          <Composer
+            ref={textareaRef}
+            variant={fill ? "float" : "inset"}
+            value={input}
+            onChange={setInput}
+            onSend={send}
+            onPaste={onPaste}
+            placeholder={
+              busy
+                ? `Reply to ${current.name}…`
+                : files.pending.length
+                  ? "Say what to do with the files…"
+                  : `Message ${current.name}…`
+            }
+            canSend={canSend}
+            sending={launching}
+            sendLabel={recording ? "Send (finish the recording first)" : uploading ? "Send (waiting for uploads)" : "Send"}
+            busy={busy}
+            onStop={() => void stop()}
+            onAttach={() => fileInputRef.current?.click()}
+            tools={<ModelPicker selection={selection} onChange={pickModel} disabled={launching} runs={runs} />}
+            voice={<VoiceButton state={voice.state} onStart={() => void voice.start()} onStop={() => voice.stop()} />}
+            above={
+              files.notice || voice.state.phase !== "idle" || files.pending.length ? (
+                <>
+                  {files.notice ? (
+                    <div className={`${classes.line} ${classes.lineNeeds}`} role="alert">
+                      {files.notice}
+                    </div>
+                  ) : null}
+                  <VoiceStatus state={voice.state} onCancel={() => voice.cancel()} onDismiss={() => voice.cancel()} />
+                  <ComposerAttachments items={files.pending} onRemove={(id) => files.remove(id)} />
+                </>
+              ) : null
+            }
+          />
         </div>
       </div>
     </div>
@@ -1019,6 +1099,26 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
 });
 
 // --- Presentation ---------------------------------------------------------------------------------
+
+/** A centered day label ("Today") at the first message of each day. */
+function Divider({ label }: { label: string }) {
+  return (
+    <div className={classes.day} role="separator" aria-label={label}>
+      {label}
+    </div>
+  );
+}
+
+/** "Switched to Chill": where the conversation changed voice. */
+function SwitchMark({ to }: { to: PersonalityId }) {
+  const p = personality(to);
+  return (
+    <div className={classes.switch} role="note">
+      <Frog color={p.color} size={14} />
+      Switched to {p.name}
+    </div>
+  );
+}
 
 /**
  * The top of the transcript: "Load older messages" while a cursor points at more (also auto-fired
@@ -1044,23 +1144,24 @@ function HistoryEdge({
     return (
       <div className={classes.historyEdge}>
         <span className={`${classes.historyCaption} ${classes.captionFailed}`}>{error.message}</span>
-        <UnstyledButton className={classes.loadOlder} onClick={error.expired ? onReload : onLoad}>
+        <button type="button" className={classes.loadOlder} onClick={error.expired ? onReload : onLoad}>
           {error.expired ? "Reload" : "Retry"}
-        </UnstyledButton>
+        </button>
       </div>
     );
   }
   if (nextCursor) {
     return (
       <div className={classes.historyEdge}>
-        <UnstyledButton className={classes.loadOlder} onClick={onLoad} disabled={loading} aria-busy={loading}>
-          {loading ? <Loader size={14} color="gray" /> : <IconArrowUp size={14} />}
+        <button type="button" className={classes.loadOlder} onClick={onLoad} disabled={loading} aria-busy={loading}>
+          {loading ? <span className={classes.spinner} aria-hidden /> : <IconArrowUp size={14} stroke={2} aria-hidden />}
           {loading ? "Loading older messages…" : "Load older messages"}
-        </UnstyledButton>
+        </button>
       </div>
     );
   }
-  const caption = historyCaption(nextCursor, boundary);
+  // At the real beginning the first day label is the marker; only a cut-short history says why.
+  const caption = boundary ? historyCaption(nextCursor, boundary) : null;
   return caption ? (
     <div className={classes.historyEdge}>
       <span className={classes.historyCaption}>{caption}</span>
@@ -1068,92 +1169,192 @@ function HistoryEdge({
   ) : null;
 }
 
+const timeOf = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime()) ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "";
+};
+
 /**
  * One transcript row. Memoized: a streaming turn replaces ONE element of the message list per
  * delta, so every other row keeps its props identity and skips re-rendering (and re-parsing its
  * Markdown). The history window is 50–300 rows; with memoized rows that needs no virtualization.
+ * `frog` is the color of the frog beside the first reply of a group (null: no frog).
  */
-const Message = memo(function Message({ message }: { message: ChatMessage }) {
+const Message = memo(function Message({
+  message,
+  frog,
+  status,
+  onOpenItem,
+  openItemKey,
+}: {
+  message: ChatMessage;
+  frog: string | null;
+  status?: string;
+  onOpenItem?: (item: LinkedItem) => void;
+  openItemKey: string | null;
+}) {
   const isUser = message.role === "user";
   const rows = message.blocks ? groupBlocks(message.blocks) : null;
   const thinking = isThinking(message.streaming, rows);
-  return (
-    <div className={`${classes.message} ${isUser ? classes.user : classes.agent}`}>
-      <div className={classes.content}>
+  // A call still waiting shows its own spinner; the working line covers the gaps between calls.
+  const lastRow = rows?.[rows.length - 1];
+  const toolSpinning = lastRow?.kind === "activity" && lastRow.items.some((it) => it.kind === "tool" && !it.result);
+  const working = (thinking && !toolSpinning) || (!!status && status !== WORKING);
+  const time = message.timestamp && !message.streaming ? timeOf(message.timestamp) : "";
+  const caption = message.note ? (
+    <div className={`${classes.caption} ${message.noteFailed ? classes.captionFailed : ""}`}>{message.note}</div>
+  ) : null;
+
+  if (isUser) {
+    return (
+      <div className={classes.user}>
         {rows ? (
           rows.map((row, i) =>
             row.kind === "text" ? (
-              <Bubble key={i} text={row.text} isUser={isUser} failed={row.failed} />
+              <UserBubble key={i} text={row.text} time={time} />
+            ) : (
+              <Activity key={i} items={row.items} streaming={!!message.streaming} />
+            ),
+          )
+        ) : (
+          <UserBubble text={message.text} time={time} />
+        )}
+        {message.attachments?.length ? <SentAttachments items={message.attachments} /> : null}
+        {caption}
+      </div>
+    );
+  }
+
+  // Cards only for a finished reply: a link still streaming in may be cut short.
+  const items = message.streaming ? [] : linkedItems(message.text);
+  return (
+    <div className={classes.agent}>
+      <span className={classes.avatar}>{frog ? <Frog color={frog} size={22} /> : null}</span>
+      <div className={classes.agentBody} title={time || undefined}>
+        {rows ? (
+          rows.map((row, i) =>
+            row.kind === "text" ? (
+              <AgentText key={i} text={row.text} failed={row.failed} />
             ) : (
               <Activity key={i} items={row.items} streaming={!!message.streaming} />
             ),
           )
         ) : !thinking ? (
-          <Bubble text={message.text} isUser={isUser} failed={message.failed} />
+          <AgentText text={message.text} failed={message.failed} />
         ) : null}
-        {thinking ? <Dots /> : null}
-        {message.attachments?.length ? <SentAttachments items={message.attachments} /> : null}
+        {working ? <Working text={status || WORKING} /> : null}
+        {items.length ? (
+          <div className={classes.cards}>
+            {items.map((it) => (
+              <ItemCard key={itemKey(it)} item={it} selected={openItemKey === itemKey(it)} onOpen={onOpenItem} />
+            ))}
+          </div>
+        ) : null}
+        {caption}
       </div>
-      {message.note ? (
-        <div className={`${classes.caption} ${message.noteFailed ? classes.captionFailed : ""}`}>{message.note}</div>
-      ) : null}
-      {message.timestamp && !message.streaming ? <div className={classes.caption}>{relTime(message.timestamp)}</div> : null}
     </div>
   );
 });
 
-function Bubble({ text = "", isUser, failed }: { text?: string; isUser: boolean; failed?: boolean }) {
+function UserBubble({ text, time }: { text: string; time: string }) {
+  if (!text) return null;
+  // What the user typed is shown verbatim.
+  return (
+    <div className={classes.bubble} title={time || undefined}>
+      {text}
+    </div>
+  );
+}
+
+function AgentText({ text = "", failed }: { text?: string; failed?: boolean }) {
   if (!text && !failed) return null;
-  const tone = isUser ? classes.bubbleUser : failed ? classes.bubbleFailed : classes.bubbleAgent;
+  if (failed) {
+    // A run's error text is verbatim, never Markdown.
+    return (
+      <div className={classes.failed} role="alert">
+        <IconAlertCircle size={16} stroke={1.9} aria-hidden />
+        <span>{text}</span>
+      </div>
+    );
+  }
   return (
-    <div className={`${classes.bubble} ${tone}`}>
-      {/* The agent writes Markdown — render it. What the user typed and a run's error text are verbatim. */}
-      {!isUser && !failed ? <Markdown text={text} /> : text}
+    <div className={classes.text}>
+      <Markdown text={text} />
     </div>
   );
 }
 
-/** The streaming indicator — three pulsing dots. */
-function Dots() {
+/** The streaming reply's working line: a spinner and what the run is doing. */
+function Working({ text }: { text: string }) {
   return (
-    <div className={classes.dots} aria-label="Strandly is working" role="status">
-      <span />
-      <span />
-      <span />
+    <div className={classes.working} role="status" aria-label={`Strandly is working: ${text}`}>
+      <span className={classes.spinner} aria-hidden />
+      <span className={classes.lineText}>{text}</span>
     </div>
   );
 }
 
-/** One run of tool activity: compact rows in stream order, each expanding into the full detail. */
+/**
+ * One run of tool activity: compact rows in stream order, each expanding into the full detail.
+ * A longer run of tool calls folds into one summary row ("6 steps · 1 failed") that expands.
+ */
 function Activity({ items, streaming }: { items: ActivityRow[]; streaming: boolean }) {
+  const steps = items.filter((it) => it.kind !== "context").length;
+  const [open, setOpen] = useState(false);
+  const rows = items.map((it, i) =>
+    it.kind === "tool" ? (
+      <ToolLine key={i} row={it} streaming={streaming} />
+    ) : it.kind === "context" ? (
+      <ContextLine key={i} source={it.source} text={it.text} />
+    ) : (
+      <ResultLine key={i} status={it.status} text={it.text} />
+    ),
+  );
+  if (steps <= FOLD_STEPS) return <div className={classes.activity}>{rows}</div>;
+  const summary = activitySummary(items, streaming);
   return (
     <div className={classes.activity}>
-      {items.map((it, i) =>
-        it.kind === "tool" ? (
-          <ToolLine key={i} row={it} streaming={streaming} />
-        ) : it.kind === "context" ? (
-          <ContextLine key={i} source={it.source} text={it.text} />
-        ) : (
-          <ResultLine key={i} status={it.status} text={it.text} />
-        ),
-      )}
+      <button type="button" className={classes.toolRow} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <Chevron open={open} />
+        <span className={classes.stepCount}>{summary.label}</span>
+        <span className={classes.toolInput}>{open ? "" : summary.latest}</span>
+        <Outcome state={summary.state} />
+      </button>
+      {open ? <div className={classes.steps}>{rows}</div> : null}
     </div>
   );
 }
 
 function Chevron({ open }: { open: boolean }) {
   return open ? (
-    <IconChevronDown size={14} className={classes.toolChevron} />
+    <IconChevronDown size={14} stroke={1.8} className={classes.toolChevron} aria-hidden />
   ) : (
-    <IconChevronRight size={14} className={classes.toolChevron} />
+    <IconChevronRight size={14} stroke={1.8} className={classes.toolChevron} aria-hidden />
+  );
+}
+
+/** A tool's outcome mark: a shape for each state, with its name for screen readers. */
+function Outcome({ state }: { state: "ok" | "failed" | "running" | "none" }) {
+  if (state === "running") return <span className={`${classes.spinner} ${classes.toolStatus}`} role="img" aria-label="Running" />;
+  if (state === "none") {
+    return (
+      <span className={`${classes.toolStatus} ${classes.noResult}`} role="img" aria-label="No result recorded" title="No result recorded">
+        <IconMinus size={13} stroke={2} />
+      </span>
+    );
+  }
+  return (
+    <span className={`${classes.toolStatus} ${state === "failed" ? classes.err : classes.ok}`} role="img" aria-label={state === "failed" ? "Failed" : "Done"}>
+      {state === "failed" ? <IconX size={13} stroke={2.4} /> : <IconCheck size={13} stroke={2.4} />}
+    </span>
   );
 }
 
 /**
- * `⚙ name · preview · ✓` — click to expand into the full input, result and nested subagent lines.
- * A call without a result spins only while the bubble is still STREAMING; in a stored transcript a
- * missing result means the run ended before the tool answered (or the result was never kept), not
- * that it is still running — that reads as a dimmed dash.
+ * `name · preview · ✓`, one quiet line: click to expand into the full input, result and nested
+ * subagent lines. A call without a result spins only while the reply is still STREAMING; in a
+ * stored transcript a missing result means the run ended before the tool answered (or the result
+ * was never kept), not that it is still running, so it reads as a dimmed dash.
  */
 export function ToolLine({ row, streaming, defaultOpen = false }: { row: ToolRow; streaming: boolean; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -1162,24 +1363,12 @@ export function ToolLine({ row, streaming, defaultOpen = false }: { row: ToolRow
   const view = useMemo(() => toolView(row.name, row.input), [row.name, row.input]);
   return (
     <div>
-      <UnstyledButton
-        className={classes.toolRow}
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-      >
+      <button type="button" className={classes.toolRow} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <Chevron open={open} />
         <span className={classes.toolName}>{row.name}</span>
         <span className={classes.toolInput}>{open ? "" : view ? view.preview : previewInput(row.input)}</span>
-        {row.result ? (
-          <span className={`${classes.toolStatus} ${failed ? classes.err : classes.ok}`}>{failed ? "✗" : "✓"}</span>
-        ) : streaming ? (
-          <Loader size={12} color="gray" style={{ flex: "0 0 auto", marginTop: 3 }} />
-        ) : (
-          <span className={`${classes.toolStatus} ${classes.noResult}`} title="No result recorded">
-            —
-          </span>
-        )}
-      </UnstyledButton>
+        <Outcome state={row.result ? (failed ? "failed" : "ok") : streaming ? "running" : "none"} />
+      </button>
       {open && view ? (
         view.detail(row.result)
       ) : open ? (
@@ -1205,15 +1394,12 @@ function ResultLine({ status, text }: { status: string; text: string }) {
   const failed = status === "error";
   return (
     <div>
-      <UnstyledButton
-        className={classes.toolRow}
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-      >
+      <button type="button" className={classes.toolRow} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <Chevron open={open} />
-        <span className={`${classes.toolName} ${failed ? classes.err : ""}`}>{failed ? "✗" : "✓"} result</span>
+        <span className={classes.toolName}>result</span>
         <span className={classes.toolInput}>{open ? "" : previewInput(text)}</span>
-      </UnstyledButton>
+        <Outcome state={failed ? "failed" : "ok"} />
+      </button>
       {open ? (
         <div className={classes.detail}>
           <span className={classes.detailLabel}>Result · {status}</span>
@@ -1229,8 +1415,9 @@ function ContextLine({ source, text }: { source: string; text: string }) {
   const [open, setOpen] = useState(false);
   const label = contextLabel(source);
   return (
-    <div>
-      <UnstyledButton
+    <div className={classes.contextItem}>
+      <button
+        type="button"
         className={classes.contextChip}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
@@ -1239,7 +1426,7 @@ function ContextLine({ source, text }: { source: string; text: string }) {
         <Chevron open={open} />
         <span>context</span>
         {label ? <span className={classes.contextSource}>· {label}</span> : null}
-      </UnstyledButton>
+      </button>
       {open ? (
         <div className={classes.detail}>
           <span className={classes.detailLabel}>{label ? `Context · ${label}` : "Context"}</span>
@@ -1257,7 +1444,7 @@ function SubActivity({ lines }: { lines: SubActivityLine[] }) {
       {lines.map((line, i) => (
         <div
           key={i}
-          className={`${classes.subLine} ${line.kind === "text" ? classes.subText : ""} ${line.failed ? classes.err : ""}`}
+          className={`${classes.subRow} ${line.kind === "text" ? classes.subText : ""} ${line.failed ? classes.err : ""}`}
           title={line.text}
         >
           ↳ {line.kind === "text" ? "… " : ""}

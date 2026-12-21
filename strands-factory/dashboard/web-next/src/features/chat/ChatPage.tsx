@@ -1,0 +1,250 @@
+/**
+ * One chat, full height: a quiet header (the title, the personality picker, a "more" menu), the
+ * conversation, and a side panel for a linked PR or issue that opens only when asked and narrows
+ * the conversation instead of covering it. Router state carries `viewing` (the GitHub item the
+ * user came from; it rides each turn), `firstMessage` (sent once, then stripped from history so a
+ * reload can't re-send it) and the personality a new chat started with.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { IconChevronLeft, IconDots, IconLink, IconPencil } from "@tabler/icons-react";
+import { useApi } from "../../api/ApiContext";
+import { ApiError } from "../../api/errors";
+import type { SessionRun } from "../../api/types";
+import { AgentChat, type AgentChatHandle } from "../../components/AgentChat";
+import { SessionTitle, type SessionTitleHandle } from "../../components/SessionTitle";
+import { ROUTES } from "../../lib/links";
+import { isPortalSession, sessionLabel } from "../../lib/sessionId";
+import { commitTitle, SESSION_TITLE_MAX_LEN } from "../../lib/sessionTitle";
+import { useBack } from "../../lib/useBack";
+import { Button, IconButton, Menu, Sheet, TextField, type PersonalityId } from "../../ui";
+import { readNavState, type SessionNavState } from "../strandly/navState";
+import { itemPage, ItemPanel } from "./ItemCard";
+import { itemKey, type LinkedItem } from "./items";
+import { initialPersonality, isPersonalityId, latestRunPersonality, storedPersonality, storePersonality } from "./personality";
+import { PersonalityPicker } from "./PersonalityPicker";
+import { useFlash } from "./useFlash";
+import { useIsPhone } from "./useIsPhone";
+import classes from "./chat.module.css";
+
+/** How often the header re-reads the title while a turn runs (the agent may set it mid-turn). */
+const TITLE_POLL_MS = 15_000;
+
+/**
+ * The session's title (and, from the same read, its runs): read on mount, every TITLE_POLL_MS
+ * while a turn runs and once when it ends; a rename is optimistic and a server read never
+ * overwrites a save in flight.
+ */
+function useSessionTitle(sessionId: string, busy: boolean, report: (message: string) => void) {
+  const api = useApi();
+  const [title, setTitle] = useState<string | null>(null);
+  const [runs, setRuns] = useState<SessionRun[] | null>(null);
+  const saving = useRef(0);
+  const refresh = useCallback(async () => {
+    try {
+      const snap = await api.loadSession(sessionId, { limit: 1 });
+      if (!saving.current) setTitle(snap.title ?? null);
+      setRuns(snap.runs ?? []);
+    } catch {
+      // keep what is shown; the next read retries
+    }
+  }, [api, sessionId]);
+  useEffect(() => {
+    void refresh();
+    if (!busy) return;
+    const timer = setInterval(() => void refresh(), TITLE_POLL_MS);
+    return () => clearInterval(timer);
+  }, [busy, refresh]);
+  const rename = async (next: string) => {
+    saving.current += 1;
+    try {
+      await commitTitle({ previous: title, next, apply: setTitle, save: (t) => api.renameSession(sessionId, t) });
+    } catch (e) {
+      report(
+        e instanceof ApiError && e.status === 404
+          ? "Send a first message before naming this chat."
+          : "Couldn't rename the chat. The previous title is back.",
+      );
+    } finally {
+      saving.current -= 1;
+    }
+  };
+  return { title, rename, runs };
+}
+
+/** True when a key event comes from an open menu, popover or dialog, which handles its own Escape. */
+function inOverlay(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest('[popover], [role="dialog"], [role="menu"], [role="listbox"]');
+}
+
+export function ChatPage() {
+  const { sessionId = "" } = useParams();
+  // Keyed so navigating chat → chat resets the captured router state (no stale first message).
+  return <ChatView key={sessionId} sessionId={sessionId} />;
+}
+
+function ChatView({ sessionId }: { sessionId: string }) {
+  const navigate = useNavigate();
+  const goBack = useBack(ROUTES.chats);
+  const location = useLocation();
+  const phone = useIsPhone();
+  // Captured once: the first message must survive the history rewrite below.
+  const [initial] = useState(() => readNavState(location.state));
+  const viewing = readNavState(location.state).viewing ?? initial.viewing;
+  const [busy, setBusy] = useState(false);
+  const chat = useRef<AgentChatHandle>(null);
+  const titleEditor = useRef<SessionTitleHandle>(null);
+  const [flash, showFlash] = useFlash();
+  const { title, rename, runs } = useSessionTitle(sessionId, busy, showFlash);
+
+  // Personality: the new chat's choice, else this browser's for the session, else (once the
+  // session is read) its latest run's. A pick is saved for the session and marked in the chat.
+  const [persona, setPersona] = useState<PersonalityId>(() =>
+    initialPersonality({ nav: initial.personality, stored: storedPersonality(sessionId) }),
+  );
+  const decided = useRef(isPersonalityId(initial.personality) || storedPersonality(sessionId) !== null);
+  useEffect(() => {
+    if (isPersonalityId(initial.personality)) storePersonality(sessionId, initial.personality);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (decided.current || !runs) return;
+    decided.current = true;
+    const fromRuns = latestRunPersonality(runs);
+    if (fromRuns) setPersona(fromRuns);
+  }, [runs]);
+  const pickPersona = (next: PersonalityId) => {
+    decided.current = true;
+    if (next === persona) return;
+    setPersona(next);
+    storePersonality(sessionId, next);
+    chat.current?.noteSwitch(next);
+  };
+
+  // Strip `firstMessage` from the history entry: AgentChat sends it once; a reload must not repeat it.
+  useEffect(() => {
+    if (initial.firstMessage) {
+      const kept: SessionNavState | undefined = viewing ? { viewing } : undefined;
+      navigate(location.pathname, { replace: true, state: kept });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A linked PR or issue: the side panel on wide screens, its page on phones.
+  const [openItem, setOpenItem] = useState<LinkedItem | null>(null);
+  const phoneRef = useRef(phone);
+  phoneRef.current = phone;
+  const onOpenItem = useCallback(
+    (item: LinkedItem) => {
+      if (phoneRef.current) navigate(itemPage(item));
+      else setOpenItem((prev) => (prev && itemKey(prev) === itemKey(item) ? null : item));
+    },
+    [navigate],
+  );
+  useEffect(() => {
+    if (!openItem) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !inOverlay(e.target)) setOpenItem(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [openItem]);
+
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const fallback = isPortalSession(sessionId) ? "New chat" : sessionLabel(sessionId);
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      showFlash("Link copied");
+    } catch {
+      showFlash("Couldn't copy the link. Copy it from the address bar instead.");
+    }
+  };
+  const onMore = (id: string) => {
+    if (id === "copy") void copyLink();
+    else if (id === "rename") {
+      // After the menu has closed and handed focus back to its button, so the editor keeps it.
+      const open = () => (phone ? setRenaming(title ?? "") : titleEditor.current?.edit());
+      requestAnimationFrame(() => requestAnimationFrame(open));
+    }
+  };
+
+  return (
+    <div className={classes.page}>
+      <div className={classes.col}>
+        <header className={classes.head}>
+          <div className={classes.left}>
+            {phone ? (
+              <IconButton label="Back to chats" onPress={goBack} className={classes.headBtn}>
+                <IconChevronLeft size={22} stroke={1.8} />
+              </IconButton>
+            ) : (
+              <SessionTitle ref={titleEditor} title={title} fallback={fallback} hint={sessionId} onRename={(next) => void rename(next)} />
+            )}
+          </div>
+          <PersonalityPicker value={persona} onChange={pickPersona} />
+          <div className={classes.right}>
+            <Menu
+              label="Chat actions"
+              placement="bottom end"
+              trigger={
+                <IconButton label="More" className={classes.headBtn}>
+                  <IconDots size={20} stroke={1.8} />
+                </IconButton>
+              }
+              items={[
+                { id: "copy", label: "Copy link", icon: <IconLink size={16} stroke={1.8} /> },
+                { id: "rename", label: "Rename", icon: <IconPencil size={16} stroke={1.8} /> },
+              ]}
+              onAction={onMore}
+            />
+          </div>
+        </header>
+        {flash ? (
+          <div className={classes.flash} role="status">
+            {flash}
+          </div>
+        ) : null}
+        <AgentChat
+          ref={chat}
+          sessionId={sessionId}
+          layout="fill"
+          initialMessage={initial.firstMessage}
+          onBusyChange={setBusy}
+          invocationContext={{ surface: "maintainer-portal", view: "chat", viewing }}
+          personality={persona}
+          onOpenItem={onOpenItem}
+          openItemKey={openItem ? itemKey(openItem) : null}
+        />
+      </div>
+      {openItem && !phone ? <ItemPanel item={openItem} onClose={() => setOpenItem(null)} /> : null}
+      <Sheet isOpen={renaming !== null} onOpenChange={(open) => !open && setRenaming(null)} title="Rename chat">
+        <form
+          className={classes.renameForm}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (renaming !== null) void rename(renaming);
+            setRenaming(null);
+          }}
+        >
+          <TextField
+            aria-label="Chat title"
+            value={renaming ?? ""}
+            onChange={(v) => setRenaming(v.slice(0, SESSION_TITLE_MAX_LEN))}
+            placeholder={fallback}
+            autoFocus
+          />
+          <div className={classes.renameActions}>
+            <Button variant="ghost" onPress={() => setRenaming(null)}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit">
+              Save
+            </Button>
+          </div>
+        </form>
+      </Sheet>
+    </div>
+  );
+}

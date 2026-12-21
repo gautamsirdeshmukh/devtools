@@ -1,0 +1,245 @@
+/* The model chip and its panel (a native popover in the top layer). See ModelPicker.tsx. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font: 600 13px var(--ui-font);
+  color: var(--ui-text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chip:hover {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+.chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.chip svg {
+  flex: none;
+  color: var(--ui-text-3);
+}
+.chipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(320px, calc(100vw - 16px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: 8px;
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-line);
+  border-radius: 18px;
+  box-shadow: var(--ui-shadow-pop);
+  font-family: var(--ui-font);
+  outline: none;
+}
+.panel::backdrop {
+  background: transparent;
+}
+.grab {
+  display: none;
+}
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 4px 8px;
+}
+.section + .section {
+  border-top: 1px solid var(--ui-line);
+  padding-top: 12px;
+}
+.head {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ui-text-3);
+  padding: 0 6px;
+}
+.field {
+  display: flex;
+}
+.input {
+  flex: 1;
+  min-width: 0;
+  font: 400 13px var(--ui-mono);
+  color: var(--ui-text);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 10px;
+  padding: 7px 10px;
+  outline: none;
+}
+.input::placeholder {
+  font-family: var(--ui-font);
+  color: var(--ui-text-3);
+}
+.input[data-focused] {
+  border-color: var(--ui-brand);
+  box-shadow: 0 0 0 3px var(--ui-brand-line);
+}
+.options {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  outline: none;
+}
+.option[data-hovered],
+.option[data-focus-visible] {
+  background: var(--ui-hover);
+}
+.option[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: -2px;
+}
+.optionText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.optionText b {
+  font-size: 13.5px;
+  font-weight: 620;
+}
+.optionText small {
+  font-size: 11.5px;
+  color: var(--ui-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mono {
+  font-family: var(--ui-mono);
+}
+.check {
+  flex: none;
+  color: var(--ui-brand-text);
+  visibility: hidden;
+}
+.option[data-selected] .check {
+  visibility: visible;
+}
+.efforts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 2px 0;
+}
+.effort {
+  border: 1px solid var(--ui-line-strong);
+  background: var(--ui-surface);
+  color: var(--ui-text-2);
+  font: 600 12.5px var(--ui-font);
+  padding: 5px 11px;
+  border-radius: 99px;
+  cursor: pointer;
+  outline: none;
+}
+.effort[data-hovered] {
+  background: var(--ui-hover);
+}
+.effort[data-selected] {
+  background: var(--ui-tint-strong);
+  border-color: var(--ui-brand-line);
+  color: var(--ui-brand-text);
+}
+.effort[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 2px;
+}
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 6px 4px;
+  border-top: 1px solid var(--ui-line);
+}
+.footText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ui-text-3);
+}
+.runs {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-text-2);
+}
+.done {
+  flex: none;
+  border: 0;
+  border-radius: 9px;
+  padding: 7px 14px;
+  background: var(--ui-brand-strong);
+  color: var(--ui-on-brand);
+  font: 600 13px var(--ui-font);
+  cursor: pointer;
+}
+
+@media (max-width: 767.98px) {
+  .chip {
+    height: 44px;
+  }
+  .panel {
+    inset: auto 0 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: 85dvh;
+    border-radius: 28px 28px 0 0;
+    border-bottom: 0;
+    padding: 8px 12px calc(16px + var(--safe-bottom, 0px));
+  }
+  .panel::backdrop {
+    background: rgba(8, 14, 10, 0.32);
+  }
+  .grab {
+    display: block;
+    width: 38px;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--ui-line-strong);
+    margin: 2px auto 8px;
+  }
+  .option {
+    min-height: 48px;
+  }
+  .effort {
+    padding: 9px 14px;
+    font-size: 13.5px;
+  }
+  .input {
+    font-size: 16px;
+    padding: 10px 12px;
+  }
+  .done {
+    padding: 11px 18px;
+  }
+}

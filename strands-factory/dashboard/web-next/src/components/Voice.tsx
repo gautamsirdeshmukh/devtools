@@ -1,9 +1,9 @@
 /**
- * Voice input in the composer: the mic button (start, then stop) beside the paperclip, and the
- * line above the input that shows the recording timer or what went wrong. See lib/voice.ts.
+ * Voice input in the composer: the mic button (start, then stop), and the line above the input
+ * that shows the recording timer or what went wrong. See lib/voice.ts.
  */
-import { ActionIcon, Alert, Button, Tooltip } from "@mantine/core";
-import { IconMicrophone, IconPlayerStopFilled } from "@tabler/icons-react";
+import { IconMicrophone, IconPlayerStopFilled, IconX } from "@tabler/icons-react";
+import { Button as AriaButton } from "react-aria-components";
 import { formatDuration, MAX_RECORDING_SECONDS, type RecorderState } from "../lib/voice";
 import classes from "./Voice.module.css";
 
@@ -11,18 +11,13 @@ export function VoiceButton({ state, onStart, onStop }: { state: RecorderState; 
   const recording = state.phase === "recording";
   const label = recording ? "Stop recording and attach it" : "Record a voice message";
   return (
-    <Tooltip label={label} withArrow>
-      <ActionIcon
-        size={40}
-        radius="xl"
-        variant={recording ? "filled" : "subtle"}
-        color={recording ? "red" : "gray"}
-        onClick={recording ? onStop : onStart}
-        aria-label={label}
-      >
-        {recording ? <IconPlayerStopFilled size={16} /> : <IconMicrophone size={18} />}
-      </ActionIcon>
-    </Tooltip>
+    <AriaButton
+      className={`${classes.mic} ${recording ? classes.recording : ""}`}
+      onPress={recording ? onStop : onStart}
+      aria-label={label}
+    >
+      {recording ? <IconPlayerStopFilled size={14} /> : <IconMicrophone size={19} stroke={1.7} />}
+    </AriaButton>
   );
 }
 
@@ -39,22 +34,24 @@ export function VoiceStatus({
     return (
       <div className={classes.bar} role="group" aria-label="Voice recording">
         <span className={classes.dot} aria-hidden />
-        <span role="timer" aria-live="off">
+        <span role="timer" aria-live="off" className={classes.timer}>
           {state.phase === "starting"
             ? "Waiting for the microphone…"
             : `Recording ${formatDuration(state.seconds)} / ${formatDuration(MAX_RECORDING_SECONDS)}`}
         </span>
-        <Button size="compact-xs" variant="subtle" color="gray" onClick={onCancel} aria-label="Discard the recording">
+        <AriaButton className={classes.cancel} onPress={onCancel} aria-label="Discard the recording">
           Cancel
-        </Button>
+        </AriaButton>
       </div>
     );
   }
   if (state.phase !== "error") return null;
   return (
-    <Alert color="orange" variant="light" p="xs" radius="md" role="alert" withCloseButton onClose={onDismiss}
-      closeButtonLabel="Dismiss">
-      {state.message}
-    </Alert>
+    <div className={classes.error} role="alert">
+      <span>{state.message}</span>
+      <AriaButton className={classes.dismiss} onPress={onDismiss} aria-label="Dismiss">
+        <IconX size={14} stroke={2} />
+      </AriaButton>
+    </div>
   );
 }

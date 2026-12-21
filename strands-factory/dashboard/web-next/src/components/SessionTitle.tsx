@@ -1,13 +1,17 @@
 /**
  * A session title that renames in place: click (or Enter/Space on focus) to edit, Enter or blur
  * saves, Escape cancels. The parent owns the value and the save (see lib/sessionTitle
- * `commitTitle` for the optimistic update and its rollback).
+ * `commitTitle` for the optimistic update and its rollback), and can open the editor through `ref`.
  */
-import { useRef, useState } from "react";
-import { TextInput, UnstyledButton } from "@mantine/core";
+import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import { IconPencil } from "@tabler/icons-react";
 import { SESSION_TITLE_MAX_LEN, titleEditKey } from "../lib/sessionTitle";
 import classes from "./SessionTitle.module.css";
+
+export interface SessionTitleHandle {
+  /** Open the editor, as a click on the title does. */
+  edit: () => void;
+}
 
 export interface SessionTitleProps {
   /** The stored title, or null when the session has none. */
@@ -18,9 +22,10 @@ export interface SessionTitleProps {
   hint?: string;
   /** Save a new title ("" clears it). Errors are the caller's to report; the editor just closes. */
   onRename: (next: string) => void;
+  ref?: Ref<SessionTitleHandle>;
 }
 
-export function SessionTitle({ title, fallback, hint, onRename }: SessionTitleProps) {
+export function SessionTitle({ title, fallback, hint, onRename, ref }: SessionTitleProps) {
   const [draft, setDraft] = useState<string | null>(null);
   // Set once a key or blur has decided the edit, so the blur that follows a keyed close is a no-op.
   const settled = useRef(false);
@@ -29,6 +34,7 @@ export function SessionTitle({ title, fallback, hint, onRename }: SessionTitlePr
     settled.current = false;
     setDraft(title ?? "");
   };
+  useImperativeHandle(ref, () => ({ edit: open }));
   const close = (save: boolean) => {
     if (settled.current || draft === null) return;
     settled.current = true;
@@ -39,9 +45,8 @@ export function SessionTitle({ title, fallback, hint, onRename }: SessionTitlePr
 
   if (draft !== null) {
     return (
-      <TextInput
+      <input
         className={classes.input}
-        size="xs"
         value={draft}
         maxLength={SESSION_TITLE_MAX_LEN}
         placeholder={fallback}
@@ -60,9 +65,9 @@ export function SessionTitle({ title, fallback, hint, onRename }: SessionTitlePr
     );
   }
   return (
-    <UnstyledButton className={classes.label} onClick={open} title={hint} aria-label={`Rename conversation: ${title ?? fallback}`}>
+    <button type="button" className={classes.label} onClick={open} title={hint} aria-label={`Rename conversation: ${title ?? fallback}`}>
       <span className={classes.text}>{title ?? fallback}</span>
-      <IconPencil size={14} className={classes.pencil} aria-hidden />
-    </UnstyledButton>
+      <IconPencil size={13} stroke={1.8} className={classes.pencil} aria-hidden />
+    </button>
   );
 }
