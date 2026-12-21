@@ -10,7 +10,7 @@
  * and unrelated — the two token stores never mix.
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { Center, Loader } from "@mantine/core";
+import { Spinner } from "../ui/controls";
 import {
   getIdentity,
   initCognitoSession,
@@ -70,9 +70,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Gate the app while the redirect exchange / token bootstrap runs (enabled only).
   if (!ready) {
     return (
-      <Center h="100vh">
-        <Loader />
-      </Center>
+      <div style={{ height: "100dvh", display: "grid", placeItems: "center", background: "var(--ui-bg)" }}>
+        <Spinner />
+      </div>
     );
   }
 

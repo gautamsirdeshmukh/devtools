@@ -3,6 +3,7 @@
  * controls, tabs, menus and dialogs (a centered dialog on wide screens, a bottom sheet on phones).
  * Each keeps React Aria's keyboard, focus and screen-reader behavior; styling is ui.module.css.
  */
+import type React from "react";
 import type { ReactNode } from "react";
 import {
   Dialog,
@@ -49,13 +50,21 @@ export function TextField({
   isDisabled?: boolean;
   name?: string;
   className?: string;
+  maxLength?: number;
+  autoComplete?: string;
+  rows?: number;
+  onKeyDown?: (e: React.KeyboardEvent) => void;
   "aria-label"?: string;
 }) {
-  const { placeholder, ...field } = rest;
+  const { placeholder, onKeyDown, rows = 4, ...field } = rest;
   return (
     <AriaTextField {...field} isInvalid={!!error} className={[classes.field, className].filter(Boolean).join(" ")}>
       {label ? <Label className={classes.label}>{label}</Label> : null}
-      {multiline ? <AriaTextArea className={classes.input} placeholder={placeholder} rows={4} /> : <Input className={classes.input} placeholder={placeholder} />}
+      {multiline ? (
+        <AriaTextArea className={classes.input} placeholder={placeholder} rows={rows} onKeyDown={onKeyDown} />
+      ) : (
+        <Input className={classes.input} placeholder={placeholder} onKeyDown={onKeyDown} />
+      )}
       {description && !error ? <Text slot="description" className={classes.description}>{description}</Text> : null}
       {error ? <Text slot="errorMessage" className={classes.error}>{error}</Text> : null}
     </AriaTextField>
@@ -89,11 +98,16 @@ export function Segmented<T extends string>({
   value,
   onChange,
   label,
+  fullWidth,
+  className,
 }: {
   options: readonly { value: T; label: ReactNode }[];
   value: T;
   onChange: (v: T) => void;
   label: string;
+  /** Stretch to the container's width, segments sharing it equally. */
+  fullWidth?: boolean;
+  className?: string;
 }) {
   return (
     <ToggleButtonGroup
@@ -105,7 +119,7 @@ export function Segmented<T extends string>({
         const next = [...keys][0];
         if (next !== undefined) onChange(String(next) as T);
       }}
-      className={classes.segmented}
+      className={[classes.segmented, fullWidth ? classes.segmentedFull : "", className].filter(Boolean).join(" ")}
     >
       {options.map((o) => (
         <ToggleButton key={o.value} id={o.value} className={classes.segment}>

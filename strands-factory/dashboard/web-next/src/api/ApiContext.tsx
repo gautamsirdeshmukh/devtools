@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { Center, Loader } from "@mantine/core";
+import { Spinner } from "../ui/controls";
 import type { PortalApi } from "./types";
 import { initApi } from "./index";
 
@@ -21,9 +21,9 @@ export function ApiProvider({ children }: { children: ReactNode }) {
 
   if (!ctx) {
     return (
-      <Center h="100vh">
-        <Loader />
-      </Center>
+      <div style={{ height: "100dvh", display: "grid", placeItems: "center", background: "var(--ui-bg)" }}>
+        <Spinner />
+      </div>
     );
   }
   return <Ctx.Provider value={ctx}>{children}</Ctx.Provider>;

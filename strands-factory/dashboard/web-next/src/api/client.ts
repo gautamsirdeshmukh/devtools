@@ -20,7 +20,6 @@ import type {
   ScheduleRuns,
   ScheduleSpec,
   SessionHistoryQuery,
-  SessionRun,
   SessionSnapshot,
   SessionSearchHit,
   SessionSummary,
@@ -76,17 +75,6 @@ export function presignedPost(
     xhr.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"));
     signal?.addEventListener("abort", () => xhr.abort(), { once: true });
     xhr.send(form);
-  });
-}
-
-/** `runs` with the personality each turn recorded (`sessionDetailRuns` maps model and effort only). */
-function withPersonalities(runs: SessionRun[], detail: SessionDetail): SessionRun[] {
-  const recorded = new Map(
-    (detail.turns ?? []).map((t) => [t.task_id, (t as { personality?: unknown }).personality] as const),
-  );
-  return runs.map((run) => {
-    const personality = recorded.get(run.taskId);
-    return typeof personality === "string" && personality ? { ...run, personality } : run;
   });
 }
 
@@ -216,7 +204,7 @@ export class LiveApi implements PortalApi {
         nextCursor: detail.next_cursor ?? null,
         historyBoundary: detail.history_boundary ?? null,
         title: detail.title ?? null,
-        runs: withPersonalities(sessionDetailRuns(detail), detail),
+        runs: sessionDetailRuns(detail),
       };
     } catch (e) {
       if (e instanceof ApiError && e.status === 404 && !query?.before) return { messages: [], nextCursor: null };

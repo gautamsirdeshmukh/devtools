@@ -32,6 +32,8 @@ interface SessionDetailTurn {
   /** The model string and effort the run recorded (absent on rows from before model selection). */
   model?: string;
   effort?: string;
+  /** The preset personality the run used, when it had one. */
+  personality?: string;
 }
 
 /** One content block of a Memory message, in the order the SDK message held it (handler.py `blocks`). */
@@ -359,6 +361,7 @@ export function sessionDetailRuns(detail: SessionDetail): SessionRun[] {
       status: t.status,
       ...(t.model ? { model: t.model } : {}),
       ...(t.effort ? { effort: t.effort } : {}),
+      ...(t.personality ? { personality: t.personality } : {}),
     }));
 }
 

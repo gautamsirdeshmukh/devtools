@@ -324,7 +324,24 @@
   }
 }
 
+.segmentedFull {
+  display: flex;
+  width: 100%;
+}
+.segmentedFull .segment {
+  flex: 1;
+  justify-content: center;
+}
+
 @media (max-width: 767.98px) {
+  /* 16 px stops iOS zooming into a focused field; 44 px is the touch target. */
+  .input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .segment {
+    min-height: 44px;
+  }
   .overlay {
     place-items: end stretch;
   }
