@@ -1,7 +1,6 @@
-/* Design tokens for the rebuilt portal. Every new screen takes its colors, type and radii from
-   these variables; light and dark follow Mantine's color-scheme attribute on <html> while the
-   remaining Mantine screens are rebuilt. Muted text (--ui-text-3) keeps at least 4.5:1 on every
-   surface it sits on. */
+/* Design tokens for the portal. Every screen takes its colors, type and radii from these
+   variables; light and dark follow `data-color-scheme` on <html> (lib/colorScheme.ts). Muted text
+   (--ui-text-3) keeps at least 4.5:1 on every surface it sits on. */
 
 :root {
   --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
@@ -57,7 +56,7 @@
   --ui-phone: 768px; /* documentation only: media queries spell 767.98px */
 }
 
-[data-mantine-color-scheme="dark"] {
+[data-color-scheme="dark"] {
   --ui-bg: #0f1411;
   --ui-sidebar: #131915;
   --ui-surface: #171e19;

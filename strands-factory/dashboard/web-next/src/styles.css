@@ -14,14 +14,14 @@
   --safe-top: env(safe-area-inset-top, 0px);
 }
 
-[data-mantine-color-scheme="dark"] {
+[data-color-scheme="dark"] {
   /* Mantine 9 paints <Code> with dark-6 — the card surface itself — so an inline chip vanished on
      cards. Keep the Mantine 7 tint (dark-5 here, gray-1 in light) so it reads as a chip. */
-  --code-bg: var(--mantine-color-dark-5);
+  --code-bg: var(--ui-hover);
 }
 
-[data-mantine-color-scheme="light"] {
-  --code-bg: var(--mantine-color-gray-1);
+[data-color-scheme="light"] {
+  --code-bg: var(--ui-hover);
 }
 
 html,

@@ -20,10 +20,10 @@
     <style>
       /* The page color until Mantine marks the scheme on <html>, so launch never flashes the other
          scheme while the bundle loads; the tokens take over once the attribute is set. */
-      html:not([data-mantine-color-scheme]) { background: #f4f5f1; }
+      html:not([data-color-scheme]) { background: #f4f5f1; }
       @media (prefers-color-scheme: dark) {
-        html:not([data-mantine-color-scheme]),
-        html:not([data-mantine-color-scheme]) body { background: #0f1411; }
+        html:not([data-color-scheme]),
+        html:not([data-color-scheme]) body { background: #0f1411; }
       }
     </style>
   </head>

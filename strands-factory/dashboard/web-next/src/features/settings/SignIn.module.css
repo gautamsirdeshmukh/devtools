@@ -18,7 +18,7 @@
   margin: 22px 0 0;
   color: var(--ui-brand-strong);
 }
-[data-mantine-color-scheme="dark"] .title {
+[data-color-scheme="dark"] .title {
   color: var(--ui-brand);
 }
 .lede {

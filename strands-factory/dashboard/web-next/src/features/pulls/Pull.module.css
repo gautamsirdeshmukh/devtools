@@ -121,7 +121,7 @@
   -webkit-text-size-adjust: 100%;
   padding-bottom: 4px;
 }
-:global([data-mantine-color-scheme="dark"]) .diff {
+:global([data-color-scheme="dark"]) .diff {
   --diff-add: color-mix(in oklab, var(--ui-done-bg) 72%, var(--ui-surface));
   --diff-del: color-mix(in oklab, var(--ui-failed-bg) 72%, var(--ui-surface));
 }
@@ -342,7 +342,7 @@
   padding-inline: 8px;
   white-space: nowrap;
 }
-:global([data-mantine-color-scheme="dark"]) .fullSeg [data-selected] {
+:global([data-color-scheme="dark"]) .fullSeg [data-selected] {
   background: color-mix(in oklab, var(--ui-raised), var(--ui-text) 10%);
 }
 .sheetNote {

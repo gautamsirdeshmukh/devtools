@@ -29,7 +29,7 @@
 .brand:hover {
   text-decoration: none;
 }
-[data-mantine-color-scheme="dark"] .brand {
+[data-color-scheme="dark"] .brand {
   color: var(--ui-brand);
 }
 .wordmark {

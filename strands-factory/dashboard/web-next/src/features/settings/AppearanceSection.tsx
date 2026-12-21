@@ -1,20 +1,20 @@
 /** Appearance: light, dark or the system's choice, and installing the portal as an app. */
 import type { ReactNode } from "react";
-import { useMantineColorScheme, type MantineColorScheme } from "@mantine/core";
+import { useColorScheme, type ColorScheme } from "../../lib/colorScheme";
 import { IconDeviceDesktop, IconDownload, IconMoon, IconSun } from "@tabler/icons-react";
 import { useInstallPrompt } from "../../lib/useInstallPrompt";
 import { Button, Segmented, StatusPill } from "../../ui";
 import { Row, SettingsSection } from "./parts";
 import s from "./settings.module.css";
 
-const SCHEMES: readonly { value: MantineColorScheme; label: ReactNode }[] = [
+const SCHEMES: readonly { value: ColorScheme; label: ReactNode }[] = [
   { value: "light", label: <><IconSun size={15} stroke={1.8} aria-hidden /> Light</> },
   { value: "dark", label: <><IconMoon size={15} stroke={1.8} aria-hidden /> Dark</> },
   { value: "auto", label: <><IconDeviceDesktop size={15} stroke={1.8} aria-hidden /> System</> },
 ];
 
 export function AppearanceSection() {
-  const { colorScheme, setColorScheme } = useMantineColorScheme();
+  const { colorScheme, setColorScheme } = useColorScheme();
   const { canInstall, install, installed } = useInstallPrompt();
   return (
     <SettingsSection title="Appearance" description="How Strandly looks on this device.">

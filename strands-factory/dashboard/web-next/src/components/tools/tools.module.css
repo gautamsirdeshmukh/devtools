@@ -19,7 +19,7 @@
   line-height: 1.5;
   color: var(--ui-text);
 }
-[data-mantine-color-scheme="dark"] .code {
+[data-color-scheme="dark"] .code {
   --tool-add-bg: rgba(19, 226, 113, 0.1);
   --tool-del-bg: rgba(248, 81, 73, 0.12);
   --tool-add-fg: #7ee787;
