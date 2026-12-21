@@ -8,15 +8,18 @@ import type { ViewingRef } from "../../api/types";
 export interface SessionNavState {
   viewing?: ViewingRef;
   firstMessage?: string;
+  /** The preset personality the first message chose (a PersonalityId); absent is the default. */
+  personality?: string;
 }
 
 /** Tolerant read of `location.state`: anything malformed (a hand-edited history entry) is dropped. */
 export function readNavState(state: unknown): SessionNavState {
   if (!state || typeof state !== "object") return {};
-  const s = state as { viewing?: unknown; firstMessage?: unknown };
+  const s = state as { viewing?: unknown; firstMessage?: unknown; personality?: unknown };
   const v = s.viewing as Partial<ViewingRef> | undefined;
   const viewing =
     v && typeof v === "object" && typeof v.repo === "string" && typeof v.number === "number" ? (v as ViewingRef) : undefined;
   const firstMessage = typeof s.firstMessage === "string" && s.firstMessage.trim() ? s.firstMessage : undefined;
-  return { viewing, firstMessage };
+  const personality = typeof s.personality === "string" && /^[a-z]{1,20}$/.test(s.personality) ? s.personality : undefined;
+  return { viewing, firstMessage, personality };
 }
