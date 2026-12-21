@@ -1,7 +1,8 @@
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
-import { AppShell } from "./components/AppShell";
+import { LegacyPage, Shell } from "./shell/Shell";
 import { ROUTES, issueLink, pullLink, sessionLink } from "./lib/links";
-import { TodayPage } from "./features/today/TodayPage";
+import { OverviewPage } from "./features/overview/OverviewPage";
+import { NewChatPage } from "./features/chat/NewChatPage";
 import { SessionsPage } from "./features/strandly/SessionsPage";
 import { SessionPage } from "./features/strandly/SessionPage";
 import { IssuesPage } from "./features/issues/IssuesPage";
@@ -12,10 +13,10 @@ import { SettingsPage } from "./features/settings/SettingsPage";
 import { SchedulesPage } from "./features/schedules/SchedulesPage";
 import { SchedulePage } from "./features/schedules/SchedulePage";
 
-/** Legacy `/chat/:sessionId` → `/strandly/:sessionId` (old deep links keep working). */
+/** Legacy `/strandly/:sessionId` → `/chat/:sessionId` (old deep links keep working). */
 function LegacyChat() {
   const { sessionId } = useParams();
-  return <Navigate to={sessionId ? sessionLink(sessionId) : ROUTES.strandly} replace />;
+  return <Navigate to={sessionId ? sessionLink(sessionId) : ROUTES.chats} replace />;
 }
 /** Legacy `/review/pr/:owner/:repo/:n` → PR page. */
 function LegacyReview() {
@@ -30,29 +31,31 @@ function LegacyTriage() {
 
 export function App() {
   return (
-    <AppShell>
+    <Shell>
       <Routes>
-        <Route path="/" element={<Navigate to={ROUTES.today} replace />} />
-        <Route path={ROUTES.today} element={<TodayPage />} />
-        <Route path={ROUTES.strandly} element={<SessionsPage />} />
-        <Route path={`${ROUTES.strandly}/:sessionId`} element={<SessionPage />} />
-        <Route path={ROUTES.issues} element={<IssuesPage />} />
-        <Route path={`${ROUTES.issues}/:owner/:repo/:number`} element={<IssuePage />} />
-        <Route path={ROUTES.pulls} element={<PullsPage />} />
-        <Route path={`${ROUTES.pulls}/:owner/:repo/:number`} element={<PullPage />} />
-        <Route path={ROUTES.schedules} element={<SchedulesPage />} />
-        <Route path={`${ROUTES.schedules}/:id`} element={<SchedulePage />} />
-        <Route path={ROUTES.settings} element={<SettingsPage />} />
-        {/* Legacy routes from the previous IA. */}
-        <Route path="/chat" element={<Navigate to={ROUTES.strandly} replace />} />
-        <Route path="/chat/:sessionId" element={<LegacyChat />} />
-        <Route path="/sessions" element={<Navigate to={ROUTES.strandly} replace />} />
+        <Route path={ROUTES.overview} element={<OverviewPage />} />
+        <Route path={ROUTES.chat} element={<NewChatPage />} />
+        <Route path={`${ROUTES.chat}/:sessionId`} element={<SessionPage />} />
+        <Route path={ROUTES.chats} element={<LegacyPage><SessionsPage /></LegacyPage>} />
+        <Route path={ROUTES.github} element={<Navigate to={ROUTES.pulls} replace />} />
+        <Route path={ROUTES.issues} element={<LegacyPage><IssuesPage /></LegacyPage>} />
+        <Route path={`${ROUTES.issues}/:owner/:repo/:number`} element={<LegacyPage><IssuePage /></LegacyPage>} />
+        <Route path={ROUTES.pulls} element={<LegacyPage><PullsPage /></LegacyPage>} />
+        <Route path={`${ROUTES.pulls}/:owner/:repo/:number`} element={<LegacyPage><PullPage /></LegacyPage>} />
+        <Route path={ROUTES.schedules} element={<LegacyPage><SchedulesPage /></LegacyPage>} />
+        <Route path={`${ROUTES.schedules}/:id`} element={<LegacyPage><SchedulePage /></LegacyPage>} />
+        <Route path={ROUTES.settings} element={<LegacyPage><SettingsPage /></LegacyPage>} />
+        {/* Older bookmarks. */}
+        <Route path="/today" element={<Navigate to={ROUTES.overview} replace />} />
+        <Route path="/strandly" element={<Navigate to={ROUTES.chats} replace />} />
+        <Route path="/strandly/:sessionId" element={<LegacyChat />} />
+        <Route path="/sessions" element={<Navigate to={ROUTES.chats} replace />} />
         <Route path="/review/pr/:owner/:repo/:number" element={<LegacyReview />} />
         <Route path="/triage/item/:owner/:repo/:number" element={<LegacyTriage />} />
         <Route path="/reviews" element={<Navigate to={ROUTES.pulls} replace />} />
         <Route path="/triage" element={<Navigate to={ROUTES.issues} replace />} />
-        <Route path="*" element={<Navigate to={ROUTES.today} replace />} />
+        <Route path="*" element={<Navigate to={ROUTES.overview} replace />} />
       </Routes>
-    </AppShell>
+    </Shell>
   );
 }

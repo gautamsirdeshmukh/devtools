@@ -74,7 +74,7 @@ export function SessionPage() {
 
 function SessionView({ sessionId }: { sessionId: string }) {
   const navigate = useNavigate();
-  const goBack = useBack(ROUTES.strandly);
+  const goBack = useBack(ROUTES.chats);
   const location = useLocation();
   // Captured once: the first message must survive the history rewrite below.
   const [initial] = useState(() => readNavState(location.state));

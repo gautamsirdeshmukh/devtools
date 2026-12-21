@@ -66,24 +66,24 @@ describe("shareLaunch", () => {
   });
 
   it("sends a discussion to its gh- session (no in-app page)", () => {
-    expect(resolveShareLaunch(q({ share_url: "https://github.com/o/r/discussions/12" }))?.to).toBe("/strandly/gh-o-r-96458419-disc-12");
+    expect(resolveShareLaunch(q({ share_url: "https://github.com/o/r/discussions/12" }))?.to).toBe("/chat/gh-o-r-96458419-disc-12");
   });
 
   it("ignores a bare owner/repo#n in share text (only URL form counts)", () => {
     const r = resolveShareLaunch(q({ share_text: "o/r#12 looks broken" }));
     expect(r?.item).toBeNull();
-    expect(r?.to).toBe("/strandly");
+    expect(r?.to).toBe("/chats");
   });
 
   it("falls back to the Strandly tab with the payload when nothing is a GitHub item", () => {
     const r = resolveShareLaunch(q({ share_text: "https://github.com/o/r", share_title: "a repo" }));
-    expect(r).toEqual({ to: "/strandly", item: null, shared: "https://github.com/o/r a repo" });
-    expect(resolveShareLaunch(q({ share_text: "" }))).toEqual({ to: "/strandly", item: null, shared: "" });
+    expect(r).toEqual({ to: "/chats", item: null, shared: "https://github.com/o/r a repo" });
+    expect(resolveShareLaunch(q({ share_text: "" }))).toEqual({ to: "/chats", item: null, shared: "" });
   });
 
   it("shareRoute maps kinds to routes", () => {
     expect(shareRoute({ repo: "o/r", kind: "issue", number: 1, sessionId: "gh-o-r-96458419-issue-1" })).toBe("/issues/o/r/1");
-    expect(shareRoute({ repo: "o/r", kind: "disc", number: 1, sessionId: "gh-o-r-96458419-disc-1" })).toBe("/strandly/gh-o-r-96458419-disc-1");
+    expect(shareRoute({ repo: "o/r", kind: "disc", number: 1, sessionId: "gh-o-r-96458419-disc-1" })).toBe("/chat/gh-o-r-96458419-disc-1");
   });
 
   it("consumeShareLaunch rewrites to the hash route on the same pathname and drops the query", () => {

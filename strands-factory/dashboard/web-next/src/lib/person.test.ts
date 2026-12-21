@@ -1,11 +1,6 @@
-import { renderToString } from "react-dom/server";
-import { createElement } from "react";
-import { MemoryRouter } from "react-router-dom";
-import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getPersonLogin, normalizeLogin, personHeaders, setPersonLogin, subscribePersonLogin } from "./person";
 import { LiveApi } from "../api/client";
-import { PersonBadge } from "../components/AppShell";
 
 vi.mock("../auth/dashboardToken", () => ({
   getDashboardToken: () => null,
@@ -78,20 +73,5 @@ describe("dashboard API requests carry the person header", () => {
     const fetch = stubFetch();
     await new LiveApi("https://portal.test").listSessions();
     expect(Object.keys(headersOf(fetch))).not.toContain("X-Strandly-Person");
-  });
-});
-
-describe("PersonBadge", () => {
-  const render = (login: string) =>
-    renderToString(
-      createElement(MantineProvider, null, createElement(MemoryRouter, null, createElement(PersonBadge, { login }))),
-    );
-
-  it("shows the login", () => {
-    expect(render("octocat")).toMatch(/@(<!-- -->)?octocat/);
-  });
-
-  it("asks who you are without one", () => {
-    expect(render("")).toContain("Who are you?");
   });
 });

@@ -6,6 +6,7 @@ import { HashRouter } from "react-router-dom";
 import "@mantine/core/styles.css";
 import "@mantine/notifications/styles.css";
 import "./styles.css";
+import "./ui/tokens.css";
 import { registerSW } from "virtual:pwa-register";
 import { theme } from "./theme";
 import { ApiProvider } from "./api/ApiContext";
@@ -44,7 +45,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     {/* v8CssVariablesResolver: keep the translucent `light` variant colors Mantine 9 replaced with
         solid ones (the portal uses variant="light" for its badges and tinted buttons). */}
-    <MantineProvider theme={theme} defaultColorScheme="dark" cssVariablesResolver={v8CssVariablesResolver}>
+    <MantineProvider theme={theme} defaultColorScheme="auto" cssVariablesResolver={v8CssVariablesResolver}>
       <Notifications position="top-right" />
       <HashRouter>
         <ApiProvider>

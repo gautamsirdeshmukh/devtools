@@ -104,6 +104,16 @@ export interface StartChatOptions {
   effort?: string;
   /** Files already uploaded with `createUpload` + `uploadFile`; the agent gets them in its sandbox. */
   attachments?: ChatAttachment[];
+  /**
+   * A preset personality id (`terse`, `chill`, `hype`) for this turn's voice; omitted is the
+   * deployment's default voice. The runtime owns the voice text.
+   */
+  personality?: string;
+  /**
+   * `true` for one-tap actions (Overview and chat buttons): if the session is already running, the
+   * runtime answers `rejected` instead of superseding that run. Typed messages leave it unset.
+   */
+  noInterrupt?: boolean;
 }
 
 /** One uploaded file a chat message carries (POST /api/chat `attachments`). */
@@ -129,6 +139,8 @@ export interface SessionRun {
   status?: string;
   model?: string;
   effort?: string;
+  /** The preset personality the run used; absent for the default voice. */
+  personality?: string;
 }
 
 /**
@@ -248,6 +260,14 @@ export interface SessionSummary {
   description?: string | null;
   /** Human-readable title (renamed in the portal or set by the agent's tool); null when untitled. */
   title?: string | null;
+  /** The latest run's result, clipped (the ledger's `result_summary`); null when it has none. */
+  result_summary?: string | null;
+  /** The latest run's error, clipped (the ledger's `error`); set when it failed. */
+  error?: string | null;
+  /** The latest run's provenance (`portal:chat`, `slack:<id>`, `scheduled:<job>`, …). */
+  trigger_source?: string | null;
+  /** The latest run's preset personality; null for the default voice. */
+  personality?: string | null;
 }
 
 /** One GET /api/sessions/search match (strandly.ops.session_search): best first. */
@@ -284,7 +304,10 @@ export interface NotifyTarget {
 
 export interface ScheduleLastRun {
   time: string;
-  /** dispatched | busy | maybe-dispatched | error */
+  /**
+   * The LAUNCH outcome: dispatched | busy | maybe-dispatched | error. "dispatched" only means the
+   * run started; whether it succeeded is the run's own status in its session (`session_id`).
+   */
   status: string;
   session_id: string;
   /** schedule | manual | late */

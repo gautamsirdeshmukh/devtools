@@ -63,7 +63,7 @@ export function resolveShareLaunch(search: string): ShareLaunch | null {
     const item = parseGitHubItem(field);
     if (item) return { to: shareRoute(item), item, shared };
   }
-  return { to: ROUTES.strandly, item: null, shared };
+  return { to: ROUTES.chats, item: null, shared };
 }
 
 /** The route a shared item lands on. */

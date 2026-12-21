@@ -3,9 +3,9 @@
  * route (and a route rename is a one-line change). Hash-routed (see main.tsx), so these are the
  * part after `#`.
  *
- *   /today                              Today feed
- *   /strandly                           Strandly sessions list
- *   /strandly/:sessionId                a session's chat
+ *   /                                   Overview (home)
+ *   /chat · /chat/:sessionId            a new chat · a session's chat
+ *   /chats                              your chats (the phone's Chats tab)
  *   /issues  · /issues/:owner/:repo/:n  issues list · issue detail
  *   /pulls   · /pulls/:owner/:repo/:n   PRs list · PR detail (conversation + files)
  *   /schedules · /schedules/:id         scheduled jobs · one job (runs, revisions)
@@ -14,8 +14,10 @@
 import { itemToSessionId, type SessionKind } from "./sessionId";
 
 export const ROUTES = {
-  today: "/today",
-  strandly: "/strandly",
+  overview: "/",
+  chat: "/chat",
+  chats: "/chats",
+  github: "/github",
   issues: "/issues",
   pulls: "/pulls",
   schedules: "/schedules",
@@ -32,7 +34,7 @@ function repoSegments(repo: string): string {
 
 /** Deep link to a session's chat. */
 export function sessionLink(sessionId: string): string {
-  return `${ROUTES.strandly}/${encodeURIComponent(sessionId)}`;
+  return `${ROUTES.chat}/${encodeURIComponent(sessionId)}`;
 }
 
 /** Deep link to a scheduled job's page. */

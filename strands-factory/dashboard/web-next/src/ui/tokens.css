@@ -1,0 +1,105 @@
+/* Design tokens for the rebuilt portal. Every new screen takes its colors, type and radii from
+   these variables; light and dark follow Mantine's color-scheme attribute on <html> while the
+   remaining Mantine screens are rebuilt. Muted text (--ui-text-3) keeps at least 4.5:1 on every
+   surface it sits on. */
+
+:root {
+  --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --ui-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  --ui-bg: #f4f5f1;
+  --ui-sidebar: #eef0ea;
+  --ui-surface: #ffffff;
+  --ui-raised: #ffffff;
+  --ui-hover: rgba(23, 40, 26, 0.05);
+  --ui-line: rgba(23, 40, 26, 0.09);
+  --ui-line-strong: rgba(23, 40, 26, 0.16);
+  --ui-text: #16201a;
+  --ui-text-2: #3f4a43;
+  --ui-text-3: #5a655d;
+
+  --ui-brand: oklch(0.56 0.13 142);
+  --ui-brand-strong: oklch(0.43 0.11 145);
+  --ui-brand-text: oklch(0.42 0.11 145);
+  --ui-brand-line: oklch(0.56 0.13 142 / 0.35);
+  --ui-on-brand: #ffffff;
+  --ui-tint: oklch(0.96 0.03 140);
+  --ui-tint-strong: oklch(0.925 0.05 140);
+
+  --ui-out: oklch(0.43 0.11 145);
+  --ui-out-fg: #f3faf2;
+
+  --ui-needs: oklch(0.5 0.13 65);
+  --ui-needs-bg: oklch(0.95 0.05 80);
+  --ui-failed: oklch(0.52 0.19 27);
+  --ui-failed-bg: oklch(0.95 0.035 25);
+  --ui-running: oklch(0.5 0.14 255);
+  --ui-running-bg: oklch(0.95 0.03 255);
+  --ui-done: oklch(0.47 0.12 145);
+  --ui-done-bg: oklch(0.95 0.04 145);
+
+  --ui-shadow: 0 1px 2px rgba(16, 30, 20, 0.06), 0 8px 24px rgba(16, 30, 20, 0.06);
+  --ui-shadow-pop: 0 16px 48px rgba(16, 30, 20, 0.18), 0 2px 6px rgba(16, 30, 20, 0.06);
+  --ui-shadow-composer: 0 2px 6px rgba(16, 30, 20, 0.05), 0 16px 44px rgba(16, 30, 20, 0.09);
+
+  --ui-radius-s: 8px;
+  --ui-radius-m: 12px;
+  --ui-radius-l: 18px;
+  --ui-radius-xl: 24px;
+
+  --ui-sidebar-w: 260px;
+  --ui-tabbar-h: 64px;
+  --ui-phone: 768px; /* documentation only: media queries spell 767.98px */
+}
+
+[data-mantine-color-scheme="dark"] {
+  --ui-bg: #0f1411;
+  --ui-sidebar: #131915;
+  --ui-surface: #171e19;
+  --ui-raised: #1d2520;
+  --ui-hover: rgba(225, 240, 228, 0.06);
+  --ui-line: rgba(225, 240, 228, 0.09);
+  --ui-line-strong: rgba(225, 240, 228, 0.16);
+  --ui-text: #e6eee8;
+  --ui-text-2: #bac6be;
+  --ui-text-3: #97a49b;
+
+  --ui-brand: oklch(0.7 0.14 142);
+  --ui-brand-strong: oklch(0.5 0.12 145);
+  --ui-brand-text: oklch(0.8 0.13 142);
+  --ui-brand-line: oklch(0.7 0.14 142 / 0.35);
+  --ui-tint: oklch(0.24 0.03 145);
+  --ui-tint-strong: oklch(0.29 0.045 145);
+
+  --ui-out: oklch(0.45 0.1 145);
+  --ui-out-fg: #f1faf1;
+
+  --ui-needs: oklch(0.82 0.13 75);
+  --ui-needs-bg: oklch(0.3 0.05 70);
+  --ui-failed: oklch(0.76 0.15 25);
+  --ui-failed-bg: oklch(0.29 0.06 25);
+  --ui-running: oklch(0.78 0.11 255);
+  --ui-running-bg: oklch(0.28 0.05 255);
+  --ui-done: oklch(0.8 0.12 145);
+  --ui-done-bg: oklch(0.28 0.05 145);
+
+  --ui-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.25);
+  --ui-shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --ui-shadow-composer: 0 2px 6px rgba(0, 0, 0, 0.3), 0 16px 44px rgba(0, 0, 0, 0.35);
+}
+
+html,
+body {
+  background: var(--ui-bg);
+  color: var(--ui-text);
+}
+
+body {
+  font-family: var(--ui-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 2px;
+}
