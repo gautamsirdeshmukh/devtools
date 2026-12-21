@@ -10,6 +10,7 @@ import { IssuePage } from "./features/issues/IssuePage";
 import { PullsPage } from "./features/pulls/PullsPage";
 import { PullPage } from "./features/pulls/PullPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { SignInGate } from "./features/settings/SignIn";
 import { SchedulesPage } from "./features/schedules/SchedulesPage";
 import { SchedulePage } from "./features/schedules/SchedulePage";
 
@@ -31,6 +32,7 @@ function LegacyTriage() {
 
 export function App() {
   return (
+    <SignInGate>
     <Shell>
       <Routes>
         <Route path={ROUTES.overview} element={<OverviewPage />} />
@@ -44,7 +46,7 @@ export function App() {
         <Route path={`${ROUTES.pulls}/:owner/:repo/:number`} element={<LegacyPage><PullPage /></LegacyPage>} />
         <Route path={ROUTES.schedules} element={<LegacyPage><SchedulesPage /></LegacyPage>} />
         <Route path={`${ROUTES.schedules}/:id`} element={<LegacyPage><SchedulePage /></LegacyPage>} />
-        <Route path={ROUTES.settings} element={<LegacyPage><SettingsPage /></LegacyPage>} />
+        <Route path={ROUTES.settings} element={<SettingsPage />} />
         {/* Older bookmarks. */}
         <Route path="/today" element={<Navigate to={ROUTES.overview} replace />} />
         <Route path="/strandly" element={<Navigate to={ROUTES.chats} replace />} />
@@ -57,5 +59,6 @@ export function App() {
         <Route path="*" element={<Navigate to={ROUTES.overview} replace />} />
       </Routes>
     </Shell>
+    </SignInGate>
   );
 }

@@ -12,7 +12,7 @@ import { useAuth } from "../auth/AuthContext";
 import { useUser } from "../auth/auth";
 import { isOwnedBy, primaryLabel, sortByActivity } from "../features/strandly/filters";
 import { ROUTES, sessionLink } from "../lib/links";
-import { Count, Frog, Wordmark } from "../ui";
+import { Count, DEFAULT_PERSONALITY, Frog, Wordmark, personality } from "../ui";
 import { useThemeColorSync } from "../features/settings/themeColor";
 import { useNeedsCount } from "./needsCount";
 import classes from "./Shell.module.css";
@@ -106,6 +106,7 @@ export function Shell({ children }: { children: ReactNode }) {
               className={`${classes.recent} ${activeChat === s.session_id ? classes.on : ""}`}
               title={primaryLabel(s)}
             >
+              {s.personality && s.personality !== DEFAULT_PERSONALITY ? <Frog size={14} color={personality(s.personality).color} /> : null}
               <span>{primaryLabel(s)}</span>
             </Link>
           ))}

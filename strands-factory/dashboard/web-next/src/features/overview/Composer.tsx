@@ -4,11 +4,11 @@
  */
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button as AriaButton } from "react-aria-components";
-import { IconArrowUp, IconChevronDown } from "@tabler/icons-react";
+import { IconArrowUp } from "@tabler/icons-react";
 import { ModelPicker } from "../../components/ModelPicker";
 import { loadModelSelection, saveModelSelection, type ModelSelection } from "../../lib/modelChoice";
-import { DEFAULT_PERSONALITY, Frog, Menu, PERSONALITIES, personality, type PersonalityId } from "../../ui";
+import { DEFAULT_PERSONALITY, type PersonalityId } from "../../ui";
+import { PersonalityPicker } from "../chat/PersonalityPicker";
 import { startNewChat } from "../chat/newChat";
 import classes from "./Overview.module.css";
 
@@ -21,7 +21,6 @@ export function Composer({ login }: { login: string }) {
   const [voice, setVoice] = useState<PersonalityId>(DEFAULT_PERSONALITY);
   const [model, setModel] = useState<ModelSelection>(() => loadModelSelection());
   const area = useRef<HTMLTextAreaElement>(null);
-  const current = personality(voice);
   const canSend = text.trim().length > 0;
 
   useLayoutEffect(() => {
@@ -63,25 +62,7 @@ export function Composer({ login }: { login: string }) {
         rows={1}
       />
       <div className={classes.composerBar}>
-        <Menu
-          label="Personality"
-          width={330}
-          items={PERSONALITIES.map((p) => ({
-            id: p.id,
-            label: p.name,
-            description: p.description,
-            icon: <Frog color={p.color} size={24} />,
-            selected: p.id === voice,
-          }))}
-          onAction={(id) => setVoice(id as PersonalityId)}
-          trigger={
-            <AriaButton className={classes.chip} aria-label={`Personality: ${current.name}`}>
-              <Frog color={current.color} size={17} />
-              <span>{current.name}</span>
-              <IconChevronDown size={14} stroke={1.8} aria-hidden />
-            </AriaButton>
-          }
-        />
+        <PersonalityPicker value={voice} onChange={setVoice} variant="chip" />
         <div className={classes.modelSlot}>
           <ModelPicker
             selection={model}
