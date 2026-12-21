@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Schedule, SessionSummary } from "../../api/types";
 import { itemToSessionId } from "../../lib/sessionId";
 import {
+  ACTED_GRACE_MS,
   ACTED_TTL_MS,
   ASK,
   ASKED,
@@ -274,11 +275,18 @@ describe("dismiss and acted memory", () => {
   });
 
   it("keeps an acted entry while its event is open or its conversation runs, and drops it after 6 hours", () => {
-    const entry = (sessionId: string, at = NOW - 1000) => ({ at, sessionId, title: "t", where: "w", label: ASKED });
-    const acted = { [one.id]: entry(one.sessionId), gone: entry("s-running"), done: entry("s-done"), old: entry(one.sessionId, NOW - ACTED_TTL_MS) };
+    const settledAt = NOW - ACTED_GRACE_MS;
+    const entry = (sessionId: string, at = settledAt) => ({ at, sessionId, title: "t", where: "w", label: ASKED });
+    const acted = {
+      [one.id]: entry(one.sessionId),
+      gone: entry("s-running"),
+      done: entry("s-done"),
+      fresh: entry("s-done", NOW - 1000),
+      old: entry(one.sessionId, NOW - ACTED_TTL_MS),
+    };
     const sessions = [session({ session_id: "s-running", last_status: "running" }), session({ session_id: "s-done" })];
-    expect(Object.keys(pruneActed(acted, NOW, items, sessions)).sort()).toEqual([one.id, "gone"].sort());
-    expect(Object.keys(pruneActed(acted, NOW)).sort()).toEqual([one.id, "done", "gone"].sort());
+    expect(Object.keys(pruneActed(acted, NOW, items, sessions)).sort()).toEqual([one.id, "fresh", "gone"].sort());
+    expect(Object.keys(pruneActed(acted, NOW)).sort()).toEqual([one.id, "done", "fresh", "gone"].sort());
   });
 
   it("reads stored maps tolerantly", () => {

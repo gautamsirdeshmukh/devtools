@@ -202,11 +202,14 @@ export function useOverview(): OverviewModel {
     () => (settled ? pruneActed(acted, now, all, sessions.data ?? []) : pruneActed(acted, now)),
     [settled, acted, now, all, sessions.data],
   );
+  // liveActed is a subset of acted, so equal sizes mean nothing cleared.
   useEffect(() => {
-    if (settled) writeStored(ACTED_KEY, liveActed);
-  }, [settled, liveActed]);
+    if (Object.keys(liveActed).length === Object.keys(acted).length) return;
+    setActed(liveActed);
+    writeStored(ACTED_KEY, liveActed);
+  }, [liveActed, acted]);
 
-  const needs = useMemo(() => visibleNeeds(all, dismissed, acted), [all, dismissed, acted]);
+  const needs = useMemo(() => visibleNeeds(all, dismissed, liveActed), [all, dismissed, liveActed]);
   const activity = useMemo(
     () => buildActivity({ login, sessions: sessions.data ?? [], all, visible: needs, acted: liveActed, github: facts, now }),
     [login, sessions.data, all, needs, liveActed, facts, now],

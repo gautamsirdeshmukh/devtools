@@ -72,6 +72,8 @@ export type ActedMap = Record<string, ActedEntry>;
 export type DismissedMap = Record<string, number>;
 
 export const ACTED_TTL_MS = 6 * 3_600_000;
+/** A launched run takes a moment to show as running; until then an acted entry only expires. */
+export const ACTED_GRACE_MS = 2 * 60_000;
 /** Dismissed events are forgotten after this; long-lived events (a review request) may come back. */
 export const DISMISSED_TTL_MS = 30 * 86_400_000;
 /** Failed runs and mentions older than this are not news. */
@@ -398,9 +400,9 @@ export function pruneDismissed(dismissed: DismissedMap, now: number): DismissedM
 }
 
 /**
- * Acted entries that still apply. An entry clears when it expires, or when its event is gone and
- * its conversation is no longer running (the review was submitted, checks pass, a retry finished).
- * A retry that fails again is a new event, so it returns to Needs you on its own.
+ * Acted entries that still apply. An entry clears when it expires, or (after a short grace) when
+ * its event is gone and its conversation is no longer running: the review was submitted, checks
+ * pass, a retry finished. A retry that fails again is a new event, so it returns on its own.
  */
 export function pruneActed(acted: ActedMap, now: number, all?: readonly NeedItem[], sessions?: readonly SessionSummary[]): ActedMap {
   const open = all ? new Set(all.map((n) => n.id)) : null;
@@ -408,7 +410,7 @@ export function pruneActed(acted: ActedMap, now: number, all?: readonly NeedItem
   return Object.fromEntries(
     Object.entries(acted).filter(([id, e]) => {
       if (now - e.at >= ACTED_TTL_MS) return false;
-      if (!open) return true;
+      if (!open || now - e.at < ACTED_GRACE_MS) return true;
       return open.has(id) || running.has(e.sessionId);
     }),
   );
