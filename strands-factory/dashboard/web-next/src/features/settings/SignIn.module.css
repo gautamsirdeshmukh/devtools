@@ -1,0 +1,36 @@
+.page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: calc(24px + var(--safe-top, 0px)) 24px calc(10vh + var(--safe-bottom, 0px));
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-family: var(--ui-font);
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: 420px;
+}
+.title {
+  margin: 22px 0 0;
+  color: var(--ui-brand-strong);
+}
+[data-mantine-color-scheme="dark"] .title {
+  color: var(--ui-brand);
+}
+.lede {
+  margin: 16px 0 28px;
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: var(--ui-text-2);
+  text-wrap: balance;
+}
+.button {
+  min-width: 200px;
+  min-height: 44px;
+  font-size: 15px;
+  border-radius: 12px;
+}
