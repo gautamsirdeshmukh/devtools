@@ -1,267 +1,300 @@
 /**
- * Files tab — REST `/pulls/:n/files` (paged to 300) rendered as per-file collapsible cards over
- * `DiffView`. Summary bar: count, ±, expand/collapse all, Wrap switch (defaults ON on phones).
- * Optional inline line comment (user's own words) when the viewer has a token + we know the head sha.
+ * Files tab: REST `/pulls/:n/files` (paged to 300) as collapsible file cards over `DiffView`, with a
+ * toolbar (count, diff stat, expand or collapse all, Wrap, on by default on phones). With write
+ * access and the head sha, a click on a line opens a comment box for it (the user's own words).
+ * Strandly's review findings sit under the lines they point at. The tab's state lives in
+ * `useFilesState`, held by the page, so it survives switching tabs.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Badge, Button, Group, Stack, Switch, Text, Textarea } from "@mantine/core";
-import { useMediaQuery } from "@mantine/hooks";
-import { notifications } from "@mantine/notifications";
-import { IconChevronDown, IconChevronRight, IconExternalLink } from "@tabler/icons-react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { IconAlertCircle, IconChevronRight, IconFiles } from "@tabler/icons-react";
+import { Button as AriaButton } from "react-aria-components";
 import type { GitHubClient } from "../../github/types";
-import { EmptyBlock, ErrorBlock, LoadingBlock } from "../../components/StateBlock";
-import { fetchPullFiles, postLineComment, type FileStatus, type PullFile } from "./data";
+import type { Finding } from "../../types/workProduct";
+import { Button, Frog, Switch } from "../../ui";
+import { fetchPullFiles, type PullFile } from "./data";
 import { splitPath, type DiffLine } from "./diff";
 import { DiffView } from "./DiffView";
-import { DiffStat } from "./badges";
+import { CommentBox, DiffStat, ListMessage, ListSkeleton, SpecTag } from "./parts";
+import { errorText, fileStatusTag, plural } from "./view";
 import classes from "./Pull.module.css";
 
+/** Files start collapsed when a PR changes more than this many (except files with findings). */
 const COLLAPSE_OVER = 20;
 
-function statusColor(s: FileStatus): string {
-  switch (s) {
-    case "added":
-    case "copied":
-      return "frog";
-    case "removed":
-      return "red";
-    case "renamed":
-      return "violet";
-    default:
-      return "gray";
-  }
-}
-
-interface InlineTarget {
+export interface InlineTarget {
+  path: string;
   index: number;
   line: number;
   side: "LEFT" | "RIGHT";
 }
 
-function InlineComposer({ target, onCancel, onSubmit, busy }: { target: InlineTarget; onCancel: () => void; onSubmit: (body: string) => void; busy: boolean }) {
-  const [body, setBody] = useState("");
+export interface FilesState {
+  files: PullFile[] | null;
+  truncated: boolean;
+  error: string | null;
+  reload: () => void;
+  open: Record<string, boolean>;
+  setOpen: (next: Record<string, boolean>) => void;
+  wrapPick: boolean | null;
+  setWrapPick: (v: boolean) => void;
+  target: InlineTarget | null;
+  setTarget: (t: InlineTarget | null) => void;
+  draft: string;
+  setDraft: (v: string) => void;
+}
+
+/**
+ * The Files tab's data and view state. Fetches only once `enabled` (the tab was opened) and again
+ * when the head commit changes: the read-cache entry is keyed by head too (`vary`), so a list fetched
+ * under an older head is never shown under the new one.
+ */
+export function useFilesState(client: GitHubClient | null, repo: string, number: number, headOid: string | null, enabled: boolean): FilesState {
+  const [files, setFiles] = useState<PullFile[] | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [wrapPick, setWrapPick] = useState<boolean | null>(null);
+  const [target, setTarget] = useState<InlineTarget | null>(null);
+  const [draft, setDraft] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!client || !enabled) return;
+    let live = true;
+    setFiles(null);
+    setError(null);
+    fetchPullFiles(client, repo, number, { vary: headOid ?? undefined, fresh: attempt > 0 })
+      .then((r) => {
+        if (!live) return;
+        setFiles(r.files);
+        setTruncated(r.truncated);
+        setOpen({});
+        setTarget(null);
+      })
+      .catch((e) => live && setError(errorText(e)));
+    return () => {
+      live = false;
+    };
+  }, [client, repo, number, headOid, enabled, attempt]);
+
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  return { files, truncated, error, reload, open, setOpen, wrapPick, setWrapPick, target, setTarget, draft, setDraft };
+}
+
+/** A path that wraps after its slashes before it breaks inside a name. */
+function BreakablePath({ path }: { path: string }) {
+  const parts = path.split("/");
   return (
-    <div className={classes.inlineComposer} onClick={(e) => e.stopPropagation()}>
-      <Stack gap={6}>
-        <Text size="xs" c="dimmed">
-          Comment on {target.side === "LEFT" ? "old" : "new"} line {target.line}
-        </Text>
-        <Textarea
-          value={body}
-          onChange={(e) => setBody(e.currentTarget.value)}
-          autosize
-          minRows={2}
-          maxRows={8}
-          placeholder="Your comment (Markdown)…"
-          autoFocus
-          size="sm"
-        />
-        <Group gap={6} justify="flex-end">
-          <Button variant="subtle" color="gray" size="xs" h={40} onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button size="xs" h={40} disabled={!body.trim()} loading={busy} onClick={() => onSubmit(body.trim())}>
-            Comment
-          </Button>
-        </Group>
-      </Stack>
-    </div>
+    <>
+      {parts.map((p, i) => (
+        <span key={i}>
+          {p}
+          {i < parts.length - 1 ? (
+            <>
+              /<wbr />
+            </>
+          ) : null}
+        </span>
+      ))}
+    </>
   );
 }
 
-function FileCard({
+const FileCard = memo(function FileCard({
   file,
   open,
   onToggle,
   wrap,
-  onLineComment,
+  findings,
+  target,
+  onTarget,
+  inlineBox,
 }: {
   file: PullFile;
   open: boolean;
-  onToggle: () => void;
+  onToggle: (path: string) => void;
   wrap: boolean;
-  onLineComment?: (path: string, line: number, side: "LEFT" | "RIGHT", body: string) => Promise<void>;
+  findings: readonly Finding[] | undefined;
+  /** The active inline comment target when it is in this file. */
+  target: InlineTarget | null;
+  onTarget: ((path: string, line: DiffLine, index: number) => void) | undefined;
+  inlineBox: ReactNode;
 }) {
   const { dir, base } = splitPath(file.filename);
-  const [target, setTarget] = useState<InlineTarget | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const onLineClick = useCallback((l: DiffLine, index: number) => {
-    setTarget((cur) => {
-      if (cur?.index === index) return null;
-      if (l.type === "del") return l.oldNo ? { index, line: l.oldNo, side: "LEFT" } : null;
-      return l.newNo ? { index, line: l.newNo, side: "RIGHT" } : null;
-    });
-  }, []);
-
-  const submit = async (body: string) => {
-    if (!target || !onLineComment) return;
-    setBusy(true);
-    try {
-      await onLineComment(file.filename, target.line, target.side, body);
-      setTarget(null);
-    } finally {
-      setBusy(false);
-    }
-  };
-
+  const onLineClick = useMemo(() => (onTarget ? (l: DiffLine, i: number) => onTarget(file.filename, l, i) : undefined), [onTarget, file.filename]);
   return (
-    <div className={classes.fileCard}>
-      <button type="button" className={classes.fileHead} onClick={onToggle} aria-expanded={open}>
-        {open ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
+    <section className={`${classes.fileCard} ${open ? classes.open : ""}`} aria-label={file.filename}>
+      <AriaButton className={classes.fileHead} onPress={() => onToggle(file.filename)} aria-expanded={open}>
+        <IconChevronRight size={15} stroke={2} className={classes.chev} aria-hidden />
         <span className={classes.filePath}>
           {file.previousFilename ? (
             <>
-              {file.previousFilename} → <span className={classes.fileBase}>{file.filename}</span>
+              <BreakablePath path={file.previousFilename} /> → <span className={classes.fileBase}><BreakablePath path={file.filename} /></span>
             </>
           ) : (
             <>
-              {dir}
+              <BreakablePath path={dir} />
               <span className={classes.fileBase}>{base}</span>
             </>
           )}
         </span>
-        {file.status !== "modified" ? (
-          <Badge color={statusColor(file.status)} variant="light" radius="sm" size="xs">
-            {file.status}
-          </Badge>
+        <SpecTag spec={fileStatusTag(file.status)} />
+        {findings?.length ? (
+          <span className={classes.fileFindings} aria-label={plural(findings.length, "finding from Strandly", "findings from Strandly")}>
+            <Frog size={13} />
+            {findings.length}
+          </span>
         ) : null}
-        <DiffStat additions={file.additions} deletions={file.deletions} />
-      </button>
+        <span className={classes.fileStat}>
+          <DiffStat additions={file.additions} deletions={file.deletions} />
+        </span>
+      </AriaButton>
       {open ? (
         file.patch ? (
           <DiffView
             patch={file.patch}
             path={file.filename}
             wrap={wrap}
+            findings={findings}
             activeIndex={target?.index ?? null}
-            onLineClick={onLineComment ? onLineClick : undefined}
-            afterLine={
-              target ? <InlineComposer target={target} busy={busy} onCancel={() => setTarget(null)} onSubmit={submit} /> : null
-            }
+            onLineClick={onLineClick}
+            afterLine={target ? inlineBox : null}
           />
         ) : (
           <div className={classes.noPatch}>
-            No text diff (binary or too large).{" "}
+            No text diff for this file (binary or too large).{" "}
             <a href={file.blobUrl} target="_blank" rel="noopener noreferrer">
-              View on GitHub <IconExternalLink size={12} style={{ verticalAlign: "-2px" }} />
+              View on GitHub
             </a>
           </div>
         )
       ) : null}
-    </div>
+    </section>
   );
-}
+});
 
 export function FilesTab({
-  client,
-  repo,
-  number,
-  headOid,
-  canComment,
+  state,
+  isPhone,
+  findings,
+  onLineComment,
 }: {
-  client: GitHubClient;
-  repo: string;
-  number: number;
-  headOid: string | null;
-  canComment: boolean;
+  state: FilesState;
+  isPhone: boolean;
+  /** Strandly's visible review findings for the whole PR. */
+  findings: readonly Finding[];
+  /** Posts a line comment; undefined when the viewer can't comment. Rejects with GitHub's error. */
+  onLineComment?: (path: string, line: number, side: "LEFT" | "RIGHT", body: string) => Promise<void>;
 }) {
-  const [files, setFiles] = useState<PullFile[] | null>(null);
-  const [truncated, setTruncated] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [openMap, setOpenMap] = useState<Record<string, boolean>>({});
-  const narrow = useMediaQuery("(max-width: 48em)", false, { getInitialValueInEffect: false });
-  const [wrapPick, setWrapPick] = useState<boolean | null>(null);
-  const wrap = wrapPick ?? !!narrow;
+  const { files, truncated, error, open, setOpen, wrapPick, setWrapPick, target, setTarget, draft, setDraft } = state;
+  const wrap = wrapPick ?? isPhone;
 
-  // headOid: a refresh after new commits must refetch the diff, not keep the stale file list. The
-  // read-cache entry is keyed by head too (`vary`), so a copy fetched under an older head — even one
-  // left by an earlier visit, before this tab mounted — is never shown under the new one.
-  useEffect(() => {
-    let live = true;
-    setFiles(null);
-    setError(null);
-    fetchPullFiles(client, repo, number, { vary: headOid ?? undefined })
-      .then((r) => {
-        if (!live) return;
-        setFiles(r.files);
-        setTruncated(r.truncated);
-        setOpenMap({});
-      })
-      .catch((e) => live && setError(e instanceof Error ? e.message : String(e)));
-    return () => {
-      live = false;
-    };
-  }, [client, repo, number, headOid]);
+  const byFile = useMemo(() => {
+    const m = new Map<string, Finding[]>();
+    for (const f of findings) m.set(f.file, [...(m.get(f.file) ?? []), f]);
+    return m;
+  }, [findings]);
 
-  const defaultOpen = (files?.length ?? 0) <= COLLAPSE_OVER;
-  const isOpen = (f: PullFile) => openMap[f.filename] ?? defaultOpen;
-  const setAll = (v: boolean) => setOpenMap(Object.fromEntries((files ?? []).map((f) => [f.filename, v])));
+  const many = (files?.length ?? 0) > COLLAPSE_OVER;
+  const isOpen = useCallback((f: PullFile) => open[f.filename] ?? (!many || byFile.has(f.filename)), [open, many, byFile]);
+  const allOpen = !!files?.length && files.every(isOpen);
+
+  const onToggle = useCallback(
+    (path: string) => {
+      const f = files?.find((x) => x.filename === path);
+      if (f) setOpen({ ...open, [path]: !isOpen(f) });
+    },
+    [files, open, setOpen, isOpen],
+  );
+
+  // Read through a ref so the handler stays stable and a click doesn't re-render every open diff.
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const canComment = !!onLineComment;
+  const onTarget = useMemo(
+    () =>
+      canComment
+        ? (path: string, l: DiffLine, index: number) => {
+            const cur = targetRef.current;
+            if (cur?.path === path && cur.index === index) setTarget(null);
+            else if (l.type === "del" && l.oldNo) setTarget({ path, index, line: l.oldNo, side: "LEFT" });
+            else if (l.newNo) setTarget({ path, index, line: l.newNo, side: "RIGHT" });
+          }
+        : undefined,
+    [canComment, setTarget],
+  );
 
   const totals = useMemo(
     () => (files ?? []).reduce((a, f) => ({ additions: a.additions + f.additions, deletions: a.deletions + f.deletions }), { additions: 0, deletions: 0 }),
     [files],
   );
 
-  const onLineComment =
-    canComment && headOid
-      ? async (path: string, line: number, side: "LEFT" | "RIGHT", body: string) => {
-          try {
-            await postLineComment(client, repo, number, { body, commitId: headOid, path, line, side });
-            notifications.show({ color: "green", message: `Comment posted on ${splitPath(path).base}:${line}` });
-          } catch (e) {
-            notifications.show({ color: "red", message: e instanceof Error ? e.message : String(e) });
-            throw e;
-          }
-        }
-      : undefined;
+  const inlineBox =
+    target && onLineComment ? (
+      <CommentBox
+        autoFocus
+        value={draft}
+        onChange={setDraft}
+        label={`Comment on line ${target.line}`}
+        placeholder={`Comment on ${target.side === "LEFT" ? "old" : "new"} line ${target.line}`}
+        note="Posts to GitHub as you"
+        onCancel={() => setTarget(null)}
+        onSubmit={async (body) => {
+          await onLineComment(target.path, target.line, target.side, body);
+          setTarget(null);
+        }}
+      />
+    ) : null;
 
-  if (error) return <ErrorBlock error={error} />;
-  if (!files) return <LoadingBlock label="Loading files…" />;
-  if (files.length === 0) return <EmptyBlock label="No changed files." />;
+  if (error)
+    return (
+      <ListMessage
+        icon={<IconAlertCircle size={26} stroke={1.6} />}
+        title="Couldn't load the changed files"
+        action={
+          <Button variant="secondary" onPress={state.reload}>
+            Try again
+          </Button>
+        }
+      >
+        {error}
+      </ListMessage>
+    );
+  if (!files) return <ListSkeleton label="Loading changed files" rows={3} />;
+  if (files.length === 0) return <ListMessage icon={<IconFiles size={26} stroke={1.6} />} title="No changed files" />;
 
   return (
-    <Stack gap="sm">
-      <Group justify="space-between" wrap="wrap" gap="xs">
-        <Group gap={8} wrap="wrap">
-          <Text size="sm" fw={600} className="tabular">
-            {files.length} file{files.length === 1 ? "" : "s"}
-            {truncated ? "+" : ""}
-          </Text>
-          <DiffStat additions={totals.additions} deletions={totals.deletions} />
-          {truncated ? (
-            <Text size="xs" c="dimmed">
-              showing first 300
-            </Text>
-          ) : null}
-        </Group>
-        <Group gap={6} wrap="nowrap">
-          <Button variant="subtle" color="gray" size="xs" h={40} onClick={() => setAll(true)}>
-            Expand all
+    <div>
+      <div className={classes.filesBar}>
+        <b>
+          {plural(files.length, "file")}
+          {truncated ? "+" : ""}
+        </b>
+        <DiffStat additions={totals.additions} deletions={totals.deletions} />
+        {truncated ? <span>Showing the first 300</span> : null}
+        <span className={classes.filesTools}>
+          <Button variant="ghost" size="sm" onPress={() => setOpen(Object.fromEntries(files.map((f) => [f.filename, !allOpen])))}>
+            {allOpen ? "Collapse all" : "Expand all"}
           </Button>
-          <Button variant="subtle" color="gray" size="xs" h={40} onClick={() => setAll(false)}>
-            Collapse all
-          </Button>
-          <Switch label="Wrap" size="sm" checked={wrap} onChange={(e) => setWrapPick(e.currentTarget.checked)} styles={{ root: { minHeight: 40, display: "flex", alignItems: "center" } }} />
-        </Group>
-      </Group>
-      {canComment && headOid ? (
-        <Text size="xs" c="dimmed">
-          Tap a line to comment on it.
-        </Text>
-      ) : null}
-      <Stack gap={8}>
-        {files.map((f) => (
-          <FileCard
-            key={f.sha + f.filename}
-            file={f}
-            open={isOpen(f)}
-            onToggle={() => setOpenMap((m) => ({ ...m, [f.filename]: !isOpen(f) }))}
-            wrap={wrap}
-            onLineComment={onLineComment}
-          />
-        ))}
-      </Stack>
-    </Stack>
+          <Switch isSelected={wrap} onChange={setWrapPick}>
+            Wrap lines
+          </Switch>
+        </span>
+      </div>
+      {onLineComment ? <p className={classes.filesHint}>{isPhone ? "Tap" : "Click"} a line to comment on it.</p> : null}
+      {files.map((f) => (
+        <FileCard
+          key={f.sha + f.filename}
+          file={f}
+          open={isOpen(f)}
+          onToggle={onToggle}
+          wrap={wrap}
+          findings={byFile.get(f.filename)}
+          target={target?.path === f.filename ? target : null}
+          onTarget={onTarget}
+          inlineBox={target?.path === f.filename ? inlineBox : null}
+        />
+      ))}
+    </div>
   );
 }

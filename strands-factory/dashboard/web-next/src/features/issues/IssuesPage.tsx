@@ -1,31 +1,38 @@
 /**
- * /issues — open issues across the scoped orgs, newest-updated first.
- *
- * One GraphQL `search(type: ISSUE)` per page (30 rows, cursor "Load more"). Filter (All / Involved /
- * Assigned / Mine / Mentioned / Untriaged) + free text go INTO the search string; repo chips derived
- * from the loaded rows narrow client-side. The chosen filter persists in sessionStorage. First pages
- * come from the GitHub read cache (10 min) so coming back to the tab is instant; Refresh bypasses it.
+ * /issues: open issues across the scoped orgs, newest-updated first. One GraphQL `search(type:
+ * ISSUE)` per page (30 rows, cursor Load more). The filter (All / Involved / Assigned / Mine /
+ * Mentioned / Untriaged) and the search text go into the search string; the repository picker
+ * narrows the loaded rows. The filter persists in sessionStorage. First pages come from the GitHub
+ * read cache (10 minutes), so coming back is instant; Refresh bypasses it.
  */
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type KeyboardEvent,
-} from "react";
-import { ActionIcon, Avatar, Button, Group, Stack, Text, TextInput, Title, Tooltip, UnstyledButton } from "@mantine/core";
-import { useDebouncedValue } from "@mantine/hooks";
-import { IconMessageCircle, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
-import { useNavigate } from "react-router-dom";
-import { ALL, FilterChips } from "../../components/FilterChips";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { IconAlertCircle, IconCircleDot } from "@tabler/icons-react";
+import { Link } from "react-router-dom";
+import { FilterChips } from "../../components/FilterChips";
+import { LabelPill } from "../../components/LabelPill";
 import { NoTokenState } from "../../components/NoTokenState";
-import { EmptyBlock, ErrorBlock, LoadingBlock } from "../../components/StateBlock";
 import { useGitHub } from "../../github/GitHubContext";
 import { relTime } from "../../lib/format";
 import { issueLink } from "../../lib/links";
 import { getScope, subscribeScope } from "../../lib/scope";
+import { Button } from "../../ui";
+import {
+  FilterSlot,
+  GitHubPage,
+  ListCard,
+  ListFoot,
+  ListMessage,
+  ListSkeleton,
+  Person,
+  RefreshButton,
+  SearchBar,
+  SectionHeader,
+  StillMark,
+  Tag,
+  partClasses as classes,
+  useDebounced,
+} from "../pulls/parts";
+import { errorText, isMockUnavailable, plural, tokenProblem } from "../pulls/view";
 import {
   buildIssueSearch,
   fetchIssuePage,
@@ -37,10 +44,17 @@ import {
   type IssueFilter,
   type IssueRow,
 } from "./data";
-import { LabelPill } from "../../components/LabelPill";
-import classes from "./issues.module.css";
 
 const FILTER_KEY = "strandly.issues.filter";
+
+const EMPTY_TEXT: Record<IssueFilter, string> = {
+  all: "Nothing is open in your orgs right now.",
+  involved: "Nothing open involves you.",
+  assigned: "Nothing is assigned to you.",
+  mine: "You have no open issues.",
+  mentioned: "Nothing open mentions you.",
+  untriaged: "Every open issue has a label.",
+};
 
 function readSavedFilter(): IssueFilter | null {
   try {
@@ -54,23 +68,47 @@ function saveFilter(f: IssueFilter): void {
   try {
     sessionStorage.setItem(FILTER_KEY, f);
   } catch {
-    // storage unavailable — the choice just doesn't persist
+    // storage unavailable: the choice just doesn't persist
   }
 }
 
+function IssueRowItem({ row, viewer, repoLabel }: { row: IssueRow; viewer: string | null; repoLabel: string }) {
+  const mine = !!viewer && row.assignees.some((a) => a.login === viewer);
+  return (
+    <Link to={issueLink(row.repo, row.number)} className={classes.row}>
+      <span className={classes.rowMark}>
+        <StillMark status="none" label="Open issue" />
+      </span>
+      <span style={{ minWidth: 0 }}>
+        <span className={classes.rowTitle}>{row.title}</span>
+        <span className={classes.rowMeta}>
+          <span className={classes.nowrap}>
+            {repoLabel} #{row.number}
+          </span>
+          <Person login={row.author?.login} viewer={viewer} />
+          {row.labels.length ? row.labels.slice(0, 4).map((l) => <LabelPill key={l.name} label={l} />) : <Tag>Untriaged</Tag>}
+          {row.commentCount > 0 ? <span className={classes.nowrap}>{plural(row.commentCount, "comment")}</span> : null}
+          {mine ? <Tag tone="needs">Assigned to you</Tag> : null}
+        </span>
+      </span>
+      <span className={classes.rowEnd}>
+        <span title={new Date(row.updatedAt).toLocaleString()}>{relTime(row.updatedAt)}</span>
+      </span>
+    </Link>
+  );
+}
+
 export function IssuesPage() {
-  const navigate = useNavigate();
-  const { client, viewer, isMock, validating } = useGitHub();
+  const { client, viewer, validating, tokenError } = useGitHub();
   const scope = useSyncExternalStore(subscribeScope, getScope, getScope);
 
   const [savedFilter, setSavedFilter] = useState<IssueFilter | null>(readSavedFilter);
   // Default: Involved once we know who the viewer is, else All.
   const wanted: IssueFilter = savedFilter ?? (viewer ? "involved" : "all");
   // A viewer-dependent choice (saved earlier) means All while there's no viewer to resolve `<me>`.
-  const filter: IssueFilter =
-    !viewer && ISSUE_FILTERS.find((f) => f.value === wanted)?.needsViewer ? "all" : wanted;
+  const filter: IssueFilter = !viewer && ISSUE_FILTERS.find((f) => f.value === wanted)?.needsViewer ? "all" : wanted;
   const [text, setText] = useState("");
-  const [debounced] = useDebouncedValue(text, 300);
+  const debounced = useDebounced(text, 300);
   const [applied, setApplied] = useState("");
   useEffect(() => setApplied(debounced.trim()), [debounced]);
   const [repo, setRepo] = useState<string | null>(null);
@@ -84,19 +122,19 @@ export function IssuesPage() {
   const [total, setTotal] = useState(0);
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The demo client answers every read with "no data": that is the no-token state, not a failure.
+  const [unavailable, setUnavailable] = useState(false);
   const reqId = useRef(0);
   // Whether the first page on screen was fetched fresh: its cursor pages must be too, or a cached
   // page 2 from minutes ago would be stitched under a just-refreshed page 1.
   const freshPages = useRef(false);
 
-  const unavailable = !client || isMock;
-
-  // First page. `fresh` (the Refresh button) bypasses the read cache and keeps the current rows on
-  // screen while it loads; a query change drops them and shows the loading block.
+  // First page. `fresh` (Refresh) bypasses the read cache and keeps the current rows on screen
+  // while it loads; a query change drops them and shows the loading rows.
   const load = useCallback(
     (fresh: boolean) => {
       if (!client) return;
@@ -117,12 +155,17 @@ export function IssuesPage() {
       fetchIssuePage(client, q, null, { fresh })
         .then((p) => {
           if (id !== reqId.current) return;
+          setUnavailable(false);
           setRows(p.rows);
           setTotal(p.total);
           setCursor(p.endCursor);
           setHasMore(p.hasNextPage);
         })
-        .catch((e: unknown) => id === reqId.current && setError(e instanceof Error ? e.message : String(e)))
+        .catch((e: unknown) => {
+          if (id !== reqId.current) return;
+          if (isMockUnavailable(e)) setUnavailable(true);
+          else setError(errorText(e));
+        })
         .finally(() => {
           if (id !== reqId.current) return;
           setLoading(false);
@@ -135,9 +178,9 @@ export function IssuesPage() {
   // Whenever the query (or client) changes. Wait for token validation so a viewer-based filter
   // doesn't fire once as All and once as Involved.
   useEffect(() => {
-    if (unavailable || validating) return;
+    if (!client || validating) return;
     load(false);
-  }, [load, unavailable, validating]);
+  }, [load, client, validating]);
 
   const loadMore = useCallback(() => {
     if (!client || !cursor || more) return;
@@ -150,174 +193,113 @@ export function IssuesPage() {
         setCursor(p.endCursor);
         setHasMore(p.hasNextPage);
       })
-      .catch((e: unknown) => id === reqId.current && setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => id === reqId.current && setError(errorText(e)))
       .finally(() => id === reqId.current && setMore(false));
   }, [client, cursor, more, q]);
 
   const facets = useMemo(() => repoFacets(rows), [rows]);
+  const repoOptions = useMemo(() => facets.map((f) => ({ repo: f.repo, label: repoChipLabel(f.repo, facets), count: f.count })), [facets]);
   const visible = useMemo(() => (repo ? rows.filter((r) => r.repo === repo) : rows), [rows, repo]);
-  const activeHint = ISSUE_FILTERS.find((f) => f.value === filter)?.hint;
 
   function pickFilter(f: IssueFilter) {
     setSavedFilter(f);
     saveFilter(f);
   }
-  function onSearchKey(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Enter") setApplied(text.trim());
-  }
+
+  const noAccess = !client || unavailable;
+  const badToken = !!tokenError && !viewer && !validating;
+  const busy = loading || validating;
+  const login = viewer?.login ?? null;
+
+  let body;
+  if (busy) body = <ListSkeleton label="Loading issues" />;
+  else if (error && rows.length === 0)
+    body = (
+      <ListMessage
+        icon={<IconAlertCircle size={26} stroke={1.6} />}
+        title="Couldn't load issues"
+        action={
+          <Button variant="secondary" onPress={() => load(true)}>
+            Try again
+          </Button>
+        }
+      >
+        {error}
+      </ListMessage>
+    );
+  else if (visible.length === 0)
+    body = (
+      <ListMessage
+        icon={<IconCircleDot size={26} stroke={1.6} />}
+        title="No open issues"
+        action={
+          applied ? (
+            <Button variant="secondary" onPress={() => setText("")}>
+              Clear search
+            </Button>
+          ) : undefined
+        }
+      >
+        {applied ? `Nothing open matches “${applied}”.` : EMPTY_TEXT[filter]}
+      </ListMessage>
+    );
+  else
+    body = (
+      <ListCard>
+        {visible.map((r) => (
+          <IssueRowItem key={rowKey(r)} row={r} viewer={login} repoLabel={repoChipLabel(r.repo, facets)} />
+        ))}
+      </ListCard>
+    );
 
   return (
-    <Stack gap="md">
-      <Group justify="space-between" align="center" wrap="nowrap">
-        <Title order={2}>Issues</Title>
-        {!unavailable ? (
-          <Group gap={4} wrap="nowrap">
-            {!loading && rows.length > 0 ? (
-              <Text size="sm" c="dimmed" className="tabular">
-                {repo ? `${visible.length} of ` : ""}
-                {total} open
-              </Text>
-            ) : null}
-            <Tooltip label="Refresh" withArrow>
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                size={40}
-                radius="xl"
-                aria-label="Refresh"
-                loading={refreshing}
-                disabled={loading || validating}
-                onClick={() => load(true)}
-              >
-                <IconRefresh size={18} />
-              </ActionIcon>
-            </Tooltip>
-          </Group>
-        ) : null}
-      </Group>
-
-      {unavailable ? (
-        <NoTokenState message="Add a GitHub token to search open issues across your orgs." />
+    <GitHubPage>
+      <SectionHeader
+        section="issues"
+        end={noAccess || badToken ? null : <RefreshButton onPress={() => load(true)} busy={refreshing} isDisabled={busy} />}
+      />
+      {badToken ? (
+        <NoTokenState title="GitHub didn't accept your token" message={tokenProblem(tokenError ?? "")} action="Update your GitHub token" />
+      ) : noAccess ? (
+        <NoTokenState message="Add a GitHub token to search and triage the open issues in your orgs." />
       ) : (
         <>
-          <TextInput
-            placeholder="Search open issues…"
+          <SearchBar
+            label="Search issues"
+            placeholder="Search issues"
             value={text}
-            onChange={(e) => setText(e.currentTarget.value)}
-            onKeyDown={onSearchKey}
-            leftSection={<IconSearch size={16} />}
-            rightSection={
-              text ? (
-                <ActionIcon variant="subtle" color="gray" size="lg" aria-label="Clear search" onClick={() => setText("")}>
-                  <IconX size={16} />
-                </ActionIcon>
-              ) : null
-            }
-            size="md"
-            aria-label="Search open issues"
+            onChange={setText}
+            onSubmit={(v) => setApplied(v.trim())}
+            repos={repoOptions}
+            repo={repo}
+            onRepo={setRepo}
           />
-
-          <Stack gap={4}>
+          <FilterSlot>
             <FilterChips<IssueFilter>
               value={filter}
               onChange={pickFilter}
-              layout="scroll"
-              ariaLabel="Filter"
-              options={ISSUE_FILTERS.filter((f) => !f.needsViewer || viewer).map((f) => ({ value: f.value, label: f.label }))}
+              ariaLabel="Filter issues"
+              options={ISSUE_FILTERS.filter((f) => !f.needsViewer || viewer).map((f) => ({ value: f.value, label: f.label, title: f.hint }))}
             />
-            {activeHint ? (
-              <Text size="sm" c="dimmed">
-                {activeHint}
-              </Text>
-            ) : null}
-          </Stack>
-
-          {facets.length > 1 ? (
-            <FilterChips
-              value={repo ?? ALL}
-              onChange={(v) => setRepo(v === ALL ? null : v)}
-              variant="outline"
-              layout="scroll"
-              ariaLabel="Repository"
-              options={[
-                { value: ALL, label: "All repos" },
-                ...facets.map((f) => ({ value: f.repo, label: repoChipLabel(f.repo, facets), count: f.count })),
-              ]}
-            />
-          ) : null}
-
-          {error ? <ErrorBlock error={error} /> : null}
-          {loading ? (
-            <LoadingBlock label="Searching…" />
-          ) : visible.length === 0 && !error ? (
-            <EmptyBlock label={applied ? "No open issues match." : "Nothing here — inbox zero."} />
-          ) : (
-            <Stack gap={8}>
-              {visible.map((r) => (
-                <IssueRowCard key={rowKey(r)} row={r} onOpen={() => navigate(issueLink(r.repo, r.number))} />
-              ))}
-            </Stack>
-          )}
-
-          {!loading && hasMore && !repo ? (
-            <Button variant="light" color="gray" radius="xl" onClick={loadMore} loading={more} h={40} fullWidth>
-              Load more
-            </Button>
-          ) : null}
-          {!loading && hasMore && repo ? (
-            <Text size="sm" c="dimmed" ta="center">
-              Repo filter applies to loaded results only — clear it to load more.
-            </Text>
+          </FilterSlot>
+          {body}
+          {!busy && visible.length > 0 ? (
+            <ListFoot>
+              <span>
+                {repo ? `${plural(visible.length, "issue")} in this repository · ` : ""}
+                Showing {rows.length} of {total}
+              </span>
+              {error ? <span role="alert">{error}</span> : null}
+              {hasMore && !repo ? (
+                <Button variant="ghost" onPress={loadMore} isDisabled={more}>
+                  {more ? "Loading…" : "Load more"}
+                </Button>
+              ) : null}
+              {hasMore && repo ? <span>The repository filter covers loaded results. Clear it to load more.</span> : null}
+            </ListFoot>
           ) : null}
         </>
       )}
-    </Stack>
-  );
-}
-
-function IssueRowCard({ row, onOpen }: { row: IssueRow; onOpen: () => void }) {
-  return (
-    <UnstyledButton className={classes.row} onClick={onOpen} aria-label={`${row.repo}#${row.number} ${row.title}`}>
-      <Stack gap={6}>
-        <Text fw={600} lineClamp={2} style={{ lineHeight: 1.3 }}>
-          {row.title}
-        </Text>
-        <Group gap={8} wrap="wrap" align="center">
-          <Text size="sm" c="dimmed" className="tabular" style={{ whiteSpace: "nowrap" }}>
-            {row.repo}#{row.number}
-          </Text>
-          {row.labels.map((l) => (
-            <LabelPill key={l.name} label={l} />
-          ))}
-        </Group>
-        <Group gap={10} wrap="nowrap" align="center" style={{ minWidth: 0 }}>
-          {row.author ? (
-            <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-              <Avatar src={row.author.avatarUrl} alt="" size={18} radius="xl" />
-              <Text size="sm" c="dimmed" className="truncate">
-                {row.author.login}
-              </Text>
-            </Group>
-          ) : null}
-          {row.commentCount > 0 ? (
-            <Group gap={3} wrap="nowrap">
-              <IconMessageCircle size={14} stroke={1.75} style={{ opacity: 0.7 }} />
-              <Text size="sm" c="dimmed" className="tabular">
-                {row.commentCount}
-              </Text>
-            </Group>
-          ) : null}
-          <Text
-            size="sm"
-            c="dimmed"
-            ml="auto"
-            style={{ flex: "0 0 auto" }}
-            title={new Date(row.updatedAt).toLocaleString()}
-          >
-            {relTime(row.updatedAt)}
-          </Text>
-        </Group>
-      </Stack>
-    </UnstyledButton>
+    </GitHubPage>
   );
 }

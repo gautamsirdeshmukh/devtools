@@ -1,23 +1,22 @@
 /**
- * /pulls — open PRs across the scope orgs, newest-updated first. Filter chips (All / Mine / Review
- * requested / Strandly / Involved / Mentioned) + free text feed ONE GitHub search; repo chips derived
- * from the loaded rows narrow client-side. Cursor-paged with "Load more". Filter persists in
- * sessionStorage. No token → "add a token in Settings" state (the mock client can't search). First
- * pages come from the GitHub read cache (10 min) so coming back to the tab is instant; Refresh
- * bypasses it.
+ * /pulls: open pull requests across the scope orgs, newest-updated first. The filter chips (All /
+ * Mine / Review requested / Strandly / Involved / Mentioned) and the search text feed one GitHub
+ * search; the repository picker narrows the loaded rows. Cursor-paged with Load more. The filter
+ * persists in sessionStorage. First pages come from the GitHub read cache (10 minutes), so coming
+ * back is instant; Refresh bypasses it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ActionIcon, Badge, Button, Group, Stack, Text, TextInput, Title, Tooltip } from "@mantine/core";
-import { useDebouncedValue } from "@mantine/hooks";
-import { IconMessageCircle, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
+import { IconAlertCircle, IconGitPullRequest } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
+import { FilterChips } from "../../components/FilterChips";
+import { LabelPill } from "../../components/LabelPill";
+import { NoTokenState } from "../../components/NoTokenState";
 import { useGitHub } from "../../github/GitHubContext";
 import { relTime } from "../../lib/format";
 import { pullLink } from "../../lib/links";
 import { getScope, subscribeScope } from "../../lib/scope";
-import { ALL, FilterChips } from "../../components/FilterChips";
-import { NoTokenState } from "../../components/NoTokenState";
-import { EmptyBlock, ErrorBlock, LoadingBlock } from "../../components/StateBlock";
+import { Button } from "../../ui";
+import { repoChipLabel } from "../issues/data";
 import {
   appendRows,
   buildSearchQuery,
@@ -29,11 +28,35 @@ import {
   type PullFilter,
   type PullRow,
 } from "./data";
-import { LabelPills } from "../../components/LabelPill";
-import { CiDot, DecisionBadge, DiffStat, Who } from "./badges";
-import classes from "./Pull.module.css";
+import {
+  DiffStat,
+  FilterSlot,
+  GitHubPage,
+  ListCard,
+  ListFoot,
+  ListMessage,
+  ListSkeleton,
+  Person,
+  RefreshButton,
+  SearchBar,
+  SectionHeader,
+  SpecTag,
+  StillMark,
+  partClasses as classes,
+  useDebounced,
+} from "./parts";
+import { ciMark, errorText, isMockUnavailable, plural, pullRowTag, tokenProblem } from "./view";
 
 const FILTER_KEY = "pulls.filter";
+
+const EMPTY_TEXT: Record<PullFilter, string> = {
+  all: "Nothing is open in your orgs right now.",
+  mine: "You have no open pull requests.",
+  "review-requested": "Nobody is waiting on your review.",
+  strandly: "Strandly has no open pull requests.",
+  involved: "Nothing open involves you.",
+  mentioned: "Nothing open mentions you.",
+};
 
 function readFilter(): PullFilter | null {
   try {
@@ -47,64 +70,63 @@ function writeFilter(f: PullFilter) {
   try {
     sessionStorage.setItem(FILTER_KEY, f);
   } catch {
-    // storage unavailable — fine
+    // storage unavailable: the choice just doesn't persist
   }
 }
 
-function PullRowItem({ row }: { row: PullRow }) {
+function PullRowItem({ row, viewer, repoLabel }: { row: PullRow; viewer: string | null; repoLabel: string }) {
+  const tag = pullRowTag(row);
+  const mark = ciMark(row.ci);
   return (
     <Link to={pullLink(row.repo, row.number)} className={classes.row}>
-      <Text className={classes.rowTitle} lineClamp={2}>
-        {row.title}
-      </Text>
-      <div className={classes.meta} style={{ marginTop: 4 }}>
-        <span className={classes.repoRef}>
-          {row.repo}#{row.number}
-        </span>
-        {row.isDraft ? (
-          <Badge color="gray" variant="light" radius="sm" size="sm">
-            Draft
-          </Badge>
-        ) : null}
-        <DecisionBadge decision={row.reviewDecision} />
-        <CiDot state={row.ci} />
-        <DiffStat additions={row.additions} deletions={row.deletions} />
-        {row.author ? <Who login={row.author.login} avatarUrl={row.author.avatarUrl} /> : null}
-        {row.comments > 0 ? (
-          <span className={classes.comments} title={`${row.comments} comments`}>
-            <IconMessageCircle size={14} stroke={1.75} />
-            {row.comments}
+      <span className={classes.rowMark}>
+        <StillMark status={mark.status} label={mark.label} />
+      </span>
+      <span style={{ minWidth: 0 }}>
+        <span className={classes.rowTitle}>{row.title}</span>
+        <span className={classes.rowMeta}>
+          <span className={classes.nowrap}>
+            {repoLabel} #{row.number}
           </span>
-        ) : null}
-        <span>{relTime(row.updatedAt)}</span>
-      </div>
-      {row.labels.length ? (
-        <div style={{ marginTop: 4 }}>
-          <LabelPills labels={row.labels} max={4} />
-        </div>
-      ) : null}
+          <Person login={row.author?.login} viewer={viewer} />
+          <DiffStat additions={row.additions} deletions={row.deletions} />
+          {row.comments > 0 ? <span className={classes.nowrap}>{plural(row.comments, "comment")}</span> : null}
+          {row.labels.slice(0, 3).map((l) => (
+            <span key={l.name} className={classes.rowLabel}>
+              <LabelPill label={l} />
+            </span>
+          ))}
+          <SpecTag spec={tag} className={classes.metaTag} />
+        </span>
+      </span>
+      <span className={classes.rowEnd}>
+        <span title={new Date(row.updatedAt).toLocaleString()}>{relTime(row.updatedAt)}</span>
+        <SpecTag spec={tag} />
+      </span>
     </Link>
   );
 }
 
 export function PullsPage() {
-  const { client, viewer, isMock, validating } = useGitHub();
+  const { client, viewer, validating, tokenError } = useGitHub();
   const { orgs } = useSyncExternalStore(subscribeScope, getScope, getScope);
 
   const [picked, setPicked] = useState<PullFilter | null>(readFilter);
   const filter = effectiveFilter(picked, !!viewer);
   const [text, setText] = useState("");
-  const [query] = useDebouncedValue(text, 350);
+  const query = useDebounced(text, 350).trim();
   const [repo, setRepo] = useState<string | null>(null);
 
   const [rows, setRows] = useState<PullRow[]>([]);
   const [total, setTotal] = useState(0);
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasNext, setHasNext] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The demo client answers every read with "no data": that is the no-token state, not a failure.
+  const [unavailable, setUnavailable] = useState(false);
 
   const login = viewer?.login ?? null;
   const q = useMemo(() => buildSearchQuery(orgs, filter, login, query), [orgs, filter, login, query]);
@@ -113,8 +135,8 @@ export function PullsPage() {
   // page 2 from minutes ago would be stitched under a just-refreshed page 1.
   const freshPages = useRef(false);
 
-  // First page. `fresh` (the Refresh button) bypasses the read cache and keeps the current rows on
-  // screen while it loads; a query change shows the loading block.
+  // First page. `fresh` (Refresh) bypasses the read cache and keeps the current rows on screen
+  // while it loads; a query change shows the loading rows.
   const load = useCallback(
     (fresh: boolean) => {
       if (!client) return;
@@ -131,15 +153,20 @@ export function PullsPage() {
       fetchPulls(client, q, null, { fresh })
         .then((p) => {
           if (my !== gen.current) return;
+          setUnavailable(false);
           setRows(p.rows);
-          // A repo narrowed before the query changed may no longer be in the results — don't strand the
-          // user on an empty list with the chip row hidden.
+          // A repo picked before the query changed may no longer be in the results: don't strand the
+          // user on an empty list.
           setRepo((r) => (r && p.rows.some((x) => x.repo === r) ? r : null));
           setTotal(p.total);
           setCursor(p.endCursor);
           setHasNext(p.hasNextPage);
         })
-        .catch((e) => my === gen.current && setError(e instanceof Error ? e.message : String(e)))
+        .catch((e) => {
+          if (my !== gen.current) return;
+          if (isMockUnavailable(e)) setUnavailable(true);
+          else setError(errorText(e));
+        })
         .finally(() => {
           if (my !== gen.current) return;
           setLoading(false);
@@ -150,9 +177,9 @@ export function PullsPage() {
   );
 
   useEffect(() => {
-    if (!client || isMock || validating) return;
+    if (!client || validating) return;
     load(false);
-  }, [client, isMock, validating, load]);
+  }, [client, validating, load]);
 
   const loadMore = useCallback(() => {
     if (!client || !cursor || more) return;
@@ -165,11 +192,12 @@ export function PullsPage() {
         setCursor(p.endCursor);
         setHasNext(p.hasNextPage);
       })
-      .catch((e) => my === gen.current && setError(e instanceof Error ? e.message : String(e)))
+      .catch((e) => my === gen.current && setError(errorText(e)))
       .finally(() => my === gen.current && setMore(false));
   }, [client, cursor, more, q]);
 
   const chips = useMemo(() => repoChips(rows), [rows]);
+  const repoOptions = useMemo(() => chips.map((c) => ({ repo: c.repo, label: repoChipLabel(c.repo, chips), count: c.count })), [chips]);
   const visible = useMemo(() => (repo ? rows.filter((r) => r.repo === repo) : rows), [rows, repo]);
 
   const pick = (f: PullFilter) => {
@@ -178,103 +206,101 @@ export function PullsPage() {
     setRepo(null);
   };
 
-  if (!client || isMock) {
-    return (
-      <Stack gap="sm" className={classes.root}>
-        <Title order={2}>Pull requests</Title>
-        <NoTokenState message="Add a GitHub token to review pull requests across your orgs." />
-      </Stack>
+  const noAccess = !client || unavailable;
+  const badToken = !!tokenError && !viewer && !validating;
+  const busy = loading || validating;
+
+  let body;
+  if (busy) body = <ListSkeleton label="Loading pull requests" />;
+  else if (error && rows.length === 0)
+    body = (
+      <ListMessage
+        icon={<IconAlertCircle size={26} stroke={1.6} />}
+        title="Couldn't load pull requests"
+        action={
+          <Button variant="secondary" onPress={() => load(true)}>
+            Try again
+          </Button>
+        }
+      >
+        {error}
+      </ListMessage>
     );
-  }
+  else if (visible.length === 0)
+    body = (
+      <ListMessage
+        icon={<IconGitPullRequest size={26} stroke={1.6} />}
+        title="No open pull requests"
+        action={
+          query ? (
+            <Button variant="secondary" onPress={() => setText("")}>
+              Clear search
+            </Button>
+          ) : undefined
+        }
+      >
+        {query ? `Nothing open matches “${query}”.` : EMPTY_TEXT[filter]}
+      </ListMessage>
+    );
+  else
+    body = (
+      <ListCard>
+        {visible.map((r) => (
+          <PullRowItem key={`${r.repo}#${r.number}`} row={r} viewer={login} repoLabel={repoChipLabel(r.repo, chips)} />
+        ))}
+      </ListCard>
+    );
 
   return (
-    <Stack gap="sm" className={classes.root}>
-      <Group justify="space-between" align="center" wrap="nowrap">
-        <Title order={2}>Pull requests</Title>
-        <Group gap={4} wrap="nowrap">
-          {!loading && !error ? (
-            <Text size="sm" c="dimmed" className="tabular">
-              {repo ? `${visible.length} of ` : ""}
-              {total} open
-            </Text>
+    <GitHubPage>
+      <SectionHeader
+        section="pulls"
+        end={noAccess || badToken ? null : <RefreshButton onPress={() => load(true)} busy={refreshing} isDisabled={busy} />}
+      />
+      {badToken ? (
+        <NoTokenState title="GitHub didn't accept your token" message={tokenProblem(tokenError ?? "")} action="Update your GitHub token" />
+      ) : noAccess ? (
+        <NoTokenState message="Add a GitHub token to see and review the open pull requests in your orgs." />
+      ) : (
+        <>
+          <SearchBar
+            label="Search pull requests"
+            placeholder="Search pull requests"
+            value={text}
+            onChange={setText}
+            repos={repoOptions}
+            repo={repo}
+            onRepo={setRepo}
+          />
+          <FilterSlot>
+            <FilterChips<PullFilter>
+              value={filter}
+              onChange={pick}
+              ariaLabel="Filter pull requests"
+              options={PULL_FILTERS.map((f) => {
+                const disabled = f.needsViewer && !viewer;
+                return { value: f.key, label: f.label, disabled, title: disabled ? "Add a GitHub token to use this filter" : undefined };
+              })}
+            />
+          </FilterSlot>
+          {body}
+          {!busy && visible.length > 0 ? (
+            <ListFoot>
+              <span>
+                {repo ? `${plural(visible.length, "pull request")} in this repository · ` : ""}
+                Showing {rows.length} of {total}
+              </span>
+              {error ? <span role="alert">{error}</span> : null}
+              {hasNext && !repo ? (
+                <Button variant="ghost" onPress={loadMore} isDisabled={more}>
+                  {more ? "Loading…" : "Load more"}
+                </Button>
+              ) : null}
+              {hasNext && repo ? <span>The repository filter covers loaded results. Clear it to load more.</span> : null}
+            </ListFoot>
           ) : null}
-          <Tooltip label="Refresh" withArrow>
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              size={40}
-              radius="xl"
-              aria-label="Refresh"
-              loading={refreshing}
-              disabled={loading || validating}
-              onClick={() => load(true)}
-            >
-              <IconRefresh size={18} />
-            </ActionIcon>
-          </Tooltip>
-        </Group>
-      </Group>
-
-      <TextInput
-        placeholder="Search open PRs… (supports repo:, label:, author:)"
-        value={text}
-        onChange={(e) => setText(e.currentTarget.value)}
-        leftSection={<IconSearch size={16} />}
-        rightSection={
-          text ? (
-            <ActionIcon variant="subtle" color="gray" size={32} radius="xl" onClick={() => setText("")} aria-label="Clear search">
-              <IconX size={16} />
-            </ActionIcon>
-          ) : null
-        }
-        rightSectionWidth={40}
-        size="md"
-        radius="xl"
-        inputMode="search"
-      />
-
-      <FilterChips<PullFilter>
-        value={filter}
-        onChange={pick}
-        layout="scroll"
-        ariaLabel="Filter"
-        options={PULL_FILTERS.map((f) => {
-          const disabled = f.needsViewer && !viewer;
-          return { value: f.key, label: f.label, disabled, title: disabled ? "Add a GitHub token to use this filter" : undefined };
-        })}
-      />
-
-      {chips.length > 1 ? (
-        <FilterChips
-          value={repo ?? ALL}
-          onChange={(v) => setRepo(v === ALL ? null : v)}
-          variant="outline"
-          layout="scroll"
-          ariaLabel="Repository"
-          options={[
-            { value: ALL, label: "All repos" },
-            ...chips.map((c) => ({ value: c.repo, label: c.repo.split("/")[1] ?? c.repo, count: c.count })),
-          ]}
-        />
-      ) : null}
-
-      {loading || validating ? <LoadingBlock label="Loading pull requests…" /> : null}
-      {!loading && error ? <ErrorBlock error={error} /> : null}
-      {!loading && !validating && !error && visible.length === 0 ? <EmptyBlock label="No open pull requests match." /> : null}
-
-      {!loading && !validating && visible.length > 0 ? (
-        <Stack gap={6}>
-          {visible.map((r) => (
-            <PullRowItem key={`${r.repo}#${r.number}`} row={r} />
-          ))}
-        </Stack>
-      ) : null}
-
-      {!loading && hasNext ? (
-        <Button variant="light" color="gray" radius="xl" onClick={loadMore} loading={more} h={40} fullWidth>
-          Load more
-        </Button>
-      ) : null}
-    </Stack>
+        </>
+      )}
+    </GitHubPage>
   );
 }
