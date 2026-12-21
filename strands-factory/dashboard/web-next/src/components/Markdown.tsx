@@ -21,9 +21,10 @@
  * `hljs-*` classes on the hast tree — still React elements, no HTML string — and leaves unlabeled or
  * unknown-language blocks as plain text (`detect: false`: guessing a language for tool output and
  * logs colors them wrong more often than right). Colors live in Markdown.module.css.
+ *
+ * Type size follows `--md-size` and `--md-leading` from the surrounding view (14px / 1.55 by default).
  */
 import { createContext, useContext, type ReactNode } from "react";
-import { Anchor, Typography } from "@mantine/core";
 import ReactMarkdown, { type Options as MarkdownOptions } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkBreaks from "remark-breaks";
@@ -44,9 +45,9 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   if (!href || href.startsWith("#")) return <>{children}</>;
   return (
     <InLink.Provider value={true}>
-      <Anchor href={href} size="sm" target="_blank" rel="noopener noreferrer">
+      <a href={href} target="_blank" rel="noopener noreferrer">
         {children}
-      </Anchor>
+      </a>
     </InLink.Provider>
   );
 }
@@ -60,10 +61,10 @@ const COMPONENTS = { a: Link, img: Image };
 
 export function Markdown({ text }: { text: string }) {
   return (
-    <Typography className={classes.body}>
+    <div className={classes.body}>
       <ReactMarkdown remarkPlugins={PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={COMPONENTS}>
         {text}
       </ReactMarkdown>
-    </Typography>
+    </div>
   );
 }

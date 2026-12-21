@@ -3,29 +3,44 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border-radius: var(--mantine-radius-sm);
-  font-weight: 600;
-  font-size: var(--mantine-font-size-sm);
+  padding: 5px 8px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font: 560 13.5px var(--ui-font);
+  color: var(--ui-text-3);
+  cursor: pointer;
 }
-
+.label:hover {
+  background: var(--ui-hover);
+  color: var(--ui-text-2);
+}
 .text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .pencil {
-  flex: 0 0 auto;
-  opacity: 0.45;
+  flex: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
 }
-
 .label:hover .pencil,
 .label:focus-visible .pencil {
-  opacity: 0.9;
+  opacity: 0.8;
 }
-
 .input {
-  flex: 1 1 auto;
   min-width: 0;
+  width: min(320px, 100%);
+  font: 560 13.5px var(--ui-font);
+  color: var(--ui-text);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-brand);
+  box-shadow: 0 0 0 3px var(--ui-brand-line);
+  border-radius: 8px;
+  padding: 5px 8px;
+  margin-left: -8px;
+  outline: none;
 }

@@ -301,3 +301,106 @@ export function isThinking(streaming: boolean | undefined, rows: Row[] | null): 
   if (!rows || rows.length === 0) return true;
   return rows[rows.length - 1].kind !== "text";
 }
+
+// --- Day dividers ---------------------------------------------------------------------------------
+
+/** The local calendar day of a time, as a comparable key. */
+function localDay(d: Date): string {
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+/** "Today", "Yesterday", or a short date ("Mon, Dec 14"; with the year when it isn't this year's). */
+export function dayLabel(when: Date, now: Date = new Date()): string {
+  if (localDay(when) === localDay(now)) return "Today";
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (localDay(when) === localDay(yesterday)) return "Yesterday";
+  return when.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
+/**
+ * The day dividers of a transcript: message index → label, at the first message of each day.
+ * A message without a timestamp (one streamed into this page) belongs to today.
+ */
+export function dayBreaks(messages: ChatMessage[], now: Date = new Date()): Map<number, string> {
+  const out = new Map<number, string>();
+  let last: string | null = null;
+  messages.forEach((m, i) => {
+    const t = m.timestamp ? new Date(m.timestamp) : now;
+    const when = Number.isFinite(t.getTime()) ? t : now;
+    const key = localDay(when);
+    if (key !== last) out.set(i, dayLabel(when, now));
+    last = key;
+  });
+  return out;
+}
+
+// --- Who wrote each reply -------------------------------------------------------------------------
+
+/**
+ * The personality that wrote each agent message (user messages get null): the run that started
+ * last at or before the message's time. Otherwise a stored message takes `opened` (the voice the
+ * chat had before any switch), and a reply streamed into this page takes the personality its send
+ * asked for (`sent`: the panel-local id of a user message → its personality), else `current`.
+ * `fallback` is the voice of a run that recorded none.
+ */
+export function replyPersonalities(
+  messages: ChatMessage[],
+  runs: readonly { startedAt?: string; personality?: string }[],
+  sent: ReadonlyMap<number, string>,
+  voices: { current: string; opened: string; fallback: string },
+): (string | null)[] {
+  const { current, opened, fallback } = voices;
+  const starts = runs
+    .map((r) => ({ at: r.startedAt ? Date.parse(r.startedAt) : Number.NaN, personality: r.personality || fallback }))
+    .filter((r) => Number.isFinite(r.at))
+    .sort((a, b) => a.at - b.at);
+  const byTime = (iso: string | undefined): string | null => {
+    const t = iso ? Date.parse(iso) : Number.NaN;
+    if (!Number.isFinite(t)) return null;
+    let found: string | null = null;
+    for (const r of starts) {
+      if (r.at > t) break;
+      found = r.personality;
+    }
+    return found;
+  };
+  let lastSend: string | null = null;
+  return messages.map((m) => {
+    if (m.role === "user") {
+      lastSend = m.id !== undefined ? (sent.get(m.id) ?? null) : null;
+      return null;
+    }
+    const stored = m.timestamp !== undefined || m.historyId !== undefined;
+    return byTime(m.timestamp) ?? (stored ? opened : (lastSend ?? current));
+  });
+}
+
+// --- Folded tool runs -----------------------------------------------------------------------------
+
+/** A run of more tool calls than this folds into one summary row. */
+export const FOLD_STEPS = 2;
+
+/**
+ * The summary row of a folded run of tool activity: "6 steps · 1 failed", the latest call's
+ * preview, and one outcome for the run (running while a call still waits in a streaming reply,
+ * failed when any step failed).
+ */
+export function activitySummary(
+  items: ActivityRow[],
+  streaming: boolean,
+): { label: string; latest: string; state: "ok" | "failed" | "running" | "none" } {
+  const steps = items.filter((it): it is ToolRow | ResultRow => it.kind !== "context");
+  const failed = steps.filter((it) => (it.kind === "tool" ? it.result?.status === "error" : it.status === "error")).length;
+  const waiting = steps.some((it) => it.kind === "tool" && !it.result);
+  const last = steps[steps.length - 1];
+  const latest = !last ? "" : last.kind === "tool" ? `${last.name} ${previewInput(last.input, 80)}`.trim() : previewInput(last.text, 80);
+  const label = `${steps.length} steps${failed ? ` · ${failed} failed` : ""}`;
+  const state = streaming && waiting ? "running" : failed ? "failed" : waiting ? "none" : "ok";
+  return { label, latest, state };
+}

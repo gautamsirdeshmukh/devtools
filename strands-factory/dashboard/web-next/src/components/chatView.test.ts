@@ -3,9 +3,12 @@ import type { ChatBlock } from "../api/types";
 import type { ChatMessage } from "../api/types";
 import {
   type ActivityRow,
+  activitySummary,
   anchoredScrollTop,
   clipDetail,
   contextLabel,
+  dayBreaks,
+  dayLabel,
   foldToolTurns,
   groupBlocks,
   historyCaption,
@@ -16,6 +19,7 @@ import {
   prependPage,
   PREVIEW_SOURCE_MAX,
   previewInput,
+  replyPersonalities,
 } from "./chatView";
 
 describe("scroll pinning", () => {
@@ -348,5 +352,80 @@ describe("context blocks (text the agent added to a turn)", () => {
     expect(contextLabel("github-context-injector:injector")).toBe("github");
     expect(contextLabel("summary")).toBe("summary");
     expect(contextLabel("strands:context-injector")).toBe("");
+  });
+});
+
+describe("day dividers", () => {
+  const now = new Date(2026, 11, 21, 15, 0);
+  it("labels today, yesterday and older days", () => {
+    expect(dayLabel(new Date(2026, 11, 21, 9, 0), now)).toBe("Today");
+    expect(dayLabel(new Date(2026, 11, 20, 23, 0), now)).toBe("Yesterday");
+    expect(dayLabel(new Date(2026, 11, 14, 9, 0), now)).not.toMatch(/2026/);
+    expect(dayLabel(new Date(2025, 11, 14, 9, 0), now)).toMatch(/2025/);
+  });
+
+  it("marks the first message of each day; live messages are today", () => {
+    const at = (d: number, h: number) => new Date(2026, 11, d, h).toISOString();
+    const msgs: ChatMessage[] = [
+      { role: "user", text: "a", timestamp: at(20, 9) },
+      { role: "agent", text: "b", timestamp: at(20, 10) },
+      { role: "user", text: "c", timestamp: at(21, 9) },
+      { role: "user", text: "d", id: 1 },
+    ];
+    expect([...dayBreaks(msgs, now).entries()]).toEqual([
+      [0, "Yesterday"],
+      [2, "Today"],
+    ]);
+  });
+});
+
+describe("replyPersonalities", () => {
+  const t = (min: number) => new Date(Date.UTC(2026, 11, 21, 12, min)).toISOString();
+  const runs = [
+    { startedAt: t(0) },
+    { startedAt: t(10), personality: "chill" },
+  ];
+  const voices = { current: "hype", opened: "terse", fallback: "strandly" };
+
+  it("gives a stored reply the voice of the run that was running when it was written", () => {
+    const msgs: ChatMessage[] = [
+      { role: "user", text: "a", timestamp: t(1) },
+      { role: "agent", text: "b", timestamp: t(2) },
+      { role: "user", text: "c", timestamp: t(11) },
+      { role: "agent", text: "d", timestamp: t(12) },
+    ];
+    expect(replyPersonalities(msgs, runs, new Map(), voices)).toEqual([null, "strandly", null, "chill"]);
+  });
+
+  it("keeps the opening voice for stored replies no run explains", () => {
+    const msgs: ChatMessage[] = [
+      { role: "agent", text: "older", timestamp: "2020-01-01T00:00:00Z" },
+      { role: "agent", text: "undated", historyId: "s#4" },
+    ];
+    expect(replyPersonalities(msgs, runs, new Map(), voices)).toEqual(["terse", "terse"]);
+  });
+
+  it("gives a streamed reply its send's voice, and the current one when nothing tells", () => {
+    const msgs: ChatMessage[] = [
+      { role: "user", text: "hi", id: 3 },
+      { role: "agent", text: "live", streaming: true },
+      { role: "agent", text: "joined" },
+    ];
+    expect(replyPersonalities(msgs, runs, new Map([[3, "terse"]]), voices)).toEqual([null, "terse", "terse"]);
+    expect(replyPersonalities([{ role: "agent", text: "x" }], [], new Map(), voices)).toEqual(["hype"]);
+  });
+});
+
+describe("activitySummary", () => {
+  const ok = { status: "success", text: "fine" };
+  const tool = (name: string, result?: { status: string; text: string }): ActivityRow => ({ kind: "tool", name, input: '{"command":"ls"}', result });
+  it("counts steps and failures and previews the latest call", () => {
+    const s = activitySummary([tool("read", ok), tool("shell", { status: "error", text: "x" }), { kind: "context", source: "c", text: "t" }, tool("shell", ok)], false);
+    expect(s).toEqual({ label: "3 steps · 1 failed", latest: "shell command: ls", state: "failed" });
+  });
+  it("spins only while a call waits in a streaming reply", () => {
+    expect(activitySummary([tool("a", ok), tool("b", ok), tool("c")], true).state).toBe("running");
+    expect(activitySummary([tool("a", ok), tool("b", ok), tool("c")], false).state).toBe("none");
+    expect(activitySummary([tool("a", ok), tool("b", ok), tool("c", ok)], false).state).toBe("ok");
   });
 });

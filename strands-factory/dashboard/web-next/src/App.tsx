@@ -2,9 +2,9 @@ import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { LegacyPage, Shell } from "./shell/Shell";
 import { ROUTES, issueLink, pullLink, sessionLink } from "./lib/links";
 import { OverviewPage } from "./features/overview/OverviewPage";
+import { ChatPage } from "./features/chat/ChatPage";
+import { ChatsPage } from "./features/chat/ChatsPage";
 import { NewChatPage } from "./features/chat/NewChatPage";
-import { SessionsPage } from "./features/strandly/SessionsPage";
-import { SessionPage } from "./features/strandly/SessionPage";
 import { IssuesPage } from "./features/issues/IssuesPage";
 import { IssuePage } from "./features/issues/IssuePage";
 import { PullsPage } from "./features/pulls/PullsPage";
@@ -35,8 +35,8 @@ export function App() {
       <Routes>
         <Route path={ROUTES.overview} element={<OverviewPage />} />
         <Route path={ROUTES.chat} element={<NewChatPage />} />
-        <Route path={`${ROUTES.chat}/:sessionId`} element={<SessionPage />} />
-        <Route path={ROUTES.chats} element={<LegacyPage><SessionsPage /></LegacyPage>} />
+        <Route path={`${ROUTES.chat}/:sessionId`} element={<ChatPage />} />
+        <Route path={ROUTES.chats} element={<ChatsPage />} />
         <Route path={ROUTES.github} element={<Navigate to={ROUTES.pulls} replace />} />
         <Route path={ROUTES.issues} element={<LegacyPage><IssuesPage /></LegacyPage>} />
         <Route path={`${ROUTES.issues}/:owner/:repo/:number`} element={<LegacyPage><IssuePage /></LegacyPage>} />

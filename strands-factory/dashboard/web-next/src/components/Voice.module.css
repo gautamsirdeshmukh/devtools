@@ -1,18 +1,97 @@
-/* The composer's voice line. See Voice.tsx. */
+/* The composer's mic button and voice line. See Voice.tsx. */
+.mic {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: transparent;
+  color: var(--ui-text-3);
+  cursor: pointer;
+  outline: none;
+}
+.mic[data-hovered] {
+  background: var(--ui-hover);
+  color: var(--ui-text-2);
+}
+.mic[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 2px;
+}
+.recording,
+.recording[data-hovered] {
+  background: var(--ui-failed);
+  color: var(--ui-on-brand);
+}
 .bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  font-size: var(--mantine-font-size-xs);
-  color: var(--mantine-color-dimmed);
+  gap: 9px;
+  min-height: 30px;
+  font-size: 13px;
+  color: var(--ui-text-2);
+}
+.timer {
+  font-variant-numeric: tabular-nums;
 }
 .dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--mantine-color-red-6);
+  background: var(--ui-failed);
   animation: pulse 1.2s ease-in-out infinite;
+}
+.cancel {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  font: 600 12.5px var(--ui-font);
+  color: var(--ui-text-3);
+  padding: 5px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  outline: none;
+}
+.cancel[data-hovered] {
+  background: var(--ui-hover);
+  color: var(--ui-text-2);
+}
+.cancel[data-focus-visible],
+.dismiss[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+}
+.error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px 7px 12px;
+  border-radius: 10px;
+  background: var(--ui-needs-bg);
+  color: var(--ui-needs);
+  font-size: 13px;
+  font-weight: 550;
+}
+.error > span {
+  flex: 1;
+  min-width: 0;
+}
+.dismiss {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  outline: none;
+}
+.dismiss[data-hovered] {
+  background: var(--ui-hover);
 }
 @keyframes pulse {
   50% {
@@ -22,5 +101,11 @@
 @media (prefers-reduced-motion: reduce) {
   .dot {
     animation: none;
+  }
+}
+@media (max-width: 767.98px) {
+  .mic {
+    width: 44px;
+    height: 44px;
   }
 }
