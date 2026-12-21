@@ -1,22 +1,20 @@
-/* Global tokens + mobile plumbing. Component styling stays in Mantine props / CSS modules. */
+/* Global plumbing: safe-area insets, scrollbars, links, syntax colors, and the surface variables the
+   remaining Mantine screens use. New screens take everything from src/ui/tokens.css. */
 
 :root {
-  /* Surface tiers — tone, not lines. Light values; dark overrides below. */
-  --portal-page: #f6f6f7;
-  --portal-surface: #ffffff;
-  --portal-surface-2: #eeeef0;
-  --portal-nav: #ffffff;
-  --portal-bottom-nav-h: 60px;
-  --portal-header-h: 52px;
+  /* Mantine screens' surfaces, on the rebuilt palette so they sit in the new shell. */
+  --portal-page: var(--ui-bg);
+  --portal-surface: var(--ui-surface);
+  --portal-surface-2: color-mix(in oklab, var(--ui-surface), var(--ui-text) 6%);
+  /* Mantine screens offset fixed and sticky bars by these: the shell has no top header, and its
+     phone tab bar is --ui-tabbar-h tall above the safe area. */
+  --portal-bottom-nav-h: var(--ui-tabbar-h);
+  --portal-header-h: 0px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
 }
 
 [data-mantine-color-scheme="dark"] {
-  --portal-page: var(--mantine-color-dark-7);
-  --portal-surface: var(--mantine-color-dark-6);
-  --portal-surface-2: var(--mantine-color-dark-5);
-  --portal-nav: var(--mantine-color-dark-8);
   /* Mantine 9 paints <Code> with dark-6 — the card surface itself — so an inline chip vanished on
      cards. Keep the Mantine 7 tint (dark-5 here, gray-1 in light) so it reads as a chip. */
   --code-bg: var(--mantine-color-dark-5);
@@ -28,7 +26,6 @@
 
 html,
 body {
-  background: var(--portal-page);
   -webkit-text-size-adjust: 100%;
   overscroll-behavior-y: none; /* no rubber-band over the app shell on mobile */
 }
@@ -38,16 +35,11 @@ body {
   min-height: 100dvh;
 }
 
-/* Mantine's AppShell paints its own background; make it the page tone. */
-.mantine-AppShell-main {
-  background: var(--portal-page);
-}
-
 /* Thin, unobtrusive scrollbars on desktop. */
 @media (pointer: fine) {
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--mantine-color-default-border) transparent;
+    scrollbar-color: var(--ui-line-strong) transparent;
   }
 }
 

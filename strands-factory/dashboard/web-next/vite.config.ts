@@ -28,15 +28,17 @@ export default defineConfig({
       registerType: "prompt",
       includeAssets: ["icons/*.png"],
       manifest: {
-        name: "Strands Maintainer Portal",
-        short_name: "Strands",
-        description: "Today · Strandly · Issues · PRs — the maintainer's workspace with the Strandly agent.",
+        name: "Strandly",
+        short_name: "Strandly",
+        description: "Chat with Strandly, see what needs you, and follow its work on GitHub.",
         start_url: "./",
         scope: "./",
         display: "standalone",
         orientation: "portrait",
-        background_color: "#121215",
-        theme_color: "#0c0c0e",
+        // A manifest takes one color per field: the light --ui-bg (src/ui/tokens.css). index.html
+        // sets theme-color per scheme for the running app.
+        background_color: "#f4f5f1",
+        theme_color: "#f4f5f1",
         icons: [
           { src: "icons/icon-192.png", sizes: "192x192", type: "image/png" },
           { src: "icons/icon-512.png", sizes: "512x512", type: "image/png" },

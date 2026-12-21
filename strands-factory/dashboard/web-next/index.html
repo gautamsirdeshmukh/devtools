@@ -3,20 +3,28 @@
   <head>
     <meta charset="UTF-8" />
     <!-- interactive-widget=resizes-content: Android Chrome shrinks the layout viewport when the keyboard opens,
-         so fixed/100dvh surfaces (chat composer, the sessions bottom sheet) rise with it instead of hiding under it. -->
+         so fixed/100dvh surfaces (chat composer, bottom sheets) rise with it instead of hiding under it. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#0c0c0e" />
-    <meta name="color-scheme" content="dark light" />
+    <!-- The theme colors and the paint below mirror --ui-bg in src/ui/tokens.css, light then dark. -->
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f5f1" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1411" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Strands" />
+    <!-- default, not black-translucent: translucent keeps white status-bar text, unreadable on the light page. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Strandly" />
     <link rel="icon" type="image/png" href="./icons/frog.png" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-    <title>Strands Maintainer Portal</title>
+    <title>Strandly</title>
     <style>
-      /* Paint the page dark before the bundle loads — no white flash on launch. */
-      html { background: #121215; }
+      /* The page color until Mantine marks the scheme on <html>, so launch never flashes the other
+         scheme while the bundle loads; the tokens take over once the attribute is set. */
+      html:not([data-mantine-color-scheme]) { background: #f4f5f1; }
+      @media (prefers-color-scheme: dark) {
+        html:not([data-mantine-color-scheme]),
+        html:not([data-mantine-color-scheme]) body { background: #0f1411; }
+      }
     </style>
   </head>
   <body>
