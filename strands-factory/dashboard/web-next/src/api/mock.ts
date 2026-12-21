@@ -32,9 +32,11 @@ import {
   MOCK_DEFAULT_MODEL,
   MOCK_HISTORY,
   MOCK_MODEL_PROVIDERS,
+  MOCK_PORTAL_ACTOR,
   MOCK_SCHEDULE_SKILLS,
   MOCK_SESSION_SEARCH,
   MOCK_WORK_PRODUCTS,
+  mockConversations,
   mockSchedules,
 } from "./fixtures";
 import { ApiError, CursorExpiredError } from "./errors";
@@ -211,6 +213,24 @@ function mockTranscript(sessionId: string): ChatMessage[] {
   // The newest turn is a long agent run (BULKY_TURN), so the first history page shows one.
   const bulky = mockBulkyTurn(sessionId, MOCK_TRANSCRIPT_LENGTH - BULKY_TURN.length * 2 - 2, base);
   return [...out.slice(0, MOCK_TRANSCRIPT_LENGTH - bulky.length), ...bulky];
+}
+
+/** A fixture conversation's short transcript: its ask, then its result or its error. */
+function conversationTranscript(s: SessionSummary): ChatMessage[] {
+  const at = Date.parse(s.last_activity ?? "") || Date.now();
+  const ask = s.description || s.latest_prompt || s.title || "Take a look at this.";
+  const reply = s.error ? `The run failed: ${s.error}` : s.result_summary || "Working on it.";
+  return [
+    { role: "user", text: ask, blocks: [{ kind: "text", text: ask }], timestamp: new Date(at - 5 * 60_000).toISOString(), historyId: `${s.session_id}#0` },
+    {
+      role: "agent",
+      text: reply,
+      blocks: [{ kind: "text", text: reply, ...(s.error ? { failed: true } : {}) }],
+      timestamp: new Date(at).toISOString(),
+      historyId: `${s.session_id}#1`,
+      ...(s.error ? { failed: true } : {}),
+    },
+  ];
 }
 
 // --- A bulky agent run -----------------------------------------------------------------------------
@@ -507,11 +527,7 @@ function mockBulkyTurn(sessionId: string, start: number, base: number): ChatMess
 
 // --- Scheduled jobs (in memory) --------------------------------------------------------------------
 
-const MOCK_ACTOR = {
-  actor: "portal:11111111-2222-3333-4444-555555555555",
-  surface: "dashboard",
-  issuer: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_demo",
-};
+const MOCK_ACTOR = MOCK_PORTAL_ACTOR;
 const SCHEDULE_DEFINITION = ["name", "kind", "expression", "timezone", "prompt", "skill", "session_mode", "notify", "status", "expires_at"] as const;
 
 /** The live client's error shape, so views handle mock and live failures alike. */
@@ -595,14 +611,20 @@ function mockScheduleErrors(spec: ScheduleSpec, now: number, original?: Schedule
   return [];
 }
 
+/** How long a run launched on this page counts as running in the mock session list. */
+const MOCK_RUN_MS = 45_000;
+
 export class MockApi implements PortalApi {
   private store: WorkProduct[] = clone(MOCK_WORK_PRODUCTS);
   private history: WorkProduct[] = clone(MOCK_HISTORY);
   // Live chat turns launched this session, keyed by task id (so poll can stream the canned reply).
   private chatTasks = new Map<string, MockChatTask>();
   private chatRuns = new Map<string, SessionRun[]>();
-  private titles = new Map<string, string>();
+  /** Renamed titles; null is a cleared one. */
+  private titles = new Map<string, string | null>();
   private schedules: Schedule[] = mockSchedules();
+  /** Sessions a schedule run started on this page, with when (see listSessions). */
+  private scheduleLaunches = new Map<string, string>();
   private scheduleRevisions = new Map<string, ScheduleRevision[]>(
     this.schedules.map((j) => [j.id, [{ rev: j.version, action: j.version === 1 ? "create" : "update", actor: j.updated_by, at: j.updated_at, snapshot: snapshotOf(j) }]]),
   );
@@ -727,8 +749,13 @@ export class MockApi implements PortalApi {
     // chat's history paging is exercised with no backend; anything else is a fresh conversation.
     // Honors `limit`/`before` exactly like the live route: newest page first, opaque cursor for the
     // page before it, null at the beginning, 409-equivalent on a cursor that no longer parses.
-    const all = this.all().some((w) => w.session_id === sessionId) ? mockTranscript(sessionId) : [];
-    const title = this.titles.get(sessionId) ?? null;
+    const conversation = mockConversations().find((s) => s.session_id === sessionId);
+    const all = this.all().some((w) => w.session_id === sessionId)
+      ? mockTranscript(sessionId)
+      : conversation
+        ? conversationTranscript(conversation)
+        : [];
+    const title = this.titles.has(sessionId) ? (this.titles.get(sessionId) ?? null) : (conversation?.title ?? null);
     const runs = [...(this.chatRuns.get(sessionId) ?? [])];
     if (!query) return { messages: all, nextCursor: null, title, runs };
     const limit = Math.max(1, Math.min(query.limit ?? 50, 200));
@@ -751,9 +778,10 @@ export class MockApi implements PortalApi {
 
   async listSessions(limit?: number): Promise<SessionSummary[]> {
     await delay();
-    // Group the fixture work products by session (mirrors the handler's `_sessions`) so the demo
-    // Sessions list lines up with the mock items, newest-active first.
-    const bySession = new Map<string, SessionSummary>();
+    // The fixture conversations, plus the work products grouped by session (mirrors the handler's
+    // `_sessions`) so the demo lists line up with the mock items, newest-active first. A drafted
+    // work product is a finished run whose result waits for a maintainer.
+    const bySession = new Map<string, SessionSummary>(mockConversations().map((s) => [s.session_id, s]));
     for (const wp of [...this.all()].sort((a, b) => b.updated_at.localeCompare(a.updated_at))) {
       const existing = bySession.get(wp.session_id);
       if (existing) {
@@ -765,14 +793,38 @@ export class MockApi implements PortalApi {
           runs: 1,
           tokens_total: 0,
           last_activity: wp.updated_at,
-          last_status: wp.status === "posted" ? "completed" : "running",
+          last_status: "completed",
           latest_prompt: wp.tldr,
           target: wp.target_url,
           description: `${wp.kind}: ${wp.tldr}`,
+          title: wp.title,
+          result_summary: wp.tldr,
         });
       }
     }
-    const sessions = [...bySession.values()].map((s) => ({ ...s, title: this.titles.get(s.session_id) ?? null }));
+    // Runs launched on this page run for a while, then finish, like a live session's ledger row.
+    const launched = new Map(this.scheduleLaunches);
+    for (const [sessionId, runs] of this.chatRuns) {
+      const startedAt = runs[runs.length - 1]?.startedAt;
+      if (startedAt && startedAt > (launched.get(sessionId) ?? "")) launched.set(sessionId, startedAt);
+    }
+    for (const [sessionId, startedAt] of launched) {
+      const prev = bySession.get(sessionId);
+      const running = Date.now() - Date.parse(startedAt) < MOCK_RUN_MS;
+      bySession.set(sessionId, {
+        session_id: sessionId,
+        tokens_total: 0,
+        ...prev,
+        runs: (prev?.runs ?? 0) + 1,
+        last_activity: running ? startedAt : new Date(Date.parse(startedAt) + MOCK_RUN_MS).toISOString(),
+        last_status: running ? "running" : "completed",
+        error: null,
+        result_summary: running ? (prev?.result_summary ?? null) : "Done. This was a mock run.",
+      });
+    }
+    const sessions = [...bySession.values()]
+      .map((s) => ({ ...s, title: this.titles.has(s.session_id) ? (this.titles.get(s.session_id) ?? null) : (s.title ?? null) }))
+      .sort((a, b) => (b.last_activity ?? "").localeCompare(a.last_activity ?? ""));
     return limit ? sessions.slice(0, limit) : sessions;
   }
 
@@ -793,8 +845,7 @@ export class MockApi implements PortalApi {
     if (clean.length > SESSION_TITLE_MAX_LEN) {
       throw new ApiError(`PATCH ${path} → 400: title must be at most ${SESSION_TITLE_MAX_LEN} characters`, 400);
     }
-    if (clean) this.titles.set(sessionId, clean);
-    else this.titles.delete(sessionId);
+    this.titles.set(sessionId, clean || null);
     return clean || null;
   }
 
@@ -907,6 +958,7 @@ export class MockApi implements PortalApi {
     const day = now.toISOString().slice(0, 10).replace(/-/g, "");
     const session = job.session_mode === "single" ? `sched-${id}` : `sched-${id}-${day}`;
     job.last_run = { time: now.toISOString(), status: "dispatched", session_id: session, trigger: "manual" };
+    this.scheduleLaunches.set(session, now.toISOString());
     return { status: "dispatched", session_id: session, task_id: `mock-${Date.now().toString(36)}` };
   }
 
@@ -955,12 +1007,14 @@ export class MockApi implements PortalApi {
   async listScheduleRuns(id: string, opts: { days?: number; limit?: number } = {}): Promise<ScheduleRuns> {
     await delay(120);
     const job = this.schedules.find((j) => j.id === id);
+    const session = job?.last_run ? mockConversations().find((s) => s.session_id === job.last_run?.session_id) : undefined;
     const runs = job?.last_run
       ? [
           {
             task_id: `mock-${id}-1`,
             session_id: job.last_run.session_id,
-            status: job.last_run.status === "busy" ? "cancelled" : "completed",
+            status: session?.last_status ?? (job.last_run.status === "busy" ? "cancelled" : "completed"),
+            ...(session?.error ? { error: session.error } : {}),
             started_at: job.last_run.time,
             ended_at: new Date(Date.parse(job.last_run.time) + 4 * 60_000).toISOString(),
             duration_ms: 240_000,

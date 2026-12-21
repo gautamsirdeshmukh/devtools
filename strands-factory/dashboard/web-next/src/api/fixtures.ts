@@ -7,11 +7,31 @@
  * `strands-agents/harness-sdk`, plus `tools` / `samples` and the `strands-labs` org.
  */
 import type { WorkProduct } from "../types/workProduct";
-import type { Schedule, SessionSearchHit } from "./types";
+import { itemToSessionId } from "../lib/sessionId";
+import type { Schedule, ScheduleActor, SessionSearchHit, SessionSummary } from "./types";
 
 function iso(minutesAgo: number): string {
   return new Date(Date.now() - minutesAgo * 60_000).toISOString();
 }
+
+/** `YYYYMMDD` (UTC) of the moment `minutesAgo` before now, as schedule session ids spell it. */
+function day(minutesAgo: number): string {
+  return iso(minutesAgo).slice(0, 10).replace(/-/g, "");
+}
+
+/** The mock viewer as the schedules API records them: a portal subject with its issuer. */
+export const MOCK_PORTAL_ACTOR: ScheduleActor = {
+  actor: "portal:11111111-2222-3333-4444-555555555555",
+  surface: "dashboard",
+  issuer: "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_demo",
+};
+
+/** The mock viewer's GitHub login (github/mock.ts `MOCK_VIEWER`), which their portal session ids carry. */
+const VIEWER = "example-maintainer";
+
+/** The viewer's weekly job whose last run failed (its session is in {@link mockConversations}). */
+const DEPENDENCY_REPORT_ID = "weekly-dependency-report";
+const DEPENDENCY_REPORT_SESSION = `sched-${DEPENDENCY_REPORT_ID}-${day(180)}`;
 
 const REVIEW_1: WorkProduct = {
   work_product_id: "wp_review_0001",
@@ -380,5 +400,129 @@ export function mockSchedules(): Schedule[] {
       updated_at: iso(90),
       last_run: null,
     },
+    {
+      ...base,
+      id: DEPENDENCY_REPORT_ID,
+      name: "Weekly dependency report",
+      kind: "recurring",
+      expression: "cron(0 9 ? * MON *)",
+      timezone: "UTC",
+      prompt: "Summarize new Dependabot alerts across the SDK repositories and update the tracking issue.",
+      skill: null,
+      session_mode: "daily",
+      notify: null,
+      status: "active",
+      enabled: true,
+      version: 4,
+      created_by: MOCK_PORTAL_ACTOR,
+      updated_by: MOCK_PORTAL_ACTOR,
+      created_at: iso(60 * 24 * 45),
+      updated_at: iso(60 * 24 * 6),
+      last_run: { time: iso(180), status: "dispatched", session_id: DEPENDENCY_REPORT_SESSION, trigger: "schedule" },
+    },
+  ];
+}
+
+// --- Conversations ---------------------------------------------------------------------------------
+
+const HARNESS = "strands-agents/harness-sdk";
+const pr = (repo: string, n: number) => ({ session_id: itemToSessionId(repo, "pr", n), target: `https://github.com/${repo}/pull/${n}` });
+
+/**
+ * Ledger-shaped sessions beyond the work products' (see MockApi.listSessions): the viewer's chats
+ * (one failed, one running, one done), the team's running work, today's finished work, the failed
+ * run of the viewer's schedule, and Strandly's takes on the PRs the mock GitHub client reports.
+ */
+export function mockConversations(): SessionSummary[] {
+  const row = (s: Partial<SessionSummary> & { session_id: string; last_activity: string; last_status: string }): SessionSummary => ({
+    runs: 1,
+    tokens_total: 0,
+    latest_prompt: null,
+    target: null,
+    description: null,
+    title: null,
+    result_summary: null,
+    error: null,
+    trigger_source: "portal:chat",
+    personality: null,
+    ...s,
+  });
+  return [
+    row({
+      session_id: `portal-${VIEWER}-20261219-a1b2c3d4`,
+      title: "Port the eval runner to Rust",
+      description: "Port the eval runner to Rust and keep the CLI flags the same.",
+      last_activity: iso(120),
+      last_status: "failed",
+      runs: 3,
+      error: "Sandbox out of disk during `cargo build --release`: No space left on device (os error 28).",
+    }),
+    row({
+      session_id: `portal-${VIEWER}-20261221-b2c3d4e5`,
+      description: "Check the other retry tests for the same pattern",
+      latest_prompt: "Check the other retry tests for the same pattern",
+      last_activity: iso(0),
+      last_status: "running",
+    }),
+    row({
+      session_id: `portal-${VIEWER}-20261221-c3d4e5f6`,
+      title: "Docs links broke on main",
+      last_activity: iso(50),
+      last_status: "completed",
+      result_summary: "Fixed 3 broken links in `docs/` and opened #2971.",
+    }),
+    row({
+      session_id: "slack-T0EXAMPLE-C0EXAMPLE-1766330000-000100",
+      title: "Why is the Bedrock integ test so slow?",
+      last_activity: iso(1),
+      last_status: "running",
+      trigger_source: "slack:C0EXAMPLE",
+      personality: "chill",
+    }),
+    row({
+      session_id: "portal-priya-20261221-d4e5f6a7",
+      title: "Draft the 0.7 release notes",
+      last_activity: iso(4),
+      last_status: "running",
+      personality: "terse",
+    }),
+    row({
+      ...pr(HARNESS, 2966),
+      title: "Mock the Bedrock stream in the integ test",
+      last_activity: iso(20),
+      last_status: "completed",
+      result_summary: "PR open, checks passing. The test takes 2 s now.",
+      personality: "chill",
+    }),
+    row({
+      ...pr("strands-agents/devtools", 141),
+      title: "Review: sandbox volume mounts",
+      last_activity: iso(65),
+      last_status: "completed",
+      result_summary: "Reviewed: 2 suggestions, 1 question.",
+    }),
+    row({
+      session_id: DEPENDENCY_REPORT_SESSION,
+      title: "Weekly dependency report",
+      last_activity: iso(178),
+      last_status: "failed",
+      trigger_source: `scheduled:${DEPENDENCY_REPORT_ID}`,
+      error: "GitHub API rate limit exceeded (HTTP 403) while listing Dependabot alerts.",
+    }),
+    row({
+      ...pr(HARNESS, 2963),
+      title: "Fix dropped final delta in stream handler",
+      last_activity: iso(60 * 26),
+      last_status: "completed",
+      result_summary:
+        "Strandly found this regression in nightly triage: streamed replies lost their last sentence. The fix has a regression test, and 14 of 14 checks pass.",
+    }),
+    row({
+      ...pr(HARNESS, 2954),
+      title: "Add jitter to retry backoff",
+      last_activity: iso(30),
+      last_status: "completed",
+      result_summary: "`test_retry` timed out on the macOS runner. It's flaky, not your change: it failed on main twice this week.",
+    }),
   ];
 }
