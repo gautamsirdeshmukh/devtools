@@ -38,6 +38,11 @@
   --ui-done: oklch(0.47 0.12 145);
   --ui-done-bg: oklch(0.95 0.04 145);
 
+  --ui-src-schedule: oklch(0.42 0.09 200);
+  --ui-src-schedule-bg: oklch(0.93 0.04 200);
+  --ui-src-slack: oklch(0.42 0.12 320);
+  --ui-src-slack-bg: oklch(0.93 0.04 320);
+
   --ui-shadow: 0 1px 2px rgba(16, 30, 20, 0.06), 0 8px 24px rgba(16, 30, 20, 0.06);
   --ui-shadow-pop: 0 16px 48px rgba(16, 30, 20, 0.18), 0 2px 6px rgba(16, 30, 20, 0.06);
   --ui-shadow-composer: 0 2px 6px rgba(16, 30, 20, 0.05), 0 16px 44px rgba(16, 30, 20, 0.09);
@@ -82,6 +87,11 @@
   --ui-running-bg: oklch(0.28 0.05 255);
   --ui-done: oklch(0.8 0.12 145);
   --ui-done-bg: oklch(0.28 0.05 145);
+
+  --ui-src-schedule: oklch(0.85 0.07 200);
+  --ui-src-schedule-bg: oklch(0.3 0.05 200);
+  --ui-src-slack: oklch(0.85 0.08 320);
+  --ui-src-slack-bg: oklch(0.3 0.06 320);
 
   --ui-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.25);
   --ui-shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);

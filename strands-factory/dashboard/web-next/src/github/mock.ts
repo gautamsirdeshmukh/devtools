@@ -10,7 +10,7 @@ import { MOCK_UNAVAILABLE, type GitHubClient, type GithubViewer } from "./types"
 const delay = (ms = 160) => new Promise((r) => setTimeout(r, ms));
 
 /** The demo identity. */
-export const MOCK_VIEWER: GithubViewer = { login: "example-maintainer", name: "Local Maintainer (mock)" };
+export const MOCK_VIEWER: GithubViewer = { login: "example-maintainer", name: "Sam Rivera" };
 
 export class MockGitHubClient implements GitHubClient {
   async viewer(): Promise<GithubViewer> {

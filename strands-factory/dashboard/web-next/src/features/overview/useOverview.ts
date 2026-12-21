@@ -217,9 +217,9 @@ export function useOverview(): OverviewModel {
 
   const githubPending = github.status === "loading";
   useEffect(() => {
-    setNeedsCount(sessions.data === null || githubPending ? null : needs.length);
+    // The badge keeps the last known count while you're on other pages.
+    if (sessions.data !== null && !githubPending) setNeedsCount(needs.length);
   }, [sessions.data, githubPending, needs.length]);
-  useEffect(() => () => setNeedsCount(null), []);
 
   const notify = (id: string, text: string | null) =>
     setNotices((n) => {

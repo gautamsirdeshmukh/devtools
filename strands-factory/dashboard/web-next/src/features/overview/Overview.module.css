@@ -4,13 +4,6 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* The schedule source tint has no shared token yet. */
-  --ov-sched-bg: oklch(0.93 0.04 200);
-  --ov-sched-fg: oklch(0.42 0.09 200);
-}
-:global([data-mantine-color-scheme="dark"]) .page {
-  --ov-sched-bg: oklch(0.3 0.05 200);
-  --ov-sched-fg: oklch(0.85 0.07 200);
 }
 .inner {
   max-width: 820px;
@@ -191,8 +184,8 @@
   background: var(--ui-tint-strong);
 }
 .srcSchedule {
-  background: var(--ov-sched-bg);
-  color: var(--ov-sched-fg);
+  background: var(--ui-src-schedule-bg);
+  color: var(--ui-src-schedule);
 }
 .cardBody {
   min-width: 0;
