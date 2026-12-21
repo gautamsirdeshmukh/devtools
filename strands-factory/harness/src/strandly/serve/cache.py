@@ -110,8 +110,8 @@ def agent_cache_key(ctx: RuntimeContext) -> str | None:
     the same ``slack-*`` session id the first caller's personal memories for the life of the
     process, so the personal namespace is part of the key. Its system prompt also introduces the
     run's advisory person (``RuntimeContext.person``), known to the directory or not, so a digest
-    of that introduction is too, as is a model the caller chose for the run. Runs with none of them
-    keep the bare key.
+    of that introduction is too, as are a model and a personality the caller chose for the run.
+    Runs with none of them keep the bare key.
 
     A shared portal session can see several people's turns. The per-session lock stays on the bare
     :func:`session_key`, and :meth:`AgentCache.get_or_build` keeps one live agent per session, so a
@@ -133,9 +133,12 @@ def agent_cache_key(ctx: RuntimeContext) -> str | None:
     if person is not None:
         digest = hashlib.sha256(person.introduction().encode()).hexdigest()[:16]
         parts.append(f"intro-{digest}")
-    # A turn on another model or effort rebuilds from the stored session, like another identity.
+    # A turn on another model, effort or personality rebuilds from the stored session, like another
+    # identity.
     if ctx.model is not None:
         parts.append(f"model-{ctx.model}@{ctx.effort or 'auto'}")
+    if ctx.personality is not None:
+        parts.append(f"voice-{ctx.personality}")
     return "#".join(parts)
 
 

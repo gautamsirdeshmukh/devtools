@@ -402,3 +402,58 @@ describe("chat attachments", () => {
     await expect(presignedPost(ticket, new Blob(["abc"]))).rejects.toThrow("upload failed (403 AccessDenied)");
   });
 });
+
+describe("personalities and one-tap actions", () => {
+  it("sends the personality and queue_strategy only when set", async () => {
+    const fetch = respond({ status: "accepted", taskId: "t" });
+    await api.startChat("s", "go", { personality: "chill", noInterrupt: true });
+    await api.startChat("s", "typed");
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ personality: "chill", queue_strategy: "reject" });
+    const plain = JSON.parse(fetch.mock.calls[1][1].body);
+    expect(plain).not.toHaveProperty("personality");
+    expect(plain).not.toHaveProperty("queue_strategy");
+  });
+
+  it("returns a rejected launch as it came", async () => {
+    respond({ status: "rejected", taskId: "running", sessionId: "s" });
+    expect(await api.startChat("s", "approve", { noInterrupt: true })).toEqual({
+      status: "rejected",
+      taskId: "running",
+      sessionId: "s",
+    });
+  });
+
+  it("loadSession's runs carry the personality each turn recorded", async () => {
+    respond({
+      session_id: "s",
+      runs: 2,
+      messages: [],
+      next_cursor: null,
+      turns: [
+        { task_id: "t1", status: "completed", personality: "terse" },
+        { task_id: "t2", status: "running" },
+      ],
+    });
+    const snap = await api.loadSession("s", { limit: 50 });
+    expect(snap.runs).toEqual([
+      { taskId: "t1", status: "completed", startedAt: undefined, personality: "terse" },
+      { taskId: "t2", status: "running", startedAt: undefined },
+    ]);
+  });
+
+  it("the mock rejects a no-interrupt launch while its run streams, and records the personality", async () => {
+    const mock = new MockApi();
+    const first = await mock.startChat("portal-mock-voice", "hi", { personality: "hype" });
+    const busy = await mock.startChat("portal-mock-voice", "approve", { noInterrupt: true });
+    expect(busy).toEqual({ status: "rejected", taskId: first.taskId });
+    expect((await mock.pollChat(first.taskId, "portal-mock-voice")).status).toBe("running");
+    const typed = await mock.startChat("portal-mock-voice", "typed");
+    expect(typed.status).toBe("accepted");
+    const runs = (await mock.loadSession("portal-mock-voice")).runs ?? [];
+    expect(runs.map((r) => [r.taskId, r.personality])).toEqual([
+      [first.taskId, "hype"],
+      [typed.taskId, undefined],
+    ]);
+    expect((await mock.startChat("portal-mock-idle", "approve", { noInterrupt: true })).status).toBe("accepted");
+  });
+});

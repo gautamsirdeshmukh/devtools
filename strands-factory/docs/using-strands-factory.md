@@ -81,6 +81,19 @@ A chat turn can run for many minutes. The portal launches it detached and polls 
 
 The model field under the chat input chooses the model and effort for your next turns. Leave it empty to run the deployment's model, or type any [harness model string](architecture.md#models); the suggestions are examples, not a list. Leave **Effort** empty for the model's default. When the harness cannot build your choice, the chat shows its reason and no turn starts. The browser remembers your choice. You can switch models between turns of one session: the next turn replays the conversation to the new model, which starts with a cold prompt cache. Each run records its model and effort, and the chat shows the newest run's model.
 
+### Choose a personality
+
+The personality picker in a chat sets the voice of the agent's replies to you, from your next turn on:
+
+| Personality | Voice |
+|---|---|
+| Strandly (the default) | The deployment's standard voice |
+| Terse | Pragmatic, concise and serious: the answer first, no pleasantries, no emoji |
+| Chill | A relaxed teammate: lowercase, casual phrasing, the occasional emoji and light slang; code, names, paths and numbers keep their exact form |
+| Hype | Upbeat and encouraging: celebrates wins and frames problems as solvable, and stays specific |
+
+A personality is a style preference with the lowest priority in the agent's instructions: it never changes what the agent does or the rules it follows. Only the agent's messages to you take the voice. Everything it writes for others keeps the standard voice: pull request titles and bodies, GitHub comments and reviews, commit messages, Slack channel posts, and subagent briefs. Subagents always use the standard voice. A turn on another personality rebuilds the session's agent from the stored conversation, like a model switch, and starts with a cold prompt cache. Each run records its personality. Through the API, `POST /api/chat` takes the preset id in `personality` and refuses any other value. The presets live in `harness/src/strandly/core/personalities.py`.
+
 ### Attach files
 
 To give the agent files with your message, drop them on the chat, pick them with the paperclip button, or paste them into the message box. A file copied in Finder or Explorer may paste as its name instead; drop it or use the paperclip. Each file uploads as soon as you add it and shows its progress under the box. **Send** stays off while a file uploads and while a failed one is listed; remove a file with its **x**.

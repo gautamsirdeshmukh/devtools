@@ -212,8 +212,9 @@ def assemble_agent(
         tool_names.add(_BACKGROUND_MANAGER_TOOL_NAME)
     if memory_manager is not None:
         tool_names.add(_MEMORY_TOOL_NAME)
-    # The person talks to the top agent; a subagent's caller is that agent.
+    # The person talks to the top agent; a subagent's caller is that agent, in the standard voice.
     person = ctx.person if spawn_depth == 0 else None
+    personality = ctx.personality if spawn_depth == 0 else None
     instructions = compose(
         system_prompt,
         tool_names,
@@ -225,6 +226,7 @@ def assemble_agent(
         slack_reply=ctx.slack_channel_id is not None,
         slack_home_channel=None if ctx.is_slack_dm else config.slack_home_channel,
         person=person.introduction() if person is not None else None,
+        personality=personality,
     )
 
     # A mapping, so web_fetch can carry its summarizer model.

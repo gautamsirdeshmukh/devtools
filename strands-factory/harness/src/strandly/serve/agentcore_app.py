@@ -47,6 +47,7 @@ from strandly.core.context import (
     person_of,
 )
 from strandly.core.events import TurnStreamError
+from strandly.core.personalities import PERSONALITY_KEY, personality_of
 from strandly.memory.session import (
     conversation_settled,
     final_assistant_text,
@@ -389,8 +390,8 @@ def _model_choice_of(payload: dict[str, Any]) -> tuple[str | None, str | None] |
     return None if model is None and effort is None else (model, effort)
 
 
-def _invalid_model_response(error: str) -> dict[str, Any]:
-    """The refusal of a ``model`` / ``effort``: ``{status: "error", error}``.
+def _invalid_choice_response(error: str) -> dict[str, Any]:
+    """The refusal of a ``model`` / ``effort`` / ``personality``: ``{status: "error", error}``.
 
     A 200 body, like the runtime's other request errors: AgentCore replaces a 4xx response's body
     with a generic message, so the dashboard API turns this body into its 400.
@@ -952,17 +953,22 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
         return model or config.model, effort or "auto"
 
     def _ctx(payload: dict[str, Any]) -> RuntimeContext:
+        # A run-starting invoke was refused for an invalid choice up front; anything else has none.
         try:
             choice = _model_choice(payload)
         except ValueError:
-            # A run-starting invoke was refused for this up front; anything else has no model.
             choice = None
+        try:
+            personality = personality_of(payload.get(PERSONALITY_KEY))
+        except ValueError:
+            personality = None
         return RuntimeContext(
             session_id=payload.get("sessionId") or payload.get("sessionArn"),
             session_key=payload.get("sessionKey"),
             event=payload,
             model=choice[0] if choice else None,
             effort=choice[1] if choice else None,
+            personality=personality,
         )
 
     def _run_model(ctx: RuntimeContext) -> tuple[str, str]:
@@ -1021,6 +1027,7 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
         mode = _portal_mode(payload)
         requested_by = _requested_by(payload)
         run_model, run_effort = _run_model(_ctx(payload))
+        run_personality = _ctx(payload).personality
         trace_id = _trace_id()
         if ledger:
             ledger.start(
@@ -1033,6 +1040,7 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
                 started_at=started_at,
                 model=run_model,
                 effort=run_effort,
+                personality=run_personality,
                 trigger_source=trigger_source,
                 mode=mode,
                 requested_by=requested_by,
@@ -1052,6 +1060,7 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
                     started_at=started_at,
                     model=run_model,
                     effort=run_effort,
+                    personality=run_personality,
                     trigger_source=trigger_source,
                     mode=mode,
                     requested_by=requested_by,
@@ -1220,6 +1229,7 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
                     # Per-model token attribution survives a model change between turns or deploys.
                     model=run_model,
                     effort=run_effort,
+                    personality=run_personality,
                     trigger_source=trigger_source,
                     mode=mode,
                     requested_by=requested_by,
@@ -1262,6 +1272,7 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
                     tool_errors=tool_errors,
                     model=run_model,
                     effort=run_effort,
+                    personality=run_personality,
                     trigger_source=trigger_source,
                     mode=mode,
                     requested_by=requested_by,
@@ -1480,18 +1491,20 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
                 sorted(str(k)[:40] for k in payload)[:20],
             )
             return _blank_prompt_response()
-        # The runtime is the authoritative gate on a caller's model (a direct invoke skips the
-        # dashboard API): the harness model resolution refuses a choice before any work starts.
-        # Off the event loop: building a model client may import its provider package.
+        # The runtime is the authoritative gate on a caller's model and personality (a direct
+        # invoke skips the dashboard API): an unknown preset, or a model the harness model
+        # resolution refuses, is answered before any work starts. Off the event loop: building a
+        # model client may import its provider package.
         try:
+            personality_of(payload.get(PERSONALITY_KEY))
             choice = _model_choice(payload)
             if choice is not None:
                 await asyncio.to_thread(check_model, *choice)
         except (ValueError, TypeError, ImportError) as exc:
             logger.warning(
-                "refused an invoke whose model choice the harness cannot build | error=<%s>", exc
+                "refused an invoke whose model or personality choice is invalid | error=<%s>", exc
             )
-            return _invalid_model_response(str(exc))
+            return _invalid_choice_response(str(exc))
 
         key = session_key(_ctx(payload))
         current = active.get(key) if key is not None else None

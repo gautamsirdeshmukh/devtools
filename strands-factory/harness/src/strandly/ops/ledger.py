@@ -73,6 +73,7 @@ class RunLedger:
         started_at: str | None = None,
         model: str | None = None,
         effort: str | None = None,
+        personality: str | None = None,
         trigger_source: str | None = None,
         mode: str | None = None,
         requested_by: str | None = None,
@@ -92,8 +93,8 @@ class RunLedger:
             "started_at": started_at or _now_iso(),
         }
         _put_optional(item, session_id=session_id, github_target=github_target, repo=repo,
-                      trace_id=trace_id, model=model, effort=effort, trigger_source=trigger_source, mode=mode,
-                      requested_by=requested_by)
+                      trace_id=trace_id, model=model, effort=effort, personality=personality,
+                      trigger_source=trigger_source, mode=mode, requested_by=requested_by)
         if prompt:
             item["prompt"] = prompt[:_RESULT_SUMMARY_LIMIT]
         self._put(item)
@@ -115,6 +116,7 @@ class RunLedger:
         stop_reason: str | None = None,
         model: str | None = None,
         effort: str | None = None,
+        personality: str | None = None,
         trigger_source: str | None = None,
         mode: str | None = None,
         requested_by: str | None = None,
@@ -131,12 +133,13 @@ class RunLedger:
         distinguishable from a pre-upgrade row that never carried the field. ``model`` and
         ``effort`` are the top agent's model string and effort in effect for this run (the
         deployment's, or the one a portal user chose for the turn), so per-model token usage can
-        be attributed across model changes."""
+        be attributed across model changes. ``personality`` is the preset voice a portal user
+        chose for the turn, if any."""
         item = self._terminal_item(
             task_id, status, duration_ms=duration_ms, session_id=session_id,
             github_target=github_target, repo=repo, prompt=prompt, trace_id=trace_id,
-            started_at=started_at, model=model, effort=effort, trigger_source=trigger_source, mode=mode,
-            requested_by=requested_by,
+            started_at=started_at, model=model, effort=effort, personality=personality,
+            trigger_source=trigger_source, mode=mode, requested_by=requested_by,
         )
         if result:
             item["result_summary"] = result[:_RESULT_SUMMARY_LIMIT]
@@ -167,6 +170,7 @@ class RunLedger:
         tool_errors: int | None = None,
         model: str | None = None,
         effort: str | None = None,
+        personality: str | None = None,
         trigger_source: str | None = None,
         mode: str | None = None,
         requested_by: str | None = None,
@@ -180,8 +184,8 @@ class RunLedger:
         item = self._terminal_item(
             task_id, STATUS_FAILED, duration_ms=duration_ms, session_id=session_id,
             github_target=github_target, repo=repo, prompt=prompt, trace_id=trace_id,
-            started_at=started_at, model=model, effort=effort, trigger_source=trigger_source, mode=mode,
-            requested_by=requested_by,
+            started_at=started_at, model=model, effort=effort, personality=personality,
+            trigger_source=trigger_source, mode=mode, requested_by=requested_by,
         )
         if error:
             item["error"] = error[:_ERROR_LIMIT]
@@ -195,7 +199,7 @@ class RunLedger:
         self, task_id: str, status: str, *, duration_ms: int | None, session_id: str | None,
         github_target: str | None, repo: str | None, prompt: str | None,
         trace_id: str | None, started_at: str | None, model: str | None = None,
-        effort: str | None = None,
+        effort: str | None = None, personality: str | None = None,
         trigger_source: str | None = None, mode: str | None = None, requested_by: str | None = None,
     ) -> dict[str, Any]:
         item: dict[str, Any] = {
@@ -210,8 +214,8 @@ class RunLedger:
         if isinstance(duration_ms, int):
             item["duration_ms"] = duration_ms
         _put_optional(item, session_id=session_id, github_target=github_target, repo=repo,
-                      trace_id=trace_id, model=model, effort=effort, trigger_source=trigger_source, mode=mode,
-                      requested_by=requested_by)
+                      trace_id=trace_id, model=model, effort=effort, personality=personality,
+                      trigger_source=trigger_source, mode=mode, requested_by=requested_by)
         # The terminal put_item REPLACES the start() row wholesale, so the prompt written at
         # start() would silently vanish from every finished run (the dashboard's session
         # descriptions all showed "(no description)"). Re-carry it on the terminal write.

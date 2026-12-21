@@ -201,6 +201,16 @@ def test_model_omitted_when_not_provided():
     assert all("model" not in item for item in table.items)
 
 
+def test_personality_is_written_on_start_and_terminal_rows_and_omitted_without_one():
+    led, table = _ledger()
+    led.start("t1", personality="chill")
+    led.finish("t1", result="ok", personality="chill")
+    led.fail("t2", error="boom", personality="terse")
+    led.start("t3")
+    assert [item.get("personality") for item in table.items] == ["chill", "chill", "terse", None]
+    assert "personality" not in table.items[-1]
+
+
 def test_sigterm_fail_is_conditional_on_the_row_still_running(monkeypatch):
     """P3-C: the shutdown write never overwrites a run that finished meanwhile."""
     from botocore.exceptions import ClientError

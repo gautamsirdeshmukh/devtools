@@ -156,6 +156,33 @@ def test_sessions_groups_and_orders_newest_first():
     assert s1["target"] == "https://github.com/o/r/issues/9"
 
 
+def test_sessions_carry_the_latest_runs_result_error_trigger_and_personality():
+    long = "x" * 1000
+    rows = [
+        {"task_id": "t4", "session_id": "s1", "status": "failed", "started_at": "2999-01-01T12:00:00+00:00",
+         "prompt": "retry", "error": long, "trigger_source": "scheduled:nightly"},
+        {"task_id": "t3", "session_id": "s1", "status": "completed", "started_at": "2999-01-01T11:00:00+00:00",
+         "prompt": "ask", "result_summary": "older result", "trigger_source": "portal:chat",
+         "personality": "chill"},
+        {"task_id": "t2", "session_id": "s2", "status": "completed", "started_at": "2999-01-01T10:00:00+00:00",
+         "prompt": "other", "result_summary": long, "trigger_source": "portal:chat", "personality": "terse"},
+        {"task_id": "t1", "session_id": "s3", "status": "running", "started_at": "2999-01-01T09:00:00+00:00",
+         "prompt": "still going"},
+    ]
+    status, body = handler.route(_evt("/api/sessions"), FakeReader(rows))
+    assert status == 200
+    s1, s2, s3 = body["sessions"]
+    # The newest run's fields only: s1's older result and personality do not show through.
+    assert s1["result_summary"] is None and s1["personality"] is None
+    assert s1["error"] == "x" * 279 + "…"
+    assert s1["trigger_source"] == "scheduled:nightly"
+    assert s2["result_summary"] == "x" * 279 + "…" and s2["error"] is None
+    assert (s2["trigger_source"], s2["personality"]) == ("portal:chat", "terse")
+    assert {k: s3[k] for k in ("result_summary", "error", "trigger_source", "personality")} == dict.fromkeys(
+        ("result_summary", "error", "trigger_source", "personality")
+    )
+
+
 def test_session_detail_is_ordered_transcript():
     status, body = handler.route(
         _evt("/api/sessions/s1", params={"id": "s1"}), FakeReader(SESSION_ROWS)

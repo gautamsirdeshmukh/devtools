@@ -37,12 +37,12 @@ dashboard/
 
 | Route | Used by | What it does |
 |---|---|---|
-| `POST /api/chat` | portal, MCP | Launch a turn on the runtime for a session (detached; returns a `taskId`), or `{"action": "cancel"}`. An optional `model` (a harness model string) and `effort` go to the runtime's harness model resolution; a choice it refuses, or one that is not a short string, is a 400 with the reason |
+| `POST /api/chat` | portal, MCP | Launch a turn on the runtime for a session (detached; returns a `taskId`), or `{"action": "cancel"}`. An optional `model` (a harness model string) and `effort` go to the runtime's harness model resolution; a choice it refuses, or one that is not a short string, is a 400 with the reason. An optional `personality` (`terse`, `chill` or `hype`) sets the turn's voice; any other value is a 400. `queue_strategy: "reject"` (its only value) never interrupts: a session that is running answers `{"status": "rejected", "taskId"}` with the running task |
 | `POST /api/chat/uploads` | portal | `{session_id, name, size, contentType}`: presign one chat attachment; returns `{uploadId, name, key, url, fields}` |
 | `GET /api/chat?task_id&session_id&since` | portal, MCP | Poll the run's live events from cursor `since` |
 | `GET /api/chat?whoami=1` | portal, MCP, CLI | The person bound to the caller |
-| `GET /api/sessions` | portal, MCP, internal site (invokes the Lambda directly) | Recent sessions from the run-ledger, newest-active first |
-| `GET /api/sessions/{id}` | portal, MCP, internal site (invokes the Lambda directly) | A session's transcript (paginated with `limit`/`before`; full form without them) |
+| `GET /api/sessions` | portal, MCP, internal site (invokes the Lambda directly) | Recent sessions from the run-ledger, newest-active first. Each carries its latest run's `last_status`, `result_summary` and `error` (clipped), `trigger_source` and `personality` |
+| `GET /api/sessions/{id}` | portal, MCP, internal site (invokes the Lambda directly) | A session's transcript (paginated with `limit`/`before`; full form without them). Its `turns` carry each run's `model`, `effort` and `personality` when recorded |
 | `PATCH /api/sessions/{id}` | portal | `{"title": string \| null}`: rename the session; empty or `null` clears the title |
 | `GET /api/workproducts?session_id=&kind=` | portal | The work products a session produced |
 | `GET /api/schedules` | portal | Scheduled jobs with their next runs, plus the skills, session modes and limits the form needs |
@@ -62,7 +62,8 @@ Any other path returns 404.
 order). Closing the tab never stops the agent. A message sent while a turn is running supersedes it:
 the runtime cancels that run (it ends `cancelled`) and answers the new message; the agent's
 background tasks (subagents, background commands) keep running and report into the new turn,
-unless the message switches the model or the person, which replaces the agent and cancels them.
+unless the message switches the model, the personality or the person, which replaces the agent and
+cancels them.
 Stop cancels the run and those background tasks, also when no turn is running (a Stop carrying the
 `resultId` of a superseded run answers `idle` and cancels nothing: stop the current run instead).
 Chat needs `STRANDLY_RUNTIME_ARN` on the Lambda (`-c runtime_arn=`); without it the chat routes

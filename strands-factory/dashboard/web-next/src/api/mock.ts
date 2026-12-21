@@ -647,7 +647,14 @@ export class MockApi implements PortalApi {
       throw new ApiError(`POST /api/chat → 400: ${JSON.stringify({ error })}`, 400, undefined, error);
     }
     // Supersede parity with the runtime: a message launched while the session's mock run is still
-    // streaming cancels that run (it reports `cancelled`) and starts a new one.
+    // streaming cancels that run (it reports `cancelled`) and starts a new one, unless it must not
+    // interrupt (`queue_strategy: "reject"`), which answers `rejected` with the running task.
+    if (opts.noInterrupt) {
+      for (const [running, task] of this.chatTasks) {
+        if (task.sessionId === sessionId && !task.cancelled && task.served < task.events.length)
+          return { taskId: running, status: "rejected" };
+      }
+    }
     this.cancelRunning(sessionId);
     const taskId = "mock-chat-" + Math.random().toString(36).slice(2, 8);
     const events = mockChatEvents(message);
@@ -658,6 +665,7 @@ export class MockApi implements PortalApi {
       status: "running",
       model: opts.model ?? MOCK_DEFAULT_MODEL,
       effort: opts.effort ?? (opts.model ? "auto" : "medium"),
+      ...(opts.personality ? { personality: opts.personality } : {}),
     };
     this.chatRuns.set(sessionId, [...(this.chatRuns.get(sessionId) ?? []), run]);
     return { taskId, status: "accepted" };

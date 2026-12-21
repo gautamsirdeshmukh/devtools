@@ -16,10 +16,14 @@ Routes (behind an API Gateway HTTP API with a Cognito JWT authorizer):
     POST /api/chat             continue a session: launch a detached run; returns a ``taskId``.
                                An optional ``model`` (a harness model string) and ``effort``
                                go to the runtime's harness model resolution; a choice it
-                               refuses, or one that is not a short string, is a 400.
+                               refuses, or one that is not a short string, is a 400. An optional
+                               ``personality`` names a preset voice (``terse``, ``chill`` or
+                               ``hype``, ``strandly.core.personalities``); any other value is a 400.
                                When the session is already running, the new message supersedes it:
                                the running turn ends ``cancelled`` and a new run (a new ``taskId``)
                                answers the new message with the whole conversation in view.
+                               ``queue_strategy: "reject"`` (its only value) answers
+                               ``{"status": "rejected", "taskId"}`` with the running task instead.
                                ``{"action": "cancel"}`` instead of ``message`` stops the session's
                                in-flight run. A message with ``attachments`` may have no text.
     POST /api/chat/uploads     presign one chat attachment: ``{session_id, name, size, contentType}``
@@ -81,6 +85,7 @@ from strandly.core.constants import (
     CHAT_MODEL_MAX_CHARS,
     DIRECT_INVOKE_KEY,
 )
+from strandly.core.personalities import PERSONALITY_KEY, personality_of
 from strandly.core.session_ids import (
     actor_marker_key,
     clean_session_title,
@@ -204,7 +209,7 @@ SESSION_MESSAGES_DEFAULT_LIMIT = 50
 SESSION_MESSAGES_MAX_LIMIT = 200
 RUNS_DEFAULT_LIMIT = 50
 RUNS_MAX_LIMIT = 100
-_DESCRIPTION_LIMIT = 280  # clip the prompt shown as a session's description in the list view
+_DESCRIPTION_LIMIT = 280  # clip the prompts, result and error a session shows in the list view
 # Large enough that typical tool calls arrive whole: the portal's tool views parse this JSON
 # (web-next components/tools), and read it when it is clipped.
 _TOOL_INPUT_LIMIT = 16_000
@@ -533,12 +538,16 @@ class RuntimeInvoker:
         portal_issuer: str | None = None,
         person: dict[str, Any] | None = None,
         model: tuple[str | None, str | None] | None = None,
+        personality: str | None = None,
+        queue_strategy: str | None = None,
         attachments: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Start a fire-and-forget chat turn on the session; returns ``{status, taskId}``.
 
         ``status`` is ``accepted`` and ``taskId`` is the run answering this message; a run already
-        going on the session is superseded (it ends ``cancelled``).
+        going on the session is superseded (it ends ``cancelled``). With ``queue_strategy``
+        ``"reject"`` (the payload's ``queueStrategy``) it is not: ``status`` is ``rejected`` and
+        ``taskId`` is the running task.
 
         ``mode`` / ``trigger_source`` carry the portal role + provenance: the
         portal's publish handshake fires this with ``mode="post"`` + ``trigger_source="portal:curate"``
@@ -554,6 +563,9 @@ class RuntimeInvoker:
 
         ``model`` is the ``(model, effort)`` the user chose for this turn (:func:`_chat_model`),
         each forwarded as ``model`` / ``effort`` when set; ``None`` runs the deployment's default.
+
+        ``personality`` is the preset personality id the user chose for this turn, forwarded as
+        ``personality``; ``None`` is the standard voice.
 
         ``attachments`` are the message's checked uploads (:func:`check_attachments`), forwarded as
         the payload's ``attachments``; the runtime copies them into the sandbox.
@@ -581,6 +593,10 @@ class RuntimeInvoker:
             for key, value in zip((CHAT_MODEL_KEY, CHAT_EFFORT_KEY), model, strict=True):
                 if value is not None:
                     payload[key] = value
+        if personality is not None:
+            payload[PERSONALITY_KEY] = personality
+        if queue_strategy is not None:
+            payload["queueStrategy"] = queue_strategy
         return self._invoke(session_id, payload)
 
     def invoke(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1040,9 +1056,10 @@ def _sessions(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Group a recent (newest-first) window of runs into sessions, newest-active first.
 
     Pure: derived entirely from the ledger rows. Each session carries a ``description`` (the
-    session's *originating* prompt — the oldest run's prompt in the window), the latest activity /
-    status / target, the run count, and summed tokens. Rows with no ``session_id`` (sessionless
-    one-shots) are skipped — there's nothing to continue chatting with.
+    session's *originating* prompt — the oldest run's prompt in the window), the latest run's
+    activity, status, prompt, clipped result and error, trigger source and personality, a target,
+    the run count, and summed tokens. Rows with no ``session_id`` (sessionless one-shots) are
+    skipped — there's nothing to continue chatting with.
     """
     sessions: dict[str, dict[str, Any]] = {}
     order: list[str] = []
@@ -1058,6 +1075,10 @@ def _sessions(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "last_activity": it.get("started_at") or it.get("ended_at"),
                 "last_status": it.get("status"),
                 "latest_prompt": _clip(it.get("prompt"), _DESCRIPTION_LIMIT),
+                "result_summary": _clip(it.get("result_summary"), _DESCRIPTION_LIMIT),
+                "error": _clip(it.get("error"), _DESCRIPTION_LIMIT),
+                "trigger_source": it.get("trigger_source"),
+                "personality": it.get("personality"),
                 "target": it.get("github_target"),
                 "description": None,
             }
@@ -1091,8 +1112,8 @@ def _session_detail(items: list[dict[str, Any]], session_id: str) -> dict[str, A
             "prompt": it.get("prompt"),
             "result": it.get("result_summary"),
             "error": it.get("error"),
-            # The model the run recorded (rows from before model selection have none).
-            **{key: it[key] for key in ("model", "effort") if it.get(key)},
+            # The model, effort and personality the run recorded, when it has them.
+            **{key: it[key] for key in ("model", "effort", "personality") if it.get(key)},
         }
         for it in rows
     ]
@@ -1467,8 +1488,12 @@ def _chat(event: dict[str, Any], method: str, invoker: RuntimeInvoker | None,
             trigger_source = "portal:chat"
         try:
             model = _chat_model(body)
+            personality = personality_of(body.get(PERSONALITY_KEY))
         except ValueError as exc:
             return 400, {"error": str(exc)}
+        queue_strategy = body.get("queue_strategy")
+        if queue_strategy is not None and queue_strategy != "reject":
+            return 400, {"error": "'queue_strategy' must be \"reject\""}
         try:
             attachments = check_attachments(body.get(ATTACHMENTS_KEY), session_id)
         except ValueError as exc:
@@ -1488,6 +1513,8 @@ def _chat(event: dict[str, Any], method: str, invoker: RuntimeInvoker | None,
             **({"person": person} if person else {}),
             **({"portal_user": user, "portal_issuer": issuer} if user and issuer else {}),
             **({"model": model} if model is not None else {}),
+            **({"personality": personality} if personality is not None else {}),
+            **({"queue_strategy": queue_strategy} if queue_strategy is not None else {}),
             **({"attachments": attachments} if attachments else {}),
         )
         # The runtime refuses a model choice its harness cannot build in a 200 body (AgentCore

@@ -1,4 +1,4 @@
-"""A portal chat's model choice through the runtime: built by the harness up front, recorded per run."""
+"""A portal chat's model and personality through the runtime: checked up front, recorded per run."""
 
 from __future__ import annotations
 
@@ -12,10 +12,12 @@ from strands.sandbox.not_a_sandbox_local_environment import NotASandboxLocalEnvi
 from strands_harness.defaults import DEFAULT_MODEL
 
 from conftest import FakeModel, text_response_events
+from model_seam import use_model
 from strandly.core.agent import build_agent
 from strandly.core.config import Config
 from strandly.core.context import RuntimeContext
 from strandly.core.events import HarnessEvent
+from strandly.core.personalities import personality_section
 from strandly.serve.cache import agent_cache_key
 from strandly.tools.subagent import make_builder
 
@@ -85,9 +87,10 @@ async def test_no_choice_runs_and_records_the_deployment_default(monkeypatch):
     await app.handlers["main"]({"prompt": "hi", "sessionId": "portal-s1"})
     await _drain()
     [ctx] = contexts
-    assert (ctx.model, ctx.effort) == (None, None)
+    assert (ctx.model, ctx.effort, ctx.personality) == (None, None, None)
     assert (starts[0]["model"], starts[0]["effort"]) == (DEFAULT_MODEL, "medium")
     assert (finishes[0]["model"], finishes[0]["effort"]) == (DEFAULT_MODEL, "medium")
+    assert starts[0]["personality"] is None and finishes[0]["personality"] is None
 
 
 @pytest.mark.asyncio
@@ -168,3 +171,91 @@ async def test_the_agent_and_its_default_tier_subagent_run_the_chosen_model(monk
     builder(AgentSpec())
     builder(AgentSpec(model="fast"))
     assert seen == [(FABLE, "xhigh"), (FABLE, "xhigh"), (HAIKU, "off")]
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_personality_runs_and_is_recorded(monkeypatch):
+    app, starts, finishes, contexts = _app(monkeypatch)
+    res = await app.handlers["main"](
+        {"prompt": "hi", "sessionId": "portal-s1", "model": HAIKU, "personality": "chill"}
+    )
+    assert res["status"] == "accepted"
+    await _drain()
+    [ctx] = contexts
+    assert (ctx.model, ctx.personality) == (HAIKU, "chill")
+    assert (starts[0]["model"], starts[0]["personality"]) == (HAIKU, "chill")
+    assert (finishes[0]["model"], finishes[0]["personality"]) == (HAIKU, "chill")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_run_records_its_personality(monkeypatch):
+    pytest.importorskip("bedrock_agentcore")
+    import strandly.serve.agentcore_app as ac
+
+    fails: list[dict[str, Any]] = []
+
+    class FakeLedger:
+        @staticmethod
+        def from_config(config):
+            return FakeLedger()
+
+        def start(self, *a, **kw):
+            pass
+
+        def finish(self, *a, **kw):
+            pass
+
+        def fail(self, *a, **kw):
+            fails.append(kw)
+
+    def failing_run_turn(*_, **__):
+        async def gen():
+            raise RuntimeError("boom")
+            yield
+
+        return gen()
+
+    monkeypatch.delenv("GITHUB_CONTEXT", raising=False)
+    monkeypatch.setattr(ac, "RunLedger", FakeLedger)
+    monkeypatch.setattr(ac, "run_turn", failing_run_turn)
+    app = ac.build_app(Config(values={}))
+    await app.handlers["main"]({"prompt": "hi", "sessionId": "portal-s1", "personality": "terse"})
+    await _drain()
+    assert [f["personality"] for f in fails] == ["terse"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("personality", ["pirate", "Terse", "strandly", "x" * 1000, 7, ["chill"]])
+async def test_an_unknown_personality_from_a_direct_invoke_is_refused_before_any_work(monkeypatch, personality):
+    app, starts, _, contexts = _app(monkeypatch)
+    res = await app.handlers["main"](
+        {"prompt": "hi", "sessionId": "portal-s1", "directInvoke": True, "personality": personality}
+    )
+    assert res == {"status": "error", "error": "'personality' must be one of: terse, chill, hype"}
+    await _drain()
+    assert contexts == [] and starts == []
+
+
+@pytest.mark.asyncio
+async def test_a_personality_change_rebuilds_the_sessions_agent_with_the_new_voice(
+    monkeypatch, tmp_path, text_model
+):
+    import strandly.serve.turn as turn
+
+    use_model(monkeypatch, lambda _model: text_model("ok"))
+    built: list[tuple[str | None, str]] = []
+    real_build = turn.build_agent
+
+    async def build(config: Config, ctx: RuntimeContext, **kwargs: Any) -> Any:
+        agent = await real_build(config, ctx, **kwargs)
+        built.append((ctx.personality, str(agent.system_prompt)))
+        return agent
+
+    monkeypatch.setattr(turn, "build_agent", build)
+    for personality in ("chill", "chill", None, "terse"):
+        ctx = RuntimeContext(cwd=str(tmp_path), session_id="portal-voice-rebuild", personality=personality)
+        [e async for e in turn.run_turn(Config(values={}), "hi", ctx)]
+    assert [p for p, _ in built] == ["chill", None, "terse"]
+    assert personality_section("chill") in built[0][1]
+    assert "## Conversation voice" not in built[1][1]
+    assert personality_section("terse") in built[2][1]

@@ -2,14 +2,16 @@
 
 The harness puts its contract first; this adds ``global_prompt.md``, the deployment and GitHub
 identity sections, capability blocks for exactly the tools the agent has, the ephemeral-sandbox
-rules, the person a portal/CLI/ACP run is for, then an optional role (a subagent's
-``system_prompt``). Per-turn runtime context is injected into messages, not here.
+rules, the person a portal/CLI/ACP run is for, the voice they chose, then an optional role (a
+subagent's ``system_prompt``). Per-turn runtime context is injected into messages, not here.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
+
+from strandly.core.personalities import personality_section
 
 _GLOBAL_PROMPT_PATH = Path(__file__).resolve().parent / "global_prompt.md"
 
@@ -299,8 +301,9 @@ _EPHEMERAL_SANDBOX_BLOCK = (
 # tools.github.resolve_self_login). Without it the model knows the @mention rules but not which
 # account it posts as, so it invents a handle ("@strandly") and doesn't recognize its own past
 # comments in a thread. Emitted only when a login actually resolved — never guess an identity.
-# Last before the role, so prompts for different people share the longest cacheable prefix. The
-# agent is cached per person (``serve.cache.agent_cache_key``), so the prompt is stable per session.
+# Last before the voice and the role, so prompts for different people share the longest cacheable
+# prefix. The agent is cached per person and voice (``serve.cache.agent_cache_key``), so the prompt
+# is stable per session.
 _PERSON_TEMPLATE = (
     "## Who you are talking to\n"
     "The signed-in portal user, bound to this people-directory row: {introduction}."
@@ -368,6 +371,7 @@ def compose(
     slack_reply: bool = True,
     slack_home_channel: str | None = None,
     person: str | None = None,
+    personality: str | None = None,
 ) -> str:
     """Compose the ``instructions`` block.
 
@@ -382,6 +386,7 @@ def compose(
         slack_reply: Whether this run came from Slack (has a reply target).
         slack_home_channel: The team's Slack home channel id, when configured.
         person: The one-line introduction of the person a portal/CLI/ACP run is for, if any.
+        personality: The preset personality id whose voice the agent uses with the person, if any.
     """
     parts = [global_prompt()]
     if display_name != "Strandly":
@@ -402,6 +407,8 @@ def compose(
     parts.append(_EPHEMERAL_SANDBOX_BLOCK)
     if person:
         parts.append(_PERSON_TEMPLATE.format(introduction=person))
+    if personality:
+        parts.append(personality_section(personality))
     if system_prompt and system_prompt.strip():
         parts.append(system_prompt.strip())
     return "\n\n".join(parts)

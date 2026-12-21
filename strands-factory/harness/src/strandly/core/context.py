@@ -214,6 +214,8 @@ class RuntimeContext:
     # resolution builds the caller's choice; ``None`` is config.model.
     model: str | None = None
     effort: str | None = None
+    # The run's preset personality id (``core/personalities.py``); ``None`` is the standard voice.
+    personality: str | None = None
 
     def timestamp(self) -> datetime:
         return self.now or datetime.now(timezone.utc)

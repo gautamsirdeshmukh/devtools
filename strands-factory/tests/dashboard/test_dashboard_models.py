@@ -1,4 +1,4 @@
-"""Choosing the model per chat: POST /api/chat checks type and size, the runtime decides."""
+"""A chat's per-turn choices: the model (the runtime decides), the personality, and the queue strategy."""
 
 from __future__ import annotations
 
@@ -118,3 +118,63 @@ def test_session_turns_carry_the_model_each_run_recorded():
         (OPUS, "medium"),
         (None, None),
     ]
+
+
+@pytest.mark.parametrize("personality", ["terse", "chill", "hype"])
+def test_a_preset_personality_reaches_the_runtime(personality):
+    status, response, [payload] = _launch({"personality": personality})
+    assert status == 200 and response["taskId"] == "deadbeef"
+    assert payload["personality"] == personality
+
+
+@pytest.mark.parametrize("body", [{}, {"personality": None}, {"personality": ""}])
+def test_no_personality_sends_none(body):
+    status, _, [payload] = _launch(body)
+    assert status == 200 and "personality" not in payload
+
+
+@pytest.mark.parametrize(
+    "personality", ["pirate", "Chill", "strandly", "terse ", "x" * 5000, 3, False, ["hype"], {"id": "terse"}]
+)
+def test_any_other_personality_is_a_400_and_never_launches(personality):
+    status, response, payloads = _launch({"personality": personality})
+    assert (status, response) == (400, {"error": "'personality' must be one of: terse, chill, hype"})
+    assert payloads == []
+
+
+def test_queue_strategy_reject_reaches_the_runtime_as_queue_strategy():
+    status, _, [payload] = _launch({"queue_strategy": "reject"})
+    assert status == 200 and payload["queueStrategy"] == "reject"
+    _, _, [plain] = _launch({})
+    assert "queueStrategy" not in plain
+
+
+@pytest.mark.parametrize("strategy", ["", "supersede", "Reject", True, 1, ["reject"]])
+def test_any_other_queue_strategy_is_a_400_and_never_launches(strategy):
+    status, response, payloads = _launch({"queue_strategy": strategy})
+    assert (status, response) == (400, {"error": "'queue_strategy' must be \"reject\""})
+    assert payloads == []
+
+
+def test_a_rejected_launch_reaches_the_client_unchanged():
+    answer = {"status": "rejected", "taskId": "running-task", "sessionId": "s1"}
+    status, response, [payload] = _launch(
+        {"queue_strategy": "reject", "personality": "hype", "model": OPUS}, answer=dict(answer)
+    )
+    assert payload["queueStrategy"] == "reject"
+    assert (status, response) == (200, answer)
+
+
+def test_session_turns_carry_the_personality_each_run_recorded():
+    rows = [
+        {"task_id": "t1", "session_id": "s1", "status": "completed",
+         "started_at": "2999-01-01T00:00:00+00:00", "personality": "chill"},
+        {"task_id": "t2", "session_id": "s1", "status": "completed",
+         "started_at": "2999-01-01T00:01:00+00:00"},
+    ]
+    turns = handler._session_detail(rows, "s1")["turns"]
+    assert [t.get("personality") for t in turns] == ["chill", None]
+    status, page = handler.route(
+        _evt("/api/sessions/s1", params={"id": "s1"}, query={"limit": "50"}), FakeReader(rows)
+    )
+    assert status == 200 and [t.get("personality") for t in page["turns"]] == ["chill", None]
