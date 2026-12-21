@@ -1,28 +1,51 @@
 import { describe, expect, it } from "vitest";
-import type { Schedule, ScheduleRevision } from "../../api/types";
+import type { Schedule, ScheduleRevision, SessionSummary } from "../../api/types";
+import { ApiError } from "../../api/errors";
 import {
   actorLabel,
   actsAsLabel,
+  actsAsValue,
   isCheck,
   apiErrorMessage,
   canToggle,
+  changedText,
   changesFromForm,
+  creatorName,
+  creatorText,
+  dayAndTime,
   defaultForm,
+  describeCadence,
   describeSchedule,
+  durationText,
+  endDateFromExpiry,
+  expiresFor,
   expressionFor,
   formatInZone,
   formErrors,
   formFromJob,
+  githubRef,
+  isConflict,
+  jobTone,
+  lastRunOutcome,
+  launchTone,
+  newestJob,
+  nextRunText,
+  notifyText,
   presetFor,
   previewFromForm,
   relFuture,
+  relFutureWords,
   revisionChanges,
+  revisionLabel,
   revisionSource,
-  runStatusColor,
   runStatusLabel,
+  runTone,
   runTrigger,
+  runWhen,
+  scheduleWhen,
   specFromForm,
-  syncBadge,
+  syncHint,
+  zoneLabel,
   type ScheduleForm,
 } from "./schedule";
 
@@ -204,15 +227,18 @@ describe("display", () => {
     expect(actorLabel("portal:alice@example.com")).toBe("alice@example.com");
     expect(actorLabel("system:seed")).toBe("seed (system)");
     expect(actorLabel("slack:U1")).toBe("U1 (slack)");
-    expect(runStatusColor("dispatched")).toBe("green");
-    expect(runStatusColor("failed")).toBe("red");
     expect(runStatusLabel("maybe-dispatched")).toBe("acceptance unknown");
     expect(runStatusLabel("busy")).toBe("skipped (busy)");
     expect(runTrigger("scheduled:j")).toBe("schedule");
     expect(runTrigger("scheduled:j:manual")).toBe("manual");
     expect(runTrigger("portal:chat")).toBe("portal:chat");
-    expect(syncBadge("synced")).toBeNull();
-    expect(syncBadge("unsynced")).toEqual({ label: "unsynced", color: "red" });
+    expect(syncHint({ sync_state: "synced", sync_error: null })).toBeNull();
+    expect(syncHint({ sync_state: "unsynced", sync_error: "ThrottlingException" })).toEqual({
+      status: "failed",
+      label: "Not synced",
+      detail: "ThrottlingException",
+    });
+    expect(syncHint({ sync_state: "pending", sync_error: null })).toMatchObject({ status: "running", label: "Syncing" });
     expect(canToggle(job({ status: "paused" }))).toBe(true);
     expect(canToggle(job({ status: "completed" }))).toBe(false);
   });
@@ -286,5 +312,180 @@ describe("check jobs", () => {
     const armed = job({ acts_as: "requester", check, created_by: { actor: "slack:U1", surface: "agent" } });
     expect(isCheck(armed)).toBe(true);
     expect(actsAsLabel(armed)).toBe(`Acts as ${actorLabel("slack:U1")} in their conversation`);
+  });
+});
+
+describe("newest job", () => {
+  it("prefers what a write returned until a read catches up", () => {
+    const read = job({ version: 3, enabled: true });
+    const written = job({ version: 4, enabled: false, status: "paused" });
+    expect(newestJob(read, written)).toBe(written);
+    expect(newestJob(job({ version: 5 }), written)?.version).toBe(5);
+    expect(newestJob(read, undefined)).toBe(read);
+    expect(newestJob(read, job({ id: "other", version: 9 }))).toBe(read);
+    expect(newestJob(null, written)).toBeNull();
+  });
+});
+
+describe("end date", () => {
+  it("ends when the chosen local day ends, and reads back as that day", () => {
+    // New York is on daylight time (UTC-4) on Mar 21, 2030.
+    const f = form({ endDate: "2030-03-21", timezone: "America/New_York" });
+    expect(expiresFor(f)).toBe("2030-03-22T04:00:00Z");
+    expect(endDateFromExpiry("2030-03-22T04:00:00Z", "America/New_York")).toBe("2030-03-21");
+    expect(expiresFor(form({ endDate: "2030-01-15", timezone: "UTC" }))).toBe("2030-01-16T00:00:00Z");
+    expect(endDateFromExpiry(null, "UTC")).toBe("");
+  });
+
+  it("applies to recurring jobs only, and an empty one leaves the server default", () => {
+    expect(expiresFor(form({ kind: "once", endDate: "2030-03-21" }))).toBeNull();
+    expect(specFromForm(form())).not.toHaveProperty("expires_at");
+    expect(specFromForm(form({ endDate: "2030-01-15", timezone: "UTC" })).expires_at).toBe("2030-01-16T00:00:00Z");
+    expect(formErrors(form({ endDate: "soon" })).endDate).toBeTruthy();
+    expect(formErrors(form({ kind: "once", endDate: "soon" })).endDate).toBeUndefined();
+  });
+
+  it("is sent on edit only when the day changed, and clearing it asks for the default", () => {
+    const j = job({ timezone: "UTC", expires_at: "2030-03-01T09:12:00Z" });
+    const f = formFromJob(j, NOW);
+    expect(f.endDate).toBe("2030-03-01");
+    expect(changesFromForm(j, f)).toEqual({});
+    expect(changesFromForm(j, { ...f, timezone: "Asia/Tokyo" })).toEqual({ timezone: "Asia/Tokyo" });
+    expect(changesFromForm(j, { ...f, endDate: "2030-02-01" })).toEqual({ expires_at: "2030-02-02T00:00:00Z" });
+    expect(changesFromForm(j, { ...f, endDate: "" })).toEqual({ expires_at: null });
+    expect(formFromJob(job({ kind: "once", expression: "at(2030-02-03T08:15:00)", expires_at: null }), NOW).endDate).toBe("");
+  });
+});
+
+describe("wording", () => {
+  it("says when a job runs, with its zone when the zone matters", () => {
+    expect(describeCadence("cron(0 14 * * ? *)")).toBe("Every day at 14:00");
+    expect(describeCadence("cron(30 9 ? * MON *)")).toBe("Mondays at 09:30");
+    expect(describeCadence("rate(1 hour)")).toBe("Every hour");
+    expect(describeCadence("rate(6 hours)")).toBe("Every 6 hours");
+    expect(describeCadence("rate(10 minutes)")).toBe("Every 10 minutes");
+    expect(describeCadence("at(2030-01-02T09:00:00)")).toBe("Once on Jan 2, 2030 at 09:00");
+    expect(describeCadence("cron(0 9 ? * MON-FRI *)")).toBe("cron(0 9 ? * MON-FRI *)");
+    expect(zoneLabel("America/New_York")).toBe("New York");
+    expect(zoneLabel("America/Argentina/Buenos_Aires")).toBe("Buenos Aires");
+    expect(zoneLabel("UTC")).toBe("UTC");
+    expect(zoneLabel("Etc/GMT+5")).toBe("Etc/GMT+5");
+    expect(scheduleWhen({ expression: "cron(30 9 ? * MON *)", timezone: "America/New_York" })).toBe("Mondays at 09:30 · New York");
+    expect(scheduleWhen({ expression: "rate(6 hours)", timezone: "Europe/Istanbul" })).toBe("Every 6 hours");
+  });
+
+  it("says times in words", () => {
+    const now = NOW.getTime();
+    expect(relFutureWords("2030-01-01T12:00:20Z", now)).toBe("in under a minute");
+    expect(relFutureWords("2030-01-01T12:01:00Z", now)).toBe("in 1 minute");
+    expect(relFutureWords("2030-01-02T02:00:00Z", now)).toBe("in 14 hours");
+    expect(relFutureWords("2030-01-08T12:00:00Z", now)).toBe("in 7 days");
+    expect(relFutureWords(undefined, now)).toBe("");
+    expect(runWhen("2030-01-01T09:00:00Z", "UTC", now)).toBe("Today, 09:00");
+    expect(runWhen("2029-12-31T17:30:00Z", "UTC", now)).toBe("Yesterday, 17:30");
+    expect(runWhen("2029-12-14T09:00:00Z", "UTC", now)).toBe("Fri, Dec 14, 09:00");
+    expect(dayAndTime("2030-01-07T14:00:00Z", "America/New_York")).toEqual({ day: "Mon, Jan 7", time: "09:00" });
+    expect(durationText(45_000)).toBe("45s");
+    expect(durationText(240_000)).toBe("4m");
+    expect(durationText(3_900_000)).toBe("1h 5m");
+    expect(durationText(undefined)).toBe("");
+  });
+
+  it("names people, targets and changes", () => {
+    expect(actorLabel("portal:11111111-2222-3333-4444-555555555555")).toBe("Portal user 11111111");
+    expect(creatorText("system:seed")).toBe("Built in");
+    expect(creatorText("portal:alice@example.com")).toBe("by alice@example.com");
+    expect(creatorName("system:seed")).toBe("Built in");
+    expect(actsAsValue(job())).toBe("The team");
+    expect(notifyText(null)).toBe("The team's home channel, when it has one");
+    expect(notifyText({ kind: "github", url: "https://github.com/o/r/issues/12" })).toBe("o/r #12");
+    expect(notifyText({ kind: "slack", channel: "D0ALICE" })).toMatch(/never post to a Slack DM/);
+    expect(githubRef("https://github.com/o/r/pull/3")).toBe("o/r #3");
+    expect(githubRef("https://example.com")).toBeNull();
+    expect(revisionLabel("pause")).toBe("Paused");
+    expect(revisionLabel("reconcile")).toBe("Reconcile");
+    expect(changedText([])).toBe("");
+    expect(changedText(["expression"])).toBe("changed schedule");
+    expect(changedText(["expression", "timezone", "session_mode"])).toBe("changed schedule, timezone and conversation");
+  });
+
+  it("states a job's status and next run", () => {
+    expect(jobTone(job())).toEqual({ status: "done", label: "Active" });
+    expect(jobTone(job({ status: "paused" }))).toEqual({ status: "plain", label: "Paused" });
+    expect(jobTone(null)).toEqual({ status: "plain", label: "Deleted" });
+    const now = NOW.getTime();
+    expect(nextRunText(job({ next_runs: ["2030-01-02T02:00:00Z"] }), now)).toBe("Next in 14 hours");
+    expect(nextRunText(job({ status: "paused" }), now)).toBe("Paused");
+    expect(nextRunText(job({ status: "expired" }), now)).toBe("Expired");
+    expect(nextRunText(job(), now)).toBe("No upcoming run");
+  });
+
+  it("recognises a conflict", () => {
+    expect(isConflict(new ApiError("PUT /api/schedules/x → 409: {}", 409, "conflict"))).toBe(true);
+    expect(isConflict(new ApiError("PUT /api/schedules/x → 400: {}", 400, "invalid"))).toBe(false);
+    expect(isConflict('PUT /api/schedules/x → 409: {"error":"changed"}')).toBe(true);
+    expect(isConflict(new Error("boom"))).toBe(false);
+  });
+});
+
+describe("run outcomes", () => {
+  const launched = (status: string, minutesAgo = 60) => ({
+    time: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+    status,
+    session_id: "sched-digest-abc123-20300101",
+    trigger: "schedule",
+  });
+  const session = (over: Partial<SessionSummary> = {}): SessionSummary => ({
+    session_id: "sched-digest-abc123-20300101",
+    runs: 1,
+    tokens_total: 0,
+    last_activity: new Date(Date.now() - 59 * 60_000).toISOString(),
+    last_status: "completed",
+    trigger_source: "scheduled:digest-abc123",
+    ...over,
+  });
+
+  it("reports the launch when the run never started", () => {
+    expect(lastRunOutcome(job())).toBeNull();
+    expect(lastRunOutcome(job({ last_run: launched("error") }))).toEqual({ status: "failed", label: "Didn't start 1h ago" });
+    expect(lastRunOutcome(job({ last_run: launched("busy") }))).toMatchObject({ status: "none", label: "Skipped 1h ago" });
+    expect(lastRunOutcome(job({ last_run: launched("maybe-dispatched") }))).toMatchObject({ status: "needs" });
+  });
+
+  it("takes a launched run's outcome from its session", () => {
+    const j = job({ last_run: launched("dispatched") });
+    expect(lastRunOutcome(j, session())).toEqual({ status: "done", label: "Finished 1h ago" });
+    expect(lastRunOutcome(j, session({ last_status: "failed", error: "rate limited" }))).toEqual({
+      status: "failed",
+      label: "Failed 1h ago",
+      detail: "rate limited",
+    });
+    expect(lastRunOutcome(j, session({ last_status: "running" }))).toMatchObject({ status: "running" });
+    expect(lastRunOutcome(j, session({ last_status: "cancelled" }))).toMatchObject({ status: "none", label: "Stopped 1h ago" });
+    expect(lastRunOutcome(j, session({ trigger_source: "scheduled:digest-abc123:manual" }))).toMatchObject({ status: "done" });
+  });
+
+  it("never claims success it cannot see", () => {
+    const j = job({ last_run: launched("dispatched") });
+    expect(lastRunOutcome(j)).toEqual({ status: "none", label: "Started 1h ago" });
+    // The session's newest run began before this launch: it is an earlier run.
+    const earlier = session({ last_activity: new Date(Date.now() - 3 * 3_600_000).toISOString() });
+    expect(lastRunOutcome(j, earlier)).toEqual({ status: "none", label: "Started 1h ago" });
+    // Someone chatted in the run's session afterwards: its status is that chat's.
+    expect(lastRunOutcome(j, session({ trigger_source: "portal:chat" }))).toEqual({ status: "none", label: "Started 1h ago" });
+  });
+
+  it("labels past runs and Run now results", () => {
+    expect(runTone({ status: "completed", trigger_source: "scheduled:j" })).toEqual({ status: "done", label: "Finished", detail: undefined });
+    expect(runTone({ status: "completed", trigger_source: "scheduled:j:manual" }).detail).toBe("Run manually");
+    expect(runTone({ status: "failed", error: "boom", trigger_source: "scheduled:j:late" })).toEqual({
+      status: "failed",
+      label: "Failed",
+      detail: "boom",
+    });
+    expect(runTone({ status: "cancelled" })).toMatchObject({ status: "none", label: "Stopped" });
+    expect(launchTone("dispatched")).toEqual({ status: "done", label: "Run started" });
+    expect(launchTone("maybe-dispatched").status).toBe("needs");
+    expect(launchTone("error").status).toBe("failed");
   });
 });

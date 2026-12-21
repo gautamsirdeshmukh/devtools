@@ -1,12 +1,13 @@
 /**
  * Schedules page logic, kept pure so it unit-tests without a DOM: the create/edit form model and its
  * mapping to and from EventBridge Scheduler expressions (presets for the common cadences, a raw
- * cron/rate box for the rest), human-readable descriptions, and the badges' colours.
+ * cron/rate box for the rest), human-readable descriptions, and the status each row shows.
  *
  * Expressions follow the Scheduler dialect the API validates: `at(yyyy-mm-ddThh:mm:ss)` in the
  * job's timezone; `cron(min hour day-of-month month day-of-week year)` with exactly one `?` day
  * field; `rate(N unit)` with a singular unit for 1.
  */
+import { ApiError } from "../../api/errors";
 import type {
   NotifyTarget,
   Schedule,
@@ -14,9 +15,13 @@ import type {
   ScheduleKind,
   ScheduleLimits,
   ScheduleRevision,
+  ScheduleRun,
   ScheduleSpec,
   SessionMode,
+  SessionSummary,
 } from "../../api/types";
+import { relTimeAgo } from "../../lib/format";
+import type { Status } from "../../ui";
 
 export const WEEKDAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
@@ -81,6 +86,8 @@ export interface ScheduleForm {
   notifyChannel: string;
   notifyThread: string;
   notifyUrl: string;
+  /** Recurring only: the last local date (YYYY-MM-DD) it runs on; "" = the longest the server allows. */
+  endDate: string;
   /** Create only: start paused when false. */
   enabled: boolean;
 }
@@ -144,6 +151,7 @@ export function defaultForm(now: Date = new Date(), timezone: string = browserTi
     notifyChannel: "",
     notifyThread: "",
     notifyUrl: "",
+    endDate: "",
     enabled: true,
   };
 }
@@ -213,6 +221,7 @@ export function formFromJob(job: Schedule, now: Date = new Date()): ScheduleForm
     notifyChannel: isSlackDm(job.notify) ? "" : job.notify?.channel ?? "",
     notifyThread: isSlackDm(job.notify) ? "" : job.notify?.thread_ts ?? "",
     notifyUrl: job.notify?.url ?? "",
+    endDate: job.kind === "recurring" ? endDateFromExpiry(job.expires_at, job.timezone) : "",
     enabled: job.enabled,
   };
 }
@@ -230,8 +239,47 @@ export function notifyFor(form: ScheduleForm): NotifyTarget | null {
   return null;
 }
 
+/** Local calendar fields of instant `t` in `tz`, as if they were UTC (UTC when `tz` is unknown). */
+function wallClock(t: number, tz: string): number {
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+    }).formatToParts(new Date(t));
+  } catch {
+    return t;
+  }
+  const get = (key: string) => Number(parts.find((p) => p.type === key)?.value);
+  return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+}
+
+/** The instant local midnight starts `date` (YYYY-MM-DD) in `tz`, as UTC ISO without milliseconds. */
+function zonedMidnight(date: string, tz: string): string | null {
+  const wall = Date.parse(`${date}T00:00:00Z`);
+  if (!DATE_RE.test(date) || Number.isNaN(wall)) return null;
+  let t = wall - (wallClock(wall, tz) - wall);
+  t = wall - (wallClock(t, tz) - t);
+  return new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/** `expires_at` for the form's end date: the job stops when that local day ends. */
+export function expiresFor(form: ScheduleForm): string | null {
+  if (form.kind !== "recurring" || !DATE_RE.test(form.endDate)) return null;
+  const next = new Date(`${form.endDate}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return zonedMidnight(next.toISOString().slice(0, 10), form.timezone || "UTC");
+}
+
+/** The last local date (YYYY-MM-DD) a job with `expiresAt` runs on in `tz`; "" when it has none. */
+export function endDateFromExpiry(expiresAt: string | null | undefined, tz: string): string {
+  const t = expiresAt ? Date.parse(expiresAt) : NaN;
+  return Number.isNaN(t) ? "" : localDate(new Date(t - 1), tz);
+}
+
 /** The create (and preview) request body. */
 export function specFromForm(form: ScheduleForm): ScheduleSpec {
+  const expires = expiresFor(form);
   return {
     name: form.name.trim(),
     expression: expressionFor(form),
@@ -240,6 +288,7 @@ export function specFromForm(form: ScheduleForm): ScheduleSpec {
     skill: form.skill || null,
     session_mode: form.sessionMode,
     notify: notifyFor(form),
+    ...(expires ? { expires_at: expires } : {}),
     enabled: form.enabled,
   };
 }
@@ -267,6 +316,9 @@ export function changesFromForm(job: Schedule, form: ScheduleForm): ScheduleChan
   if (spec.timezone !== job.timezone) changes.timezone = spec.timezone;
   if (spec.session_mode !== job.session_mode) changes.session_mode = spec.session_mode;
   if (!sameNotify(spec.notify ?? null, job.notify)) changes.notify = spec.notify ?? null;
+  // An unchanged end date is no change, even when the timezone moved; clearing it asks for the default.
+  if (form.kind === "recurring" && form.endDate !== endDateFromExpiry(job.expires_at, job.timezone))
+    changes.expires_at = spec.expires_at ?? null;
   return changes;
 }
 
@@ -288,6 +340,7 @@ export function formErrors(form: ScheduleForm, limits?: ScheduleLimits): Partial
   } else if (!TIME_RE.test(form.time)) errors.time = "Pick a time";
   if (form.notifyKind === "github" && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(issues|pull|discussions)\/\d+$/.test(form.notifyUrl.trim()))
     errors.notifyUrl = "A GitHub issue, PR or discussion URL";
+  if (form.kind === "recurring" && form.endDate && !DATE_RE.test(form.endDate)) errors.endDate = "Pick a date, or leave it empty";
   return errors;
 }
 
@@ -349,37 +402,270 @@ export function relFuture(iso: string | null | undefined, now: number = Date.now
   return `in ${Math.round(hr / 24)}d`;
 }
 
-/** The actor id without its namespace for display: `portal:alice@x` → `alice@x`. */
+/** "in 45 minutes", "in 14 hours", "in 3 days" (or "in under a minute"); "" when unparsable. */
+export function relFutureWords(iso: string | null | undefined, now: number = Date.now()): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso) - now;
+  if (!Number.isFinite(ms)) return "";
+  const unit = (n: number, word: string) => `in ${n} ${word}${n === 1 ? "" : "s"}`;
+  const min = Math.round(ms / 60_000);
+  if (min < 1) return "in under a minute";
+  if (min < 60) return unit(min, "minute");
+  const hr = Math.round(min / 60);
+  if (hr < 36) return unit(hr, "hour");
+  return unit(Math.round(hr / 24), "day");
+}
+
+const WEEKDAY_PLURALS: Record<Weekday, string> = {
+  MON: "Mondays",
+  TUE: "Tuesdays",
+  WED: "Wednesdays",
+  THU: "Thursdays",
+  FRI: "Fridays",
+  SAT: "Saturdays",
+  SUN: "Sundays",
+};
+
+/** When a job runs, without its zone: "Every day at 14:00", "Mondays at 09:00", "Every 6 hours". */
+export function describeCadence(expression: string): string {
+  const p = presetFor(expression);
+  if (p.kind === "once" && p.onceDate && p.onceTime) return `Once on ${formatAt(p.onceDate, p.onceTime)}`;
+  if (p.preset === "daily") return `Every day at ${p.time}`;
+  if (p.preset === "weekly" && p.weekday) return `${WEEKDAY_PLURALS[p.weekday]} at ${p.time}`;
+  if (p.preset === "hours") return Number(p.everyHours) === 1 ? "Every hour" : `Every ${p.everyHours} hours`;
+  const rate = RATE_RE.exec(expression.trim());
+  if (rate) {
+    const unit = rate[2].replace(/s$/, "");
+    return Number(rate[1]) === 1 ? `Every ${unit}` : `Every ${rate[1]} ${unit}s`;
+  }
+  return expression.trim();
+}
+
+/** A zone's city for display: `America/New_York` → `New York`; `UTC` as is. */
+export function zoneLabel(tz: string): string {
+  if (!tz) return "UTC";
+  if (tz.startsWith("Etc/") || !tz.includes("/")) return tz;
+  return tz.slice(tz.lastIndexOf("/") + 1).replace(/_/g, " ");
+}
+
+/** A job's schedule in words with its zone when the zone matters: "Mondays at 09:00 · New York". */
+export function scheduleWhen(job: Pick<Schedule, "expression" | "timezone">): string {
+  const words = describeCadence(job.expression);
+  return job.expression.trim().startsWith("rate(") ? words : `${words} · ${zoneLabel(job.timezone)}`;
+}
+
+/** A run time split for the "Coming up" chips: { day: "Mon, Dec 28", time: "09:00" }. */
+export function dayAndTime(iso: string, tz: string): { day: string; time: string } {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return { day: iso, time: "" };
+  const fmt = (zone: string) => ({
+    day: d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: zone }),
+    time: d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone }),
+  });
+  try {
+    return fmt(tz);
+  } catch {
+    return fmt("UTC");
+  }
+}
+
+/** When a past run started, in `tz`: "Today, 09:00", "Yesterday, 17:30", else "Mon, Dec 14, 09:00". */
+export function runWhen(iso: string, tz: string, now: number = Date.now()): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return iso;
+  const { time } = dayAndTime(iso, tz);
+  const day = localDate(new Date(t), tz);
+  if (day === localDate(new Date(now), tz)) return `Today, ${time}`;
+  if (day === localDate(new Date(now - 86_400_000), tz)) return `Yesterday, ${time}`;
+  return formatInZone(iso, tz);
+}
+
+/** "45s", "6m", "1h 5m"; "" when unknown. */
+export function durationText(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/** A status mark or pill: its tone and the words that say it. */
+export interface Tone {
+  status: Status;
+  label: string;
+  /** A second line (an error, a reason). */
+  detail?: string;
+}
+
+/** The job's state for its page header. */
+export function jobTone(job: Schedule | null): { status: Status | "plain"; label: string } {
+  if (!job) return { status: "plain", label: "Deleted" };
+  if (job.status === "active") return { status: "done", label: "Active" };
+  return { status: "plain", label: job.status.charAt(0).toUpperCase() + job.status.slice(1) };
+}
+
+/** The list's "when" line: "Next in 14 hours", or why there is no next run. */
+export function nextRunText(job: Schedule, now: number = Date.now()): string {
+  if (job.status === "paused") return "Paused";
+  if (job.status === "completed") return "Completed";
+  if (job.status === "expired") return "Expired";
+  const next = job.next_runs[0];
+  return next ? `Next ${relFutureWords(next, now)}` : "No upcoming run";
+}
+
+/** The sync hint, or null when Scheduler matches the job. */
+export function syncHint(job: Pick<Schedule, "sync_state" | "sync_error">): Tone | null {
+  if (job.sync_state === "unsynced")
+    return { status: "failed", label: "Not synced", detail: job.sync_error ?? "Scheduler does not match this job yet" };
+  if (job.sync_state === "pending") return { status: "running", label: "Syncing" };
+  return null;
+}
+
+/** A session's newest run is taken as the scheduled run when it started no earlier than this before the launch. */
+const LAUNCH_SKEW_MS = 2 * 60_000;
+
+/**
+ * How the job's last run went. `last_run.status` is only the launch; once it launched, the outcome
+ * is its session's newest run, used only when that run is this job's and began at or after the
+ * launch. Otherwise the row says it started, never that it worked. Null when it never ran.
+ */
+export function lastRunOutcome(job: Schedule, session?: SessionSummary | null): Tone | null {
+  const run = job.last_run;
+  if (!run) return null;
+  const ago = relTimeAgo(run.time);
+  if (run.status === "error") return { status: "failed", label: `Didn't start ${ago}` };
+  if (run.status === "busy") return { status: "none", label: `Skipped ${ago}`, detail: "Its conversation was busy" };
+  if (run.status === "maybe-dispatched")
+    return { status: "needs", label: `Start unconfirmed ${ago}`, detail: "Check its chat before running it again" };
+  const source = session?.trigger_source;
+  const ours = !source || source === `scheduled:${job.id}` || source.startsWith(`scheduled:${job.id}:`);
+  const began = Date.parse(session?.last_activity ?? "");
+  const fresh = Number.isFinite(began) && began >= Date.parse(run.time) - LAUNCH_SKEW_MS;
+  if (session && ours && fresh) {
+    switch (session.last_status) {
+      case "completed":
+        return { status: "done", label: `Finished ${ago}` };
+      case "failed":
+        return { status: "failed", label: `Failed ${ago}`, detail: session.error ?? undefined };
+      case "running":
+        return { status: "running", label: `Running, started ${ago}` };
+      case "cancelled":
+        return { status: "none", label: `Stopped ${ago}` };
+    }
+  }
+  return { status: "none", label: `Started ${ago}` };
+}
+
+/** One past run (a ledger row, so its status is the run's own). */
+export function runTone(run: Pick<ScheduleRun, "status" | "error" | "trigger_source">): Tone {
+  const how = runTrigger(run.trigger_source);
+  const note = how === "manual" ? "Run manually" : how === "late" ? "Ran late" : undefined;
+  switch (run.status) {
+    case "completed":
+      return { status: "done", label: "Finished", detail: note };
+    case "failed":
+      return { status: "failed", label: "Failed", detail: run.error ?? note };
+    case "running":
+      return { status: "running", label: "Running", detail: note };
+    case "cancelled":
+      return { status: "none", label: "Stopped", detail: note };
+    default:
+      return { status: "none", label: run.status || "Unknown", detail: note };
+  }
+}
+
+/** What Run now's launch outcome means for the person who pressed it. */
+export function launchTone(status: string): Tone {
+  switch (status) {
+    case "dispatched":
+      return { status: "done", label: "Run started" };
+    case "busy":
+      return { status: "none", label: "Skipped", detail: "Its conversation is busy with another run. Try again when it finishes." };
+    case "maybe-dispatched":
+      return { status: "needs", label: "Start unconfirmed", detail: "The run may have started. Check its chat before running it again." };
+    default:
+      return { status: "failed", label: "The run didn't start" };
+  }
+}
+
+/** Where a job's results go, in words. */
+export function notifyText(notify: NotifyTarget | null): string {
+  if (!notify) return "The team's home channel, when it has one";
+  if (notify.kind === "github") return githubRef(notify.url ?? "") ?? notify.url ?? "GitHub";
+  if (isSlackDm(notify)) return "Nowhere: scheduled jobs never post to a Slack DM";
+  return `Slack ${notify.channel}${notify.thread_ts ? ` (a thread)` : ""}, while it is the home channel`;
+}
+
+/** `https://github.com/o/r/issues/12` → `o/r #12`; null when it is not one. */
+export function githubRef(url: string): string | null {
+  const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull|discussions)\/(\d+)$/.exec(url.trim());
+  return m ? `${m[1]} #${m[2]}` : null;
+}
+
+const REVISION_ACTIONS: Record<string, string> = {
+  create: "Created",
+  update: "Edited",
+  pause: "Paused",
+  resume: "Resumed",
+  revert: "Reverted",
+  delete: "Deleted",
+};
+
+/** A revision's action in words: "Created", "Paused", … */
+export function revisionLabel(action: string): string {
+  return REVISION_ACTIONS[action] ?? (action ? action.charAt(0).toUpperCase() + action.slice(1) : "Changed");
+}
+
+const FIELD_WORDS: Record<string, string> = {
+  name: "name",
+  expression: "schedule",
+  timezone: "timezone",
+  prompt: "instructions",
+  skill: "skill",
+  session_mode: "conversation",
+  notify: "where it posts",
+  status: "status",
+  expires_at: "end date",
+};
+
+/** {@link revisionChanges}' field names in words: "changed schedule and timezone". */
+export function changedText(fields: string[]): string {
+  const words = fields.map((f) => FIELD_WORDS[f] ?? f);
+  if (!words.length) return "";
+  const list = words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+  return `changed ${list}`;
+}
+
+/** A write rejected because the job changed since the view read it (409). */
+export function isConflict(e: unknown): boolean {
+  if (e instanceof ApiError) return e.status === 409;
+  return / → 409: /.test(e instanceof Error ? e.message : String(e));
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The actor id without its namespace for display: `portal:alice@x` → `alice@x`. A portal actor
+ * is a Cognito `sub` the portal cannot name, so it shows as "Portal user" and the sub's first block.
+ */
 export function actorLabel(actor: string | undefined): string {
   if (!actor) return "unknown";
   const [ns, ...rest] = actor.split(":");
   const id = rest.join(":");
   if (!id) return actor;
-  return ns === "portal" ? id : `${id} (${ns})`;
+  if (ns === "portal") return UUID_RE.test(id) ? `Portal user ${id.slice(0, 8)}` : id;
+  return `${id} (${ns})`;
 }
 
-export function statusColor(status: string): string {
-  return status === "active" ? "green" : status === "paused" ? "yellow" : "gray";
+/** Who made a job: "Built in" for the deployment's own jobs, else the actor. */
+export function creatorName(actor: string | undefined): string {
+  return actor?.startsWith("system:") ? "Built in" : actorLabel(actor);
 }
 
-/** Launch outcomes (`last_run.status`) and ledger run statuses. */
-export function runStatusColor(status: string | undefined): string {
-  switch (status) {
-    case "dispatched":
-    case "completed":
-      return "green";
-    case "maybe-dispatched":
-    case "running":
-      return "blue";
-    case "busy":
-    case "cancelled":
-      return "yellow";
-    case "error":
-    case "failed":
-      return "red";
-    default:
-      return "gray";
-  }
+/** {@link creatorName} for a row: "Built in" or "by <actor>". */
+export function creatorText(actor: string | undefined): string {
+  return actor?.startsWith("system:") ? "Built in" : `by ${actorLabel(actor)}`;
 }
 
 export function runStatusLabel(status: string | undefined): string {
@@ -396,11 +682,14 @@ export function runTrigger(source: string | undefined): string {
   return how || "schedule";
 }
 
-/** The sync badge, or null when the schedule matches the row. */
-export function syncBadge(state: string): { label: string; color: string } | null {
-  if (state === "unsynced") return { label: "unsynced", color: "red" };
-  if (state === "pending") return { label: "syncing", color: "blue" };
-  return null;
+/**
+ * The fresher of a job as last read and as a write returned it. Every write bumps `version`, so
+ * the next write sends the newest one even before the reload lands; a job the read no longer has
+ * stays gone.
+ */
+export function newestJob(read: Schedule | null, written: Schedule | null | undefined): Schedule | null {
+  if (!read || !written || read.id !== written.id) return read;
+  return written.version > read.version ? written : read;
 }
 
 /** Whether the enabled switch applies (a completed or expired job is resumed from its page). */
@@ -457,4 +746,9 @@ export function isCheck(job: Schedule): boolean {
 /** Who a job's runs act as, for the list and detail views. */
 export function actsAsLabel(job: Schedule): string {
   return job.check ? `Acts as ${actorLabel(job.created_by.actor)} in their conversation` : "Acts as the team";
+}
+
+/** {@link actsAsLabel} as a detail value: "The team", "alice in their conversation". */
+export function actsAsValue(job: Schedule): string {
+  return job.check ? `${actorLabel(job.created_by.actor)}, in their conversation` : "The team";
 }
