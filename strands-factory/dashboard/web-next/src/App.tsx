@@ -40,10 +40,10 @@ export function App() {
         <Route path={`${ROUTES.chat}/:sessionId`} element={<ChatPage />} />
         <Route path={ROUTES.chats} element={<ChatsPage />} />
         <Route path={ROUTES.github} element={<Navigate to={ROUTES.pulls} replace />} />
-        <Route path={ROUTES.issues} element={<LegacyPage><IssuesPage /></LegacyPage>} />
-        <Route path={`${ROUTES.issues}/:owner/:repo/:number`} element={<LegacyPage><IssuePage /></LegacyPage>} />
-        <Route path={ROUTES.pulls} element={<LegacyPage><PullsPage /></LegacyPage>} />
-        <Route path={`${ROUTES.pulls}/:owner/:repo/:number`} element={<LegacyPage><PullPage /></LegacyPage>} />
+        <Route path={ROUTES.issues} element={<IssuesPage />} />
+        <Route path={`${ROUTES.issues}/:owner/:repo/:number`} element={<IssuePage />} />
+        <Route path={ROUTES.pulls} element={<PullsPage />} />
+        <Route path={`${ROUTES.pulls}/:owner/:repo/:number`} element={<PullPage />} />
         <Route path={ROUTES.schedules} element={<LegacyPage><SchedulesPage /></LegacyPage>} />
         <Route path={`${ROUTES.schedules}/:id`} element={<LegacyPage><SchedulePage /></LegacyPage>} />
         <Route path={ROUTES.settings} element={<SettingsPage />} />

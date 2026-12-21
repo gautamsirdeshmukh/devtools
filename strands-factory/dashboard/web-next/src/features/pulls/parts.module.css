@@ -1,23 +1,6 @@
 /* The GitHub section's shared layout: page column, section header, search, list rows, item headers,
    conversation entries, the comment box and the toast. Colors come only from the --ui-* tokens. */
 
-/* Page. While a route still hosts this page in the shell's LegacyPage, the page takes over that
-   wrapper's padding and scrolling, so it looks the same hosted or not. */
-:global(main) > div:has(> div > .scroll) {
-  padding: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-:global(main) > div:has(> div > .scroll) > div {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  max-width: none;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-}
 .scroll {
   flex: 1;
   min-height: 0;
