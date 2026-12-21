@@ -424,6 +424,14 @@ export async function fetchIssueDetail(
   return mapIssueDetail(d, `${owner}/${name}`, number);
 }
 
+/** Label names with the ones already on the issue first, then by name (the order a picker opens in). */
+export function labelOrder(all: readonly GhLabel[], selected: readonly GhLabel[]): string[] {
+  const on = new Set(selected.map((l) => l.name));
+  return [...all]
+    .sort((a, b) => Number(on.has(b.name)) - Number(on.has(a.name)) || a.name.localeCompare(b.name))
+    .map((l) => l.name);
+}
+
 /** REST path for the close/reopen PATCH (the user's own decision). */
 export function issueRestPath(repo: string, number: number): string {
   const [owner, name] = repo.split("/");

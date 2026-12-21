@@ -4,6 +4,7 @@ import {
   filterQualifier,
   isNotFoundError,
   issueRestPath,
+  labelOrder,
   mapIssueDetail,
   mapIssueNode,
   mapIssuePage,
@@ -265,5 +266,18 @@ describe("comment paging", () => {
     expect(mergeRefreshedDetail({ ...prev, number: 2 }, fresh)).toBe(fresh);
     // Nothing earlier loaded yet: the fresh page's cursor wins.
     expect(mergeRefreshedDetail(detail([c("c5", "2026-01-05")], "CUR5"), fresh).earlierCursor).toBe("CUR5");
+  });
+});
+
+describe("labelOrder", () => {
+  it("puts the issue's labels first, then the rest by name", () => {
+    const all = [
+      { name: "docs", color: "0075ca" },
+      { name: "bug", color: "d73a4a" },
+      { name: "area/streaming", color: "aaaaaa" },
+      { name: "P1", color: "bbbbbb" },
+    ];
+    expect(labelOrder(all, [{ name: "docs", color: "0075ca" }, { name: "P1", color: "bbbbbb" }])).toEqual(["docs", "P1", "area/streaming", "bug"]);
+    expect(labelOrder(all, [])).toEqual(["area/streaming", "bug", "docs", "P1"]);
   });
 });
