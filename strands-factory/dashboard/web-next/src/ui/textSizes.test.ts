@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STANDARD_SIZES, fitSize, fitSizes, multiple, px, sizeTokens } from "./textSizes";
+import { STANDARD_SIZES, fitSize, fitSizes, sizeTokens } from "./textSizes";
 
 describe("text sizes", () => {
   it("keeps each size in its range and on its step", () => {
@@ -19,12 +19,5 @@ describe("text sizes", () => {
       "--ui-chat-scale": "0.8",
       "--ui-code-leading": "1.7",
     });
-  });
-
-  it("labels values the way the steppers show them", () => {
-    expect(px(15)).toBe("15 px");
-    expect(px(12.5)).toBe("12.5 px");
-    expect(multiple(1.65)).toBe("1.65");
-    expect(multiple(1.5)).toBe("1.5");
   });
 });

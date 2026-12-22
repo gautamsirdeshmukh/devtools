@@ -47,25 +47,19 @@ describe("summarizeItem", () => {
     });
   });
 
-  it("tells draft, open and closed apart", () => {
+  it("tells draft, open and closed apart, and rejects what is not an issue", () => {
     expect(summarizeItem({ title: "x", state: "open", draft: true, pull_request: {} })?.state).toBe("draft");
     expect(summarizeItem({ title: "x", state: "open" })?.state).toBe("open");
     expect(summarizeItem({ title: "x", state: "closed", pull_request: { merged_at: null } })?.state).toBe("closed");
     expect(summarizeItem({ title: "x", state: "open" })?.isPr).toBe(false);
-  });
-
-  it("rejects what is not an issue", () => {
     expect(summarizeItem(null)).toBeNull();
     expect(summarizeItem({ message: "Not Found" })).toBeNull();
   });
 });
 
 describe("excerpt", () => {
-  it("keeps a short body and drops HTML comments", () => {
+  it("drops HTML comments and cuts a long body on a line break", () => {
     expect(excerpt("<!-- template -->\nHello")).toBe("Hello");
-  });
-
-  it("cuts a long body on a line break", () => {
     const body = `${"a".repeat(60)}\n\n${"b".repeat(60)}`;
     expect(excerpt(body, 100)).toBe(`${"a".repeat(60)}…`);
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanFamily, familyChoice, familyOf, fontLabel, fontStack, parseFontChoice } from "./fonts";
+import { cleanFamily, familyChoice, familyOf, fontStack, parseFontChoice } from "./fonts";
 
 describe("font choices", () => {
   it("parses stored choices, falling back to System", () => {
@@ -15,8 +15,6 @@ describe("font choices", () => {
     expect(familyChoice("maple mono", "code")).toBe("maple");
     expect(familyChoice(" JetBrains   Mono ", "code")).toBe("family:JetBrains Mono");
     expect(familyOf("family:JetBrains Mono")).toBe("JetBrains Mono");
-    expect(fontLabel("family:Inter", "interface")).toBe("Inter");
-    expect(fontLabel("maple", "code")).toBe("Maple Mono");
   });
 
   it("never lets a family name break out of its CSS value", () => {

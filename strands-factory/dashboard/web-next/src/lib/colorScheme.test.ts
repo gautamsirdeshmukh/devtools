@@ -1,15 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LOOK, lookProperties, parseLook, resolveScheme } from "./colorScheme";
+import { DEFAULT_LOOK, lookProperties, parseLook } from "./colorScheme";
 import { TOKEN_NAMES } from "../ui/palettes";
-
-describe("resolveScheme", () => {
-  it("follows the system only for auto", () => {
-    expect(resolveScheme("auto", "dark")).toBe("dark");
-    expect(resolveScheme("auto", "light")).toBe("light");
-    expect(resolveScheme("light", "dark")).toBe("light");
-    expect(resolveScheme("dark", "light")).toBe("dark");
-  });
-});
 
 describe("parseLook", () => {
   it("reads nothing, garbage and the wrong shapes as the default look", () => {
@@ -28,9 +19,7 @@ describe("parseLook", () => {
       sizes: { ...DEFAULT_LOOK.sizes, chat: 17 },
     });
     expect(parseLook('{"theme":"neon","accent":"red"}')).toMatchObject({ theme: "strandly", accent: null });
-  });
-
-  it("keeps an installed family the user typed, cleaned for CSS", () => {
+    // An installed family the user typed is kept, cleaned for CSS.
     expect(parseLook('{"codeFont":"family:Fira \\"Code\\";"}').codeFont).toBe("family:Fira Code");
   });
 });

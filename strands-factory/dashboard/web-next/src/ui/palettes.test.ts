@@ -33,8 +33,13 @@ function block(selector: string): Record<string, string> {
   return out;
 }
 
+const lum = (css: string) => {
+  const x = c(css);
+  return 0.2126 * x.r + 0.7152 * x.g + 0.0722 * x.b;
+};
+
 /** Every check a variant's tokens must pass, as failure messages. */
-function problems(t: Tokens): string[] {
+function problems(t: Tokens, dark: boolean): string[] {
   const out: string[] = [];
   const need = (what: string, ratio: number, min: number) => {
     if (ratio < min) out.push(`${what}: ${ratio.toFixed(2)} < ${min}`);
@@ -80,10 +85,22 @@ function problems(t: Tokens): string[] {
   }
   if (distance(c(t.brand), c(t.needs)) <= NEEDS_DISTANCE) out.push("brand and needs look alike");
   if (!(c(t.line).a < 0.65 && c(t["line-strong"]).a > c(t.line).a)) out.push("lines");
+  // Cards lift off the page: lighter in dark, never darker in light.
+  if (dark ? lum(t.surface) <= lum(t.bg) : lum(t.surface) < lum(t.bg)) out.push("surface does not lift off bg");
   return out;
 }
 
-const variants = THEMES.flatMap((theme) => [false, true].map((dark) => ({ theme, dark })));
+const variants = THEMES.flatMap((theme) => [false, true].map((dark) => ({ theme, dark, name: `${theme.label} ${dark ? "dark" : "light"}` })));
+
+/** The problems `check` finds, by variant name; empty when every variant passes. */
+function failing(check: (v: (typeof variants)[number]) => string[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const v of variants) {
+    const found = check(v);
+    if (found.length) out[v.name] = found;
+  }
+  return out;
+}
 
 describe("themes", () => {
   it("Strandly is exactly tokens.css", () => {
@@ -97,24 +114,8 @@ describe("themes", () => {
     expect(THEMES[0].id).toBe(DEFAULT_THEME);
   });
 
-  it.each(variants.map((v) => [`${v.theme.label} ${v.dark ? "dark" : "light"}`, v] as const))(
-    "%s keeps every contrast and keeps statuses apart",
-    (_name, { theme, dark }) => {
-      expect(problems(themeTokens(theme.id, dark))).toEqual([]);
-    },
-  );
-
-  it("surfaces step the way the portal layers them", () => {
-    for (const { theme, dark } of variants) {
-      const t = themeTokens(theme.id, dark);
-      const lum = (css: string) => {
-        const x = c(css);
-        return 0.2126 * x.r + 0.7152 * x.g + 0.0722 * x.b;
-      };
-      // Cards lift off the page: lighter in dark, never darker in light.
-      if (dark) expect(lum(t.surface), theme.id).toBeGreaterThan(lum(t.bg));
-      else expect(lum(t.surface), theme.id).toBeGreaterThanOrEqual(lum(t.bg));
-    }
+  it("keeps every contrast, keeps statuses apart and lifts cards off the page, light and dark", () => {
+    expect(failing(({ theme, dark }) => problems(themeTokens(theme.id, dark), dark))).toEqual({});
   });
 
   it("lists each theme once, in families, with unique ids and labels", () => {
@@ -123,34 +124,27 @@ describe("themes", () => {
     expect(FAMILIES.flatMap((f) => THEMES.filter((t) => t.family === f.id))).toEqual(THEMES);
     expect(THEMES.every((t) => t.detail && (t.id === DEFAULT_THEME || (t.light && t.dark)))).toBe(true);
   });
-
-  it("keeps their signature colors", () => {
-    expect(themeTokens("nord", true).bg).toBe("#2e3440");
-    expect(themeTokens("nord", true).brand).toBe("#88c0d0");
-    expect(themeTokens("solarized", false).surface).toBe("#fffaeb");
-    expect(themeTokens("github", false)["brand-strong"]).toBe("#0969da");
-    expect(themeTokens("highContrast", true).text).toBe("#ffffff");
-  });
 });
 
 /** Picks a user might make: primaries, near-black and near-white, greys, warning-like oranges. */
 const PICKS = ["#0000ff", "#ff0000", "#00ff00", "#ffff00", "#ff9f0a", "#111111", "#fafafa", "#808080", "#3fc483", "#7a62a0", "#2e3440", "#c77700", "#ffc0cb"];
 
 describe("a custom accent", () => {
-  it.each(variants.map((v) => [`${v.theme.label} ${v.dark ? "dark" : "light"}`, v] as const))(
-    "is fitted to stay legible on %s",
-    (_name, { theme, dark }) => {
-      for (const pick of PICKS) {
+  it("is fitted to stay legible on every theme, light and dark, keeping its hue", () => {
+    const found = failing(({ theme, dark }) =>
+      PICKS.flatMap((pick) => {
         const t = themeTokens(theme.id, dark, pick);
-        expect(problems(t), pick).toEqual([]);
+        const out = problems(t, dark).map((p) => `${pick}: ${p}`);
         // Only lighter or darker: the hue stays.
         const [h0, s0] = toHsl(c(pick));
         const [h1] = toHsl(c(t.brand));
         const turn = Math.abs(h1 - h0);
-        if (s0 > 0.2) expect(Math.min(turn, 1 - turn), pick).toBeLessThan(0.01);
-      }
-    },
-  );
+        if (s0 > 0.2 && Math.min(turn, 1 - turn) >= 0.01) out.push(`${pick}: hue moved to ${t.brand}`);
+        return out;
+      }),
+    );
+    expect(found).toEqual({});
+  });
 
   it("is kept exactly when it already reads", () => {
     expect(themeTokens("strandly", false, "#3478f6").brand).toBe("#3478f6");

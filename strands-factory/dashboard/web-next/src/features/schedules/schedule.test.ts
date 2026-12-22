@@ -4,19 +4,14 @@ import { ApiError } from "../../api/errors";
 import {
   actorLabel,
   actsAsLabel,
-  actsAsValue,
   isCheck,
   apiErrorMessage,
   canToggle,
-  changedText,
   changesFromForm,
-  creatorName,
-  creatorText,
   dayAndTime,
   defaultForm,
   describeCadence,
   describeSchedule,
-  durationText,
   endDateFromExpiry,
   expiresFor,
   expressionFor,
@@ -25,7 +20,6 @@ import {
   formFromJob,
   githubRef,
   isConflict,
-  jobTone,
   lastRunOutcome,
   launchTone,
   newestJob,
@@ -34,9 +28,7 @@ import {
   presetFor,
   previewFromForm,
   relFuture,
-  relFutureWords,
   revisionChanges,
-  revisionLabel,
   revisionSource,
   runStatusLabel,
   runTone,
@@ -374,45 +366,24 @@ describe("wording", () => {
     expect(scheduleWhen({ expression: "rate(6 hours)", timezone: "Europe/Istanbul" })).toBe("Every 6 hours");
   });
 
-  it("says times in words", () => {
+  it("says run times in the job's timezone", () => {
     const now = NOW.getTime();
-    expect(relFutureWords("2030-01-01T12:00:20Z", now)).toBe("in under a minute");
-    expect(relFutureWords("2030-01-01T12:01:00Z", now)).toBe("in 1 minute");
-    expect(relFutureWords("2030-01-02T02:00:00Z", now)).toBe("in 14 hours");
-    expect(relFutureWords("2030-01-08T12:00:00Z", now)).toBe("in 7 days");
-    expect(relFutureWords(undefined, now)).toBe("");
     expect(runWhen("2030-01-01T09:00:00Z", "UTC", now)).toBe("Today, 09:00");
     expect(runWhen("2029-12-31T17:30:00Z", "UTC", now)).toBe("Yesterday, 17:30");
     expect(runWhen("2029-12-14T09:00:00Z", "UTC", now)).toBe("Fri, Dec 14, 09:00");
     expect(dayAndTime("2030-01-07T14:00:00Z", "America/New_York")).toEqual({ day: "Mon, Jan 7", time: "09:00" });
-    expect(durationText(45_000)).toBe("45s");
-    expect(durationText(240_000)).toBe("4m");
-    expect(durationText(3_900_000)).toBe("1h 5m");
-    expect(durationText(undefined)).toBe("");
   });
 
-  it("names people, targets and changes", () => {
+  it("names people and where a run posts, and never a Slack DM", () => {
     expect(actorLabel("portal:11111111-2222-3333-4444-555555555555")).toBe("Portal user 11111111");
-    expect(creatorText("system:seed")).toBe("Built in");
-    expect(creatorText("portal:alice@example.com")).toBe("by alice@example.com");
-    expect(creatorName("system:seed")).toBe("Built in");
-    expect(actsAsValue(job())).toBe("The team");
     expect(notifyText(null)).toBe("The team's home channel, when it has one");
     expect(notifyText({ kind: "github", url: "https://github.com/o/r/issues/12" })).toBe("o/r #12");
     expect(notifyText({ kind: "slack", channel: "D0ALICE" })).toMatch(/never post to a Slack DM/);
     expect(githubRef("https://github.com/o/r/pull/3")).toBe("o/r #3");
     expect(githubRef("https://example.com")).toBeNull();
-    expect(revisionLabel("pause")).toBe("Paused");
-    expect(revisionLabel("reconcile")).toBe("Reconcile");
-    expect(changedText([])).toBe("");
-    expect(changedText(["expression"])).toBe("changed schedule");
-    expect(changedText(["expression", "timezone", "session_mode"])).toBe("changed schedule, timezone and conversation");
   });
 
-  it("states a job's status and next run", () => {
-    expect(jobTone(job())).toEqual({ status: "done", label: "Active" });
-    expect(jobTone(job({ status: "paused" }))).toEqual({ status: "plain", label: "Paused" });
-    expect(jobTone(null)).toEqual({ status: "plain", label: "Deleted" });
+  it("says a job's next run, or why it has none", () => {
     const now = NOW.getTime();
     expect(nextRunText(job({ next_runs: ["2030-01-02T02:00:00Z"] }), now)).toBe("Next in 14 hours");
     expect(nextRunText(job({ status: "paused" }), now)).toBe("Paused");

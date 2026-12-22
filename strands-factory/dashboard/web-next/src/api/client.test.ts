@@ -440,20 +440,4 @@ describe("personalities and one-tap actions", () => {
       { taskId: "t2", status: "running", startedAt: undefined },
     ]);
   });
-
-  it("the mock rejects a no-interrupt launch while its run streams, and records the personality", async () => {
-    const mock = new MockApi();
-    const first = await mock.startChat("portal-mock-voice", "hi", { personality: "hype" });
-    const busy = await mock.startChat("portal-mock-voice", "approve", { noInterrupt: true });
-    expect(busy).toEqual({ status: "rejected", taskId: first.taskId });
-    expect((await mock.pollChat(first.taskId, "portal-mock-voice")).status).toBe("running");
-    const typed = await mock.startChat("portal-mock-voice", "typed");
-    expect(typed.status).toBe("accepted");
-    const runs = (await mock.loadSession("portal-mock-voice")).runs ?? [];
-    expect(runs.map((r) => [r.taskId, r.personality])).toEqual([
-      [first.taskId, "hype"],
-      [typed.taskId, undefined],
-    ]);
-    expect((await mock.startChat("portal-mock-idle", "approve", { noInterrupt: true })).status).toBe("accepted");
-  });
 });

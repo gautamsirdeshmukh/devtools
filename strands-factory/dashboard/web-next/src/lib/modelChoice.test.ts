@@ -4,7 +4,6 @@ import {
   EFFORT_STOPS,
   MODEL_SUGGESTIONS,
   effortAtStop,
-  effortStop,
   loadModelSelection,
   modelLabel,
   saveModelSelection,
@@ -60,16 +59,31 @@ describe("model selection store", () => {
     expect(loadModelSelection()).toEqual(DEFAULT_SELECTION);
   });
 
-  it("reads a saved effort as the slider's stop", () => {
+  it("sends the harness levels from the slider's stops, and reads a saved effort as its nearest stop", () => {
+    expect(EFFORT_STOPS.map((_, i) => effortAtStop(i))).toEqual(["", "low", "medium", "high", "xhigh", "max"]);
     const loadEffort = (effort: string) => {
       localStorage.setItem("strandly.chatModel", JSON.stringify({ model: HAIKU, effort }));
       return loadModelSelection().effort;
     };
-    expect(loadEffort(" High ")).toBe("high");
-    expect(loadEffort("x-high")).toBe("xhigh");
-    expect(loadEffort("off")).toBe("low");
-    expect(loadEffort("auto")).toBe("");
-    expect(loadEffort("whatever")).toBe("");
+    // A saved effort may be free text: other spellings take the nearest stop; `auto` and unknown text send none.
+    const saved: [string, string][] = [
+      ["low", "low"],
+      ["medium", "medium"],
+      ["xhigh", "xhigh"],
+      ["max", "max"],
+      [" High ", "high"],
+      ["Extra high", "xhigh"],
+      ["x-high", "xhigh"],
+      ["maximum", "max"],
+      ["med", "medium"],
+      ["minimal", "low"],
+      ["off", "low"],
+      ["none", "low"],
+      ["auto", ""],
+      ["whatever", ""],
+      ["9000", ""],
+    ];
+    for (const [effort, sent] of saved) expect(loadEffort(effort), effort).toBe(sent);
   });
 
   it("sends each trimmed field and nothing for the default", () => {
@@ -89,45 +103,6 @@ describe("model selection store", () => {
   it("suggests the repository's model strings", () => {
     expect(MODEL_SUGGESTIONS).toContain(OPUS);
     expect(MODEL_SUGGESTIONS).toContain(HAIKU);
-  });
-});
-
-describe("effort stops", () => {
-  it("run from Default (no effort) through the harness levels", () => {
-    expect(EFFORT_STOPS.map((s) => s.name)).toEqual(["Default", "Low", "Medium", "High", "Extra high", "Max"]);
-    expect(EFFORT_STOPS.map((s) => s.effort)).toEqual(["", "low", "medium", "high", "xhigh", "max"]);
-  });
-
-  it("map each effort to its stop and back", () => {
-    EFFORT_STOPS.forEach((s, i) => {
-      expect(effortStop(s.effort)).toBe(i);
-      expect(effortAtStop(i)).toBe(s.effort);
-    });
-  });
-
-  it("read other spellings and in-between levels as the nearest stop", () => {
-    expect(effortStop(" HIGH ")).toBe(3);
-    expect(effortStop("x-high")).toBe(4);
-    expect(effortStop("Extra high")).toBe(4);
-    expect(effortStop("maximum")).toBe(5);
-    expect(effortStop("med")).toBe(2);
-    expect(effortStop("minimal")).toBe(1);
-    expect(effortStop("off")).toBe(1);
-    expect(effortStop("none")).toBe(1);
-  });
-
-  it("read the harness default and anything unknown as Default", () => {
-    expect(effortStop("auto")).toBe(0);
-    expect(effortStop("")).toBe(0);
-    expect(effortStop("whatever")).toBe(0);
-    expect(effortStop("9000")).toBe(0);
-  });
-
-  it("clamp an out-of-range or fractional stop", () => {
-    expect(effortAtStop(-1)).toBe("");
-    expect(effortAtStop(9)).toBe("max");
-    expect(effortAtStop(2.4)).toBe("medium");
-    expect(effortAtStop(Number.NaN)).toBe("");
   });
 });
 

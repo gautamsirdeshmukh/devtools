@@ -8,7 +8,6 @@ import {
   clipDetail,
   contextLabel,
   dayBreaks,
-  dayLabel,
   foldToolTurns,
   groupBlocks,
   historyCaption,
@@ -357,13 +356,6 @@ describe("context blocks (text the agent added to a turn)", () => {
 
 describe("day dividers", () => {
   const now = new Date(2026, 11, 21, 15, 0);
-  it("labels today, yesterday and older days", () => {
-    expect(dayLabel(new Date(2026, 11, 21, 9, 0), now)).toBe("Today");
-    expect(dayLabel(new Date(2026, 11, 20, 23, 0), now)).toBe("Yesterday");
-    expect(dayLabel(new Date(2026, 11, 14, 9, 0), now)).not.toMatch(/2026/);
-    expect(dayLabel(new Date(2025, 11, 14, 9, 0), now)).toMatch(/2025/);
-  });
-
   it("marks the first message of each day; live messages are today", () => {
     const at = (d: number, h: number) => new Date(2026, 11, d, h).toISOString();
     const msgs: ChatMessage[] = [

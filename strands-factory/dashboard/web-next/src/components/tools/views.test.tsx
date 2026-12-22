@@ -8,7 +8,7 @@ import { toolView, type ToolResult } from "./registry";
 function detail(name: string, input: unknown, result?: ToolResult): string {
   const view = toolView(name, JSON.stringify(input));
   if (!view) throw new Error(`no view for ${name}`);
-  return renderToString(<>{view.detail(result)}</>);
+  return renderToString(view.detail(result));
 }
 
 /** Visible text only, tags stripped, entities decoded for the few React emits. */
@@ -117,7 +117,7 @@ describe("clipped calls", () => {
   const raw = (name: string, input: string, result?: ToolResult) => {
     const view = toolView(name, input);
     if (!view) throw new Error(`no view for ${name}`);
-    return text(renderToString(<>{view.detail(result)}</>));
+    return text(renderToString(view.detail(result)));
   };
 
   it("says the command and result were clipped", () => {
@@ -141,7 +141,7 @@ describe("clipped calls", () => {
 
 describe("ToolLine", () => {
   const render = (row: ToolRow, defaultOpen = false) =>
-    text(renderToString(<><ToolLine row={row} streaming={false} defaultOpen={defaultOpen} /></>));
+    text(renderToString(<ToolLine row={row} streaming={false} defaultOpen={defaultOpen} />));
 
   it("uses the tool's view for the preview and the detail", () => {
     const row: ToolRow = { kind: "tool", name: "shell", input: JSON.stringify({ command: "cd /r && git status" }), result: ok('{"output":"clean","exit_code":0}') };

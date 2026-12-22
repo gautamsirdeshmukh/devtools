@@ -2,7 +2,7 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { VoiceButton, VoiceStatus } from "./Voice";
 
-const wrap = (node: React.ReactNode) => renderToString(<>{node}</>);
+const wrap = (node: React.ReactNode) => renderToString(node);
 const noop = () => {};
 
 describe("VoiceButton", () => {

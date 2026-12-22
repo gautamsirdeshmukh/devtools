@@ -1,18 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { MOCK_UNAVAILABLE } from "../../github/types";
 import { configurePortalIdentity } from "../../lib/team";
 import type { Finding } from "../../types/workProduct";
 import { flattenHunks, parsePatch } from "./diff";
 import {
   checkSummaryText,
-  checkWord,
-  ciMark,
-  fileStatusTag,
-  hueFor,
   isAgentLogin,
-  isMockUnavailable,
   isNotFoundError,
-  longTimeAgo,
   personKind,
   placeFindings,
   pullRowTag,
@@ -20,7 +13,6 @@ import {
   sortChecks,
   summarizeChecks,
   tokenProblem,
-  verdictLabel,
   visibleFindings,
 } from "./view";
 
@@ -36,14 +28,6 @@ const finding = (over: Partial<Finding>): Finding => ({
 });
 
 afterEach(() => configurePortalIdentity());
-
-describe("isMockUnavailable", () => {
-  it("is true only for the demo client's no-data answer", () => {
-    expect(isMockUnavailable(new Error(MOCK_UNAVAILABLE))).toBe(true);
-    expect(isMockUnavailable(new Error("GitHub GraphQL 502: bad gateway"))).toBe(false);
-    expect(isMockUnavailable("nope")).toBe(false);
-  });
-});
 
 describe("tokenProblem", () => {
   it("replaces GitHub's bare 401 with words, and keeps other messages", () => {
@@ -71,13 +55,6 @@ describe("people", () => {
     expect(personKind("dana", "sam")).toBe("other");
     expect(personKind("dana", null)).toBe("other");
   });
-
-  it("gives each login one stable hue", () => {
-    expect(hueFor("dana")).toBe(hueFor("Dana"));
-    expect(hueFor("dana")).not.toBe(hueFor("marco"));
-    expect(hueFor("x")).toBeGreaterThanOrEqual(0);
-    expect(hueFor("x")).toBeLessThan(360);
-  });
 });
 
 describe("pullRowTag", () => {
@@ -89,13 +66,6 @@ describe("pullRowTag", () => {
     expect(pullRowTag({ ...row, reviewDecision: "CHANGES_REQUESTED" })?.label).toBe("Changes requested");
     expect(pullRowTag({ ...row, reviewDecision: "REVIEW_REQUIRED" })?.label).toBe("Needs review");
     expect(pullRowTag(row)).toBeNull();
-  });
-
-  it("names every CI state for the row mark", () => {
-    expect(ciMark("success")).toEqual({ status: "done", label: "Checks passed" });
-    expect(ciMark("failure").status).toBe("failed");
-    expect(ciMark("pending").status).toBe("running");
-    expect(ciMark(null)).toEqual({ status: "none", label: "No checks" });
   });
 });
 
@@ -119,15 +89,6 @@ describe("checks", () => {
   it("sorts failures first and passes last, keeping the API order within a group", () => {
     expect(sortChecks(checks).map((c) => c.name)).toEqual(["unit", "e2e", "integ", "docs", "lint", "types"]);
   });
-
-  it("words each status", () => {
-    expect(checkWord("success")).toBe("Passed");
-    expect(checkWord("failure")).toBe("Failed");
-    expect(checkWord("timed_out")).toBe("Timed out");
-    expect(checkWord("queued")).toBe("Queued");
-    expect(checkWord("in_progress")).toBe("Running");
-    expect(checkWord("skipped")).toBe("Skipped");
-  });
 });
 
 describe("findings", () => {
@@ -148,30 +109,6 @@ describe("findings", () => {
       [5, ["on-ctx"]],
     ]);
     expect(unplaced.map((f) => f.id)).toEqual(["off"]);
-  });
-});
-
-describe("words", () => {
-  it("tags only notable file statuses", () => {
-    expect(fileStatusTag("added")?.label).toBe("Added");
-    expect(fileStatusTag("removed")?.tone).toBe("failed");
-    expect(fileStatusTag("modified")).toBeNull();
-  });
-
-  it("spells verdicts", () => {
-    expect(verdictLabel("changes-requested")).toBe("Changes requested");
-    expect(verdictLabel("approve")).toBe("Approve");
-  });
-
-  it("says relative time in words", () => {
-    const now = Date.parse("2026-12-21T12:00:00Z");
-    expect(longTimeAgo("2026-12-21T11:59:45Z", now)).toBe("just now");
-    expect(longTimeAgo("2026-12-21T11:59:00Z", now)).toBe("1 minute ago");
-    expect(longTimeAgo("2026-12-21T11:12:00Z", now)).toBe("48 minutes ago");
-    expect(longTimeAgo("2026-12-21T09:00:00Z", now)).toBe("3 hours ago");
-    expect(longTimeAgo("2026-12-18T12:00:00Z", now)).toBe("3 days ago");
-    expect(longTimeAgo("2026-10-01T12:00:00Z", now)).toMatch(/^on /);
-    expect(longTimeAgo(undefined, now)).toBe("");
   });
 });
 

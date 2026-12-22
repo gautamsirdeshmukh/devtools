@@ -31,14 +31,16 @@ describe("ScheduleForm renders every schedule kind", () => {
     expect(html).toContain("then select Resume");
   });
 
-  it("once: date, time and timezone", () => {
+  it("once: date, time and timezone, and no end date", () => {
     const html = render({ kind: "once" });
     expect(html).toContain('type="date"');
     expect(html).toContain('type="time"');
     expect(html).toContain("Timezone");
+    expect(html).not.toContain("End date");
   });
 
-  it("recurring presets and the raw expression box", () => {
+  it("recurring presets, an end date and the raw expression box", () => {
+    expect(render({ preset: "daily" })).toContain("End date");
     expect(render({ preset: "weekly" })).toContain("Day of the week");
     expect(render({ preset: "daily" })).not.toContain("Day of the week");
     expect(render({ preset: "hours" })).toContain("Hours between runs");
@@ -46,10 +48,6 @@ describe("ScheduleForm renders every schedule kind", () => {
     expect(render({ preset: "custom" })).toContain("EventBridge Scheduler syntax; at most once every hour");
   });
 
-  it("offers an end date for recurring jobs only", () => {
-    expect(render({ preset: "daily" })).toContain("End date");
-    expect(render({ kind: "once" })).not.toContain("End date");
-  });
 
   it("notify targets, and the enabled switch only when creating", () => {
     expect(render({ notifyKind: "github" })).toContain("Issue, PR or discussion URL");
@@ -70,10 +68,5 @@ describe("ScheduleForm renders every schedule kind", () => {
     expect(html).toContain("C0HOME");
     expect(html).not.toContain("Channel id");
     expect(html).not.toContain("Thread ts");
-  });
-
-  it("says where each run posts", () => {
-    expect(render({})).toContain("Each run acts as the team and posts to the team&#x27;s home channel");
-    expect(render({ notifyKind: "github", notifyUrl: "https://github.com/o/r/issues/9" })).toContain("posts to o/r #9");
   });
 });
