@@ -13,6 +13,7 @@ import {
   checksSentence,
   eventId,
   firstName,
+  nameFromEmail,
   launchOutcome,
   parseActed,
   parseDismissed,
@@ -378,6 +379,14 @@ describe("header", () => {
     expect(firstName({ login: "sam", name: "Sam Rivera" })).toBe("Sam");
     expect(firstName({ login: "sam", name: "sam" })).toBeNull();
     expect(firstName({ login: "", name: "Not signed in" })).toBeNull();
+  });
+
+  it("falls back to a sign-in email's local part for the greeting", () => {
+    expect(nameFromEmail("sam.rivera@example.com")).toBe("Sam");
+    expect(nameFromEmail("dana@example.com")).toBe("Dana");
+    expect(nameFromEmail("1234@example.com")).toBeNull();
+    expect(nameFromEmail("")).toBeNull();
+    expect(nameFromEmail(undefined)).toBeNull();
   });
 
   it("names the schedules API's actor for a portal user by their Cognito sub", () => {

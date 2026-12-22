@@ -516,6 +516,12 @@ export function firstName(user: { login: string; name: string }): string | null 
   return name.split(/\s+/)[0] || null;
 }
 
+/** A greeting name from a sign-in email's local part ("sam.rivera@x" is "Sam"), or null. */
+export function nameFromEmail(email: string | null | undefined): string | null {
+  const word = email?.split("@")[0]?.split(/[._+-]/)[0] ?? "";
+  return /^[a-z]/i.test(word) ? word[0].toUpperCase() + word.slice(1) : null;
+}
+
 /** The schedules API's actor for a signed-in portal user: `portal:` and their Cognito `sub`. */
 export function portalActor(identity: { sub: string } | null | undefined): string | null {
   return identity?.sub ? `portal:${identity.sub}` : null;

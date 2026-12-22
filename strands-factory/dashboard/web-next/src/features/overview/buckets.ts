@@ -10,10 +10,10 @@ import { ciState, type CiState } from "../pulls/data";
 /** Why an item is listed. An item may carry several. */
 export type Reason = "mentioned" | "my-pr" | "strandly-pr" | "assigned" | "review-requested";
 
-/** Chip order. */
+/** Filter menu order. */
 export const REASONS: readonly Reason[] = ["mentioned", "my-pr", "strandly-pr", "assigned", "review-requested"];
 
-/** `filter` names the chip; `label` tags a row; `empty` is the list's empty state. */
+/** `filter` names the filter; `label` tags a row; `empty` is the list's empty state. */
 export const REASON_META: Record<Reason, { filter: string; label: string; empty: string }> = {
   mentioned: { filter: "Mentioned", label: "Mentioned", empty: "Nothing open mentions you." },
   "my-pr": { filter: "My PRs", label: "My PR", empty: "You have no open pull requests." },
@@ -38,6 +38,11 @@ export const PAGE_SIZE = 40;
 
 /** `"all"` (the Needs-you view) or one reason. */
 export type Filter = "all" | Reason;
+
+/** A filter's name: the heading and its menu item. */
+export function filterLabel(f: Filter): string {
+  return f === "all" ? "Needs you" : REASON_META[f].filter;
+}
 
 /** A `?filter=` value as a filter; anything unknown is `"all"`. */
 export function parseFilter(value: string | null | undefined): Filter {
