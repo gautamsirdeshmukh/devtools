@@ -159,22 +159,6 @@
   flex-wrap: wrap;
   align-items: center;
 }
-.external {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--ui-line-strong);
-  background: var(--ui-surface);
-  font: 600 13.5px/1.2 var(--ui-font);
-  color: var(--ui-text);
-  text-decoration: none;
-}
-.external:hover {
-  background: var(--ui-hover);
-  text-decoration: none;
-}
 @keyframes slide {
   from {
     transform: translateX(16px);

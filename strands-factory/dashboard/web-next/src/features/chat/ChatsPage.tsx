@@ -30,6 +30,7 @@ import {
 } from "../strandly/filters";
 import type { SessionNavState } from "../strandly/navState";
 import { isPersonalityId } from "./personality";
+import { useIsPhone } from "./useIsPhone";
 import classes from "./chats.module.css";
 
 const SEARCH_DEBOUNCE_MS = 350;
@@ -61,12 +62,12 @@ function ChatRow({ session }: { session: SessionSummary }) {
         <span className={classes.rowTop}>
           {voice ? <Frog color={voice.color} size={16} label={voice.name} /> : null}
           <b className={classes.rowTitle}>{primaryLabel(session)}</b>
+          <span className={classes.rowEnd}>
+            {status === "running" ? <StatusMark status="running" label="Running" /> : status === "failed" ? <StatusMark status="failed" label="Last run failed" /> : null}
+            {session.last_activity ? <span className={classes.time}>{relTime(session.last_activity)}</span> : null}
+          </span>
         </span>
         {preview ? <span className={classes.rowPreview}>{preview}</span> : null}
-      </span>
-      <span className={classes.rowEnd}>
-        {status === "running" ? <StatusMark status="running" label="Running" /> : status === "failed" ? <StatusMark status="failed" label="Last run failed" /> : null}
-        {session.last_activity ? <span className={classes.time}>{relTime(session.last_activity)}</span> : null}
       </span>
     </Link>
   );
@@ -96,10 +97,12 @@ export function SearchResults({
           {found.data.map((h) => (
             <Link key={h.session_id} to={sessionLink(h.session_id)} className={classes.row}>
               <span className={classes.rowMain}>
-                <b className={classes.rowTitle}>{h.title || h.session_id}</b>
+                <span className={classes.rowTop}>
+                  <b className={classes.rowTitle}>{h.title || h.session_id}</b>
+                  {h.last_activity ? <span className={`${classes.rowEnd} ${classes.time}`}>{relTime(h.last_activity)}</span> : null}
+                </span>
                 <span className={classes.rowPreview}>{h.snippet}</span>
               </span>
-              {h.last_activity ? <span className={classes.time}>{relTime(h.last_activity)}</span> : null}
             </Link>
           ))}
         </div>
@@ -127,6 +130,7 @@ export function ChatsPage() {
   const api = useApi();
   const navigate = useNavigate();
   const login = useUser().login || null;
+  const phone = useIsPhone();
   const { data, loading, error, reload } = useAsync(() => api.listSessions(), []);
 
   // Mine when we know who is looking; the user's own pick sticks, except Mine once the login is gone.
@@ -154,7 +158,7 @@ export function ChatsPage() {
       <div className={classes.inner}>
         <header className={classes.header}>
           <h1>Chats</h1>
-          <Button variant="primary" icon={<IconEdit size={16} stroke={1.8} />} onPress={() => navigate(ROUTES.chat)} className={classes.newChat}>
+          <Button variant="primary" icon={<IconEdit size={16} stroke={1.8} />} onPress={() => navigate(ROUTES.chat)}>
             New chat
           </Button>
         </header>
@@ -183,6 +187,7 @@ export function ChatsPage() {
             <span className={classes.scope}>
               <Segmented
                 label="Whose chats"
+                fullWidth={phone}
                 value={scope === "mine" ? "mine" : "all"}
                 onChange={(v) => setPicked(v)}
                 options={[

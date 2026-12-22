@@ -19,6 +19,7 @@ import { commitTitle, SESSION_TITLE_MAX_LEN } from "../../lib/sessionTitle";
 import { useBack } from "../../lib/useBack";
 import { Button, IconButton, Menu, Sheet, TextField, type PersonalityId } from "../../ui";
 import { showToast } from "../../ui/Toast";
+import { primaryLabel } from "../strandly/filters";
 import { readNavState, type SessionNavState } from "../strandly/navState";
 import { itemPage, ItemPanel } from "./ItemCard";
 import { itemKey, type LinkedItem } from "./items";
@@ -70,6 +71,32 @@ function useSessionTitle(sessionId: string, busy: boolean, report: (message: str
     }
   };
   return { title, rename, runs };
+}
+
+/**
+ * What an untitled chat is called: the sidebar's label (its ask) once the session list has it,
+ * else the first message this page opened with. Re-read whenever a turn ends.
+ */
+function useAskLabel(sessionId: string, busy: boolean, firstMessage: string | undefined): string | null {
+  const api = useApi();
+  const [label, setLabel] = useState<string | null>(null);
+  useEffect(() => {
+    if (busy) return;
+    let live = true;
+    api
+      .listSessions(200)
+      .then((all) => {
+        const s = all.find((row) => row.session_id === sessionId);
+        if (live && s && (s.description?.trim() || s.latest_prompt?.trim())) setLabel(primaryLabel(s));
+      })
+      .catch(() => {
+        // keep the label shown; the next turn's end retries
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, sessionId, busy]);
+  return label ?? firstMessage?.split(/\r?\n/).find((l) => l.trim())?.trim() ?? null;
 }
 
 /** True when a key event comes from an open menu, popover or dialog, which handles its own Escape. */
@@ -142,17 +169,28 @@ function ChatView({ sessionId }: { sessionId: string }) {
     },
     [navigate],
   );
+  // Closing hands focus back to the card that opened the panel when focus was in the panel (or lost).
+  const closeItem = useCallback(() => {
+    const key = openItem ? itemKey(openItem) : null;
+    const active = document.activeElement;
+    const inPanel = !active || active === document.body || !!active.closest(`[data-item-panel]`);
+    setOpenItem(null);
+    if (key && inPanel) {
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-item-card="${CSS.escape(key)}"]`)?.focus());
+    }
+  }, [openItem]);
   useEffect(() => {
     if (!openItem) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !inOverlay(e.target)) setOpenItem(null);
+      if (e.key === "Escape" && !e.defaultPrevented && !inOverlay(e.target)) closeItem();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [openItem]);
+  }, [openItem, closeItem]);
 
   const [renaming, setRenaming] = useState<string | null>(null);
-  const fallback = isPortalSession(sessionId) ? "New chat" : sessionLabel(sessionId);
+  const ask = useAskLabel(sessionId, busy, initial.firstMessage);
+  const fallback = ask ?? (isPortalSession(sessionId) ? "New chat" : sessionLabel(sessionId));
 
   const copyLink = async () => {
     try {
@@ -215,7 +253,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
           openItemKey={openItem ? itemKey(openItem) : null}
         />
       </div>
-      {openItem && !phone ? <ItemPanel item={openItem} onClose={() => setOpenItem(null)} /> : null}
+      {openItem && !phone ? <ItemPanel item={openItem} onClose={closeItem} /> : null}
       <Sheet isOpen={renaming !== null} onOpenChange={(open) => !open && setRenaming(null)} title="Rename chat">
         <form
           className={classes.renameForm}
