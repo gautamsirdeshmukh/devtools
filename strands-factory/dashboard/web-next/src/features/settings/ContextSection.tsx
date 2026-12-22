@@ -31,7 +31,7 @@ export function ContextSection() {
           </span>
           <SavedNote shown={justSaved} />
           {saved ? (
-            <Button variant="ghost" onPress={() => setUserContext("")} className={s.btn}>
+            <Button variant="ghost" onPress={() => setUserContext("")}>
               Clear
             </Button>
           ) : null}
@@ -42,7 +42,6 @@ export function ContextSection() {
               setUserContext(draft);
               flash();
             }}
-            className={s.btn}
           >
             Save
           </Button>

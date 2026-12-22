@@ -46,12 +46,11 @@ export function ScopeSection() {
             variant="ghost"
             icon={<IconRefresh size={15} stroke={1.8} aria-hidden />}
             onPress={() => resetScope()}
-            className={s.btn}
           >
             {defaults ? `Reset to ${defaults}` : "Reset to defaults"}
           </Button>
           <SavedNote shown={justSaved} />
-          <Button type="submit" variant="primary" isDisabled={!dirty || orgs.length === 0} className={s.btn}>
+          <Button type="submit" variant="primary" isDisabled={!dirty || orgs.length === 0}>
             Save
           </Button>
         </div>

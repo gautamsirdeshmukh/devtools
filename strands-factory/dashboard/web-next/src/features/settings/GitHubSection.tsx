@@ -19,7 +19,7 @@ export function GitHubSection() {
   const [replacing, setReplacing] = useState(false);
   const showForm = state === "none" || state === "demo" || state === "rejected" || (state === "connected" && replacing);
   const clear = (
-    <Button variant="ghost" onPress={gh.clearToken} className={s.btn}>
+    <Button variant="ghost" onPress={gh.clearToken}>
       Clear token
     </Button>
   );
@@ -40,7 +40,7 @@ export function GitHubSection() {
         end={
           replacing ? null : (
             <>
-              <Button onPress={() => setReplacing(true)} className={s.btn}>
+              <Button onPress={() => setReplacing(true)}>
                 Replace
               </Button>
               {clear}
@@ -122,11 +122,11 @@ function TokenForm({ onSaved, onCancel }: { onSaved: () => void; onCancel?: () =
           autoFocus={Boolean(onCancel)}
           className={s.grow}
         />
-        <Button type="submit" variant="primary" isDisabled={!draft.trim()} className={s.btn}>
+        <Button type="submit" variant="primary" isDisabled={!draft.trim()}>
           Save token
         </Button>
         {onCancel ? (
-          <Button variant="ghost" onPress={onCancel} className={s.btn}>
+          <Button variant="ghost" onPress={onCancel}>
             Cancel
           </Button>
         ) : null}

@@ -314,7 +314,7 @@
   }
 }
 
-/* Phone: one column, full-width inputs, 44 px targets, 16 px text so iOS does not zoom on focus. */
+/* Phone: one column, full-width inputs, 44 px targets. */
 @media (max-width: 767.98px) {
   .inner {
     padding: 20px 16px 28px;
@@ -347,14 +347,9 @@
   .pair {
     grid-template-columns: 1fr;
   }
-  .btn {
-    min-height: 44px;
-  }
-  .page :is(input, textarea) {
+  /* The shared fields already do this; the tag input is a bare input. */
+  .tagInput {
     font-size: 16px;
-  }
-  .page input:not(.tagInput) {
-    min-height: 44px;
   }
   .tagBox {
     min-height: 46px;
