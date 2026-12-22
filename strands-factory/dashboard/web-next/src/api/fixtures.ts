@@ -276,6 +276,14 @@ export const MOCK_HISTORY: WorkProduct[] = [
 /** The viewer's older chat that session search finds by a keyword (also in {@link mockConversations}). */
 const OLDER_CHAT = `portal-${VIEWER}-20260101-0123abcd`;
 
+/** The chats with long tool-using transcripts (api/demoChats.ts), one per status. */
+export const DEMO_CHATS = {
+  retryTests: `portal-${VIEWER}-20261221-b2c3d4e5`,
+  docsLinks: `portal-${VIEWER}-20261221-c3d4e5f6`,
+  evalRunner: `portal-${VIEWER}-20261219-a1b2c3d4`,
+  jitterPr: itemToSessionId("strands-agents/harness-sdk", "pr", 2954),
+} as const;
+
 // Session search matches (GET /api/sessions/search): a summary match, then a keyword match.
 export const MOCK_SESSION_SEARCH: SessionSearchHit[] = [
   {
@@ -452,7 +460,7 @@ export function mockConversations(): SessionSummary[] {
   });
   return [
     row({
-      session_id: `portal-${VIEWER}-20261219-a1b2c3d4`,
+      session_id: DEMO_CHATS.evalRunner,
       title: "Port the eval runner to Rust",
       description: "Port the eval runner to Rust and keep the CLI flags the same.",
       last_activity: iso(120),
@@ -462,14 +470,15 @@ export function mockConversations(): SessionSummary[] {
       personality: "hype",
     }),
     row({
-      session_id: `portal-${VIEWER}-20261221-b2c3d4e5`,
+      session_id: DEMO_CHATS.retryTests,
       description: "Check the other retry tests for the same pattern",
-      latest_prompt: "Check the other retry tests for the same pattern",
+      latest_prompt: "Yes, fix all four and run the retry suite.",
+      runs: 2,
       last_activity: iso(0),
       last_status: "running",
     }),
     row({
-      session_id: `portal-${VIEWER}-20261221-c3d4e5f6`,
+      session_id: DEMO_CHATS.docsLinks,
       title: "Docs links broke on main",
       description: "The docs link checker is red on main. Find the broken links and fix them.",
       last_activity: iso(50),
@@ -533,6 +542,13 @@ export function mockConversations(): SessionSummary[] {
       last_status: "completed",
       result_summary:
         "Strandly found this regression in nightly triage: streamed replies lost their last sentence. The fix has a regression test, and 14 of 14 checks pass.",
+    }),
+    row({
+      ...pr(HARNESS, 2948),
+      title: "Document the retry settings",
+      last_activity: iso(60 * 30),
+      last_status: "completed",
+      result_summary: "Opened #2948 with a page for the retry settings. Waiting on review.",
     }),
     row({
       ...pr(HARNESS, 2954),

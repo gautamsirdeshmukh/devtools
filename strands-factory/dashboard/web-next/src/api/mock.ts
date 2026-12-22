@@ -40,6 +40,7 @@ import {
   mockConversations,
   mockSchedules,
 } from "./fixtures";
+import { demoLiveEvents, demoTranscript } from "./demoChats";
 import { ApiError, CursorExpiredError } from "./errors";
 import { presetFor } from "../features/schedules/schedule";
 import { cleanTitle, SESSION_TITLE_MAX_LEN } from "../lib/sessionTitle";
@@ -130,6 +131,8 @@ interface MockChatTask {
   reply: string | null;
   /** Stopped, or superseded by a newer message: polls report `cancelled` once the script is served. */
   cancelled?: boolean;
+  /** A demo chat's turn already running when the page opened: it keeps running after its script. */
+  demo?: boolean;
 }
 
 /** Messages in a known mock session's canned transcript — long enough to need several history pages. */
@@ -687,7 +690,7 @@ export class MockApi implements PortalApi {
     // interrupt (`queue_strategy: "reject"`), which answers `rejected` with the running task.
     if (opts.noInterrupt) {
       for (const [running, task] of this.chatTasks) {
-        if (task.sessionId === sessionId && !task.cancelled && task.served < task.events.length)
+        if (task.sessionId === sessionId && !task.cancelled && (task.demo || task.served < task.events.length))
           return { taskId: running, status: "rejected" };
       }
     }
@@ -712,11 +715,13 @@ export class MockApi implements PortalApi {
     await delay(450);
     const task = this.chatTasks.get(taskId);
     const events = task?.events ?? [];
+    // A tail attach to a demo turn joins at its head, so opening the chat replays the whole turn.
+    if (since < 0 && task?.demo && !task.cancelled) return { status: "running", events: [], nextSeq: 0 };
     const cursor = since > 0 ? since : 0; // a negative cursor (tail attach) starts at the head here
-    const window = events.slice(cursor, cursor + 2); // two events per poll → a visible stream
+    const window = events.slice(cursor, cursor + (task?.demo ? 3 : 2)); // a few events per poll → a visible stream
     const nextSeq = cursor + window.length;
     if (task) task.served = Math.max(task.served, nextSeq);
-    const done = nextSeq >= events.length;
+    const done = nextSeq >= events.length && !(task?.demo && !task.cancelled);
     return {
       status: done ? (task?.cancelled ? "cancelled" : "completed") : "running",
       events: window,
@@ -756,7 +761,7 @@ export class MockApi implements PortalApi {
    */
   private cancelRunning(sessionId: string): boolean {
     for (const task of this.chatTasks.values()) {
-      if (task.sessionId === sessionId && !task.cancelled && task.served < task.events.length) {
+      if (task.sessionId === sessionId && !task.cancelled && (task.demo || task.served < task.events.length)) {
         task.events.length = task.served;
         task.reply = null;
         task.cancelled = true;
@@ -764,6 +769,14 @@ export class MockApi implements PortalApi {
       }
     }
     return false;
+  }
+
+  /** A running demo chat's live turn, started the first time the chat opens. */
+  private startDemoTurn(sessionId: string): void {
+    const events = demoLiveEvents(sessionId);
+    if (!events || [...this.chatTasks.values()].some((t) => t.sessionId === sessionId && t.demo)) return;
+    const task: MockChatTask = { sessionId, message: "", startedAt: new Date().toISOString(), events: clone(events), served: 0, reply: null, demo: true };
+    this.chatTasks.set(`mock-demo-${sessionId}`, task);
   }
 
   /**
@@ -776,6 +789,11 @@ export class MockApi implements PortalApi {
     let activeTaskId: string | undefined;
     for (const [taskId, task] of this.chatTasks) {
       if (task.sessionId !== sessionId) continue;
+      // A demo turn's ask is in the stored transcript; only its run is live.
+      if (task.demo) {
+        if (!task.cancelled) activeTaskId = taskId;
+        continue;
+      }
       const ask = task.message;
       messages.push({
         role: "user",
@@ -801,18 +819,21 @@ export class MockApi implements PortalApi {
     // page before it, null at the beginning, 409-equivalent on a cursor that no longer parses.
     const conversation = mockConversations().find((s) => s.session_id === sessionId);
     const scheduled = this.schedules.find((j) => j.last_run?.session_id === sessionId && j.last_run.status === "dispatched");
+    const product = this.all().find((w) => w.session_id === sessionId);
+    if (conversation?.last_status === "running") this.startDemoTurn(sessionId);
     const launched = this.launchedTurns(sessionId);
     const all = [
-      ...(this.all().some((w) => w.session_id === sessionId)
-        ? mockTranscript(sessionId)
-        : conversation
-          ? conversationTranscript(conversation)
-          : scheduled?.last_run
-            ? scheduledTranscript(sessionId, scheduled.prompt, scheduled.last_run.time)
-            : []),
+      ...(demoTranscript(sessionId) ??
+        (product
+          ? mockTranscript(sessionId)
+          : conversation
+            ? conversationTranscript(conversation)
+            : scheduled?.last_run
+              ? scheduledTranscript(sessionId, scheduled.prompt, scheduled.last_run.time)
+              : [])),
       ...launched.messages,
     ];
-    const title = this.titles.has(sessionId) ? (this.titles.get(sessionId) ?? null) : (conversation?.title ?? null);
+    const title = this.titles.has(sessionId) ? (this.titles.get(sessionId) ?? null) : (conversation?.title ?? product?.title ?? null);
     // A fixture conversation's own run (with its voice) comes first, like the ledger's older rows.
     const fixtureRun: SessionRun[] = conversation
       ? [
@@ -899,6 +920,11 @@ export class MockApi implements PortalApi {
         error: null,
         result_summary: running ? (prev?.result_summary ?? null) : "Done. This was a mock run.",
       });
+    }
+    // A demo turn stopped on this page stops its chat.
+    for (const task of this.chatTasks.values()) {
+      const s = bySession.get(task.sessionId);
+      if (task.demo && task.cancelled && s && !this.chatRuns.has(task.sessionId)) bySession.set(task.sessionId, { ...s, last_status: "cancelled" });
     }
     const sessions = [...bySession.values()]
       .map((s) => ({ ...s, title: this.titles.has(s.session_id) ? (this.titles.get(s.session_id) ?? null) : (s.title ?? null) }))
