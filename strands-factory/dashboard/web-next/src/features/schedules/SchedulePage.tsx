@@ -1,25 +1,41 @@
 /**
- * One scheduled job (GET /api/schedules/{id}): what it does and when it runs next, run now /
- * pause / resume / edit / delete, its past runs (the ledger rows of its sessions, each opening its
- * chat) and its revision history with revert. A deleted job shows its history with "Restore".
- * `?edit` shows the edit form in place of the page.
+ * One scheduled job (GET /api/schedules/{id}): one sentence saying what it does, its latest run as
+ * the main content (outcome, result, Open chat), and one timeline of the next runs and past runs
+ * (each opening its chat). Run now, Edit and the switch sit in the header; Details, History,
+ * Duplicate and Delete open on demand. A deleted job shows its history with "Restore", a check job
+ * what it checks. `?edit` shows the edit form in place of the page.
  */
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { IconAlertTriangle, IconChevronRight, IconDots, IconPencil, IconPlayerPlay, IconTrash } from "@tabler/icons-react";
+import {
+  IconAlertTriangle,
+  IconCheck,
+  IconChevronDown,
+  IconChevronRight,
+  IconCopy,
+  IconDots,
+  IconHistory,
+  IconLoader2,
+  IconMessage,
+  IconMinus,
+  IconPencil,
+  IconPlayerPlay,
+  IconTrash,
+  IconX,
+} from "@tabler/icons-react";
 import { useApi } from "../../api/ApiContext";
-import type { Schedule, ScheduleDetail, ScheduleRevision, ScheduleRuns } from "../../api/types";
+import type { Schedule, ScheduleDetail, ScheduleRevision, ScheduleRun, ScheduleRuns, SessionSummary } from "../../api/types";
+import { Markdown } from "../../components/Markdown";
 import { relTimeAgo } from "../../lib/format";
 import { ROUTES, scheduleLink, sessionLink } from "../../lib/links";
 import { useAsync } from "../../lib/useAsync";
 import { useBack } from "../../lib/useBack";
-import { Button, Card, EmptyState, IconButton, Menu, PageHeader, StatusMark, StatusPill } from "../../ui";
-import { BackLink, ConfirmSheet, Notice, RowSwitch, Section, SkeletonRows, useFlash, type Confirmation, type Flash } from "./parts";
+import { Button, Card, EmptyState, IconButton, Menu, PageHeader, Sheet, StatusMark, Switch } from "../../ui";
+import { BackLink, ConfirmSheet, Notice, Section, SkeletonRows, useFlash, type Confirmation, type Flash } from "./parts";
 import {
   actorLabel,
   actsAsValue,
   apiErrorMessage,
-  browserTimezone,
   canToggle,
   changedText,
   changesFromForm,
@@ -29,26 +45,27 @@ import {
   formatInZone,
   formFromJob,
   isConflict,
-  jobTone,
   launchTone,
   newestJob,
   notifyText,
+  relFutureWords,
   revisionChanges,
   revisionLabel,
   revisionSource,
-  runTone,
-  runWhen,
-  scheduleWhen,
   SESSION_MODE_LABELS,
   syncHint,
   zoneLabel,
 } from "./schedule";
+import { jobSentence, runDot, runLine, runMoment, runWord, zoneWords, type RunDot } from "./runs";
+import { NEW_SCHEDULE } from "./SchedulesPage";
 import { ScheduleForm } from "./ScheduleForm";
 import classes from "./schedules.module.css";
 
 const HISTORY_PREVIEW = 5;
 const LONG_PROMPT_CHARS = 600;
 const LONG_PROMPT_LINES = 10;
+const UPCOMING = 3;
+const PAST_PREVIEW = 6;
 
 function Facts({ rows }: { rows: [string, ReactNode][] }) {
   return (
@@ -63,9 +80,18 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
+/** The Details disclosure's rows: how it is scheduled and by whom. */
 function jobFacts(job: Schedule): [string, ReactNode][] {
   const github = job.notify?.kind === "github" && job.notify.url ? job.notify.url : null;
   const rows: [string, ReactNode][] = [
+    [
+      "Schedule",
+      <>
+        <code key="e">{job.expression}</code> {zoneWords(job.timezone)}
+      </>,
+    ],
+    ["ID", <code key="id">{job.id}</code>],
+    ["Skill", job.skill ?? "None"],
     [
       "Posts to",
       github ? (
@@ -77,16 +103,13 @@ function jobFacts(job: Schedule): [string, ReactNode][] {
       ),
     ],
     ["Conversation", SESSION_MODE_LABELS[job.session_mode] ?? job.session_mode],
-    ["Skill", job.skill ?? "None"],
     ["Acts as", actsAsValue(job)],
-    ["Expression", <code key="e">{job.expression}</code>],
   ];
   if (job.kind === "recurring" && job.expires_at)
     rows.push(["Ends", `${formatInZone(job.expires_at, job.timezone)}, ${zoneLabel(job.timezone)} time`]);
   rows.push(
     ["Created", `${creatorName(job.created_by.actor)}, ${relTimeAgo(job.created_at)}`],
-    ["Last changed", `${actorLabel(job.updated_by.actor)}, ${relTimeAgo(job.updated_at)}`],
-    ["ID", <code key="id">{job.id}</code>],
+    ["Changed", `${actorLabel(job.updated_by.actor)}, ${relTimeAgo(job.updated_at)}`],
   );
   return rows;
 }
@@ -140,34 +163,6 @@ function ComingUp({ job }: { job: Schedule }) {
   );
 }
 
-function PastRuns({ runs, loading, error }: { runs: ScheduleRuns | null; loading: boolean; error: string | null }) {
-  if (loading && !runs) return <Card padded={false} className={classes.list}><SkeletonRows rows={2} label="Loading runs" /></Card>;
-  if (error && !runs) return <p className={classes.quiet}>Couldn't load past runs: {apiErrorMessage(error)}</p>;
-  if (!runs || runs.runs.length === 0) return <p className={classes.quiet}>No runs in the last {runs?.days ?? 30} days.</p>;
-  const tz = browserTimezone();
-  return (
-    <>
-      <Card padded={false} className={classes.list}>
-        {runs.runs.map((r) => {
-          const t = runTone(r);
-          return (
-            <Link key={r.task_id} to={sessionLink(r.session_id)} className={classes.runRow}>
-              <StatusMark status={t.status} label={t.label} />
-              <span className={classes.runText}>
-                {runWhen(r.started_at, tz)}
-                {t.detail ? <small>{t.detail}</small> : null}
-              </span>
-              <span className={classes.runEnd}>{r.status === "running" ? "Running" : durationText(r.duration_ms)}</span>
-              <IconChevronRight size={16} stroke={1.8} className={classes.chevron} aria-hidden />
-            </Link>
-          );
-        })}
-      </Card>
-      {runs.complete ? null : <p className={classes.quiet}>Showing the newest runs found; older ones in the last {runs.days} days may not be listed.</p>}
-    </>
-  );
-}
-
 function History({ revisions, current, onRevert }: { revisions: ScheduleRevision[]; current: Schedule | null; onRevert: (r: ScheduleRevision) => void }) {
   const [all, setAll] = useState(false);
   const changed = useMemo(() => revisionChanges(revisions), [revisions]);
@@ -218,15 +213,195 @@ function deletedName(detail: ScheduleDetail): string | null {
   return named ? String(named.snapshot.name) : null;
 }
 
-interface RunAlert {
-  status: "failed" | "needs";
-  title: string;
-  detail: string;
-  session: string;
+/** The job in one sentence, its facts in bold. */
+function Sentence({ job }: { job: Schedule }) {
+  return (
+    <p className={classes.sentence}>
+      {jobSentence(job).map((part, i) => (part.strong ? <b key={i}>{part.text}</b> : <span key={i}>{part.text}</span>))}
+    </p>
+  );
 }
 
-/** What to say at the top about the last run, when it needs attention. */
-function lastRunAlert(job: Schedule, runs: ScheduleRuns | null): RunAlert | null {
+const DOT_ICON: Record<RunDot, typeof IconCheck | null> = { done: IconCheck, failed: IconX, running: IconLoader2, skipped: IconMinus, none: null };
+
+function TimelineDot({ dot }: { dot: RunDot | "upcoming" }) {
+  if (dot === "upcoming") return <span className={`${classes.tlDot} ${classes.tlUp}`} aria-hidden />;
+  const Icon = DOT_ICON[dot];
+  return <span className={`${classes.tlDot} ${classes[`tl_${dot}`]}`} aria-hidden>{Icon ? <Icon size={12} stroke={2.4} /> : null}</span>;
+}
+
+/** The next runs (furthest first), a NOW line, then past runs newest first, each opening its chat. */
+function Timeline({ job, runs, shown }: { job: Schedule; runs: ScheduleRuns | null; shown: string | null }) {
+  const [all, setAll] = useState(false);
+  const tz = job.timezone;
+  const upcoming = job.next_runs.slice(0, UPCOMING).reverse();
+  const past = runs?.runs ?? [];
+  const pastShown = all ? past : past.slice(0, PAST_PREVIEW);
+  return (
+    <section className={classes.tl} aria-label="Runs">
+      <h2 className={classes.tlTitle}>Runs</h2>
+      <ol className={classes.tlList}>
+        {upcoming.map((t, i) => {
+          const next = i === upcoming.length - 1;
+          return (
+            <li key={t} className={`${classes.tlItem} ${classes.tlItemUp}`}>
+              <TimelineDot dot="upcoming" />
+              <div className={classes.tlText}>
+                <b>
+                  {runMoment(t, tz)}
+                  {next ? <span className={classes.tlTag}>Next</span> : null}
+                </b>
+                {next ? <small>{relFutureWords(t).replace(/^in/, "In")}</small> : null}
+              </div>
+            </li>
+          );
+        })}
+        {upcoming.length === 0 ? (
+          <li className={`${classes.tlItem} ${classes.tlItemUp}`}>
+            <TimelineDot dot="upcoming" />
+            <div className={classes.tlText}>
+              <small>{job.status === "paused" ? "No upcoming runs while it is paused" : job.status === "active" ? "No upcoming runs" : `No upcoming runs: it has ${job.status}`}</small>
+            </div>
+          </li>
+        ) : null}
+      </ol>
+      <div className={classes.nowLine} aria-hidden>
+        NOW
+      </div>
+      {runs === null ? null : past.length === 0 ? (
+        <p className={classes.quiet}>No runs in the last {runs.days} days.</p>
+      ) : (
+        <ol className={classes.tlList}>
+          {pastShown.map((r) => (
+            <li key={r.task_id} className={classes.tlItem}>
+              <TimelineDot dot={runDot(r.status)} />
+              <Link to={sessionLink(r.session_id)} className={classes.tlLink} aria-label={`${runMoment(r.started_at, tz)}: ${runLine(r)}. Open its chat`}>
+                <b>
+                  {runMoment(r.started_at, tz)}
+                  {r.task_id === shown ? <span className={classes.tlTag}>Shown</span> : null}
+                </b>
+                <small>{runLine(r)}</small>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      )}
+      {past.length > PAST_PREVIEW ? (
+        <Button variant="ghost" size="sm" onPress={() => setAll((a) => !a)} className={classes.tlMore}>
+          {all ? "Fewer runs" : "Older runs"}
+        </Button>
+      ) : null}
+    </section>
+  );
+}
+
+/** Cron, ID, skill and the rest, closed until asked for. */
+function Details({ rows }: { rows: [string, ReactNode][] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={classes.disc}>
+      <button type="button" className={classes.discButton} aria-expanded={open} aria-controls="job-details" onClick={() => setOpen((o) => !o)}>
+        {open ? <IconChevronDown size={15} stroke={1.8} aria-hidden /> : <IconChevronRight size={15} stroke={1.8} aria-hidden />}
+        Details
+        {open ? null : <span className={classes.discHint}>Cron, skill, posts to</span>}
+      </button>
+      {open ? (
+        <dl id="job-details" className={classes.discList}>
+          {rows.map(([k, v]) => (
+            <div key={k} className={classes.discRow}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+    </div>
+  );
+}
+
+/** "Yesterday at 2 PM · done in 4m" over the latest run. */
+function latestCaption(run: ScheduleRun, tz: string): string {
+  const [day, time] = runMoment(run.started_at, tz).split(" · ");
+  const took = durationText(run.duration_ms);
+  const how = runWord(run.status).toLowerCase();
+  return `${day} at ${time} · ${run.status === "completed" && took ? `${how} in ${took}` : how}`;
+}
+
+/**
+ * The latest run: what it produced. A session's artifact goes in this frame once sessions carry
+ * one; until then it shows the run's result summary, or its error.
+ */
+function LatestRun({
+  job,
+  runs,
+  loading,
+  error,
+  session,
+}: {
+  job: Schedule;
+  runs: ScheduleRuns | null;
+  loading: boolean;
+  error: string | null;
+  session: SessionSummary | undefined;
+}) {
+  const run = runs?.runs[0];
+  const tz = job.timezone;
+  return (
+    <section className={classes.latest} aria-label="Latest run">
+      <div className={classes.latestHead}>
+        <h2>Latest run</h2>
+        {run ? <small>{latestCaption(run, tz)}</small> : null}
+        {run ? (
+          <Button size="sm" icon={<IconMessage size={15} stroke={1.8} />} href={sessionLink(run.session_id)} className={classes.latestChat}>
+            Open chat
+          </Button>
+        ) : null}
+      </div>
+      <div className={classes.frame}>
+        {loading && !runs ? (
+          <SkeletonRows rows={3} label="Loading the latest run" />
+        ) : error && !runs ? (
+          <p className={classes.frameEmpty}>Couldn't load runs: {apiErrorMessage(error)}</p>
+        ) : !run ? (
+          <div className={classes.frameEmpty}>
+            <b>{job.next_runs[0] ? `It first runs ${relFutureWords(job.next_runs[0])}` : "It hasn't run yet"}</b>
+            <span>What it produces shows here after its first run. Run now to see it sooner.</span>
+          </div>
+        ) : (
+          <>
+            <div className={classes.frameBar}>
+              <StatusMark status={runTone(run)} label={runWord(run.status)} />
+              <span className={classes.frameLabel}>{runWord(run.status)}</span>
+              <span className={classes.frameMeta}>{runMoment(run.started_at, tz)}</span>
+            </div>
+            <div className={classes.frameBody}>
+              {runDot(run.status) === "failed" ? (
+                <p className={classes.frameError}>{run.error ?? session?.error ?? "The run failed without a recorded reason."}</p>
+              ) : null}
+              {session?.result_summary && session.session_id === run.session_id ? (
+                <div className={classes.frameText}>
+                  <Markdown text={session.result_summary} />
+                </div>
+              ) : runDot(run.status) === "failed" ? null : (
+                <p className={classes.frameQuiet}>
+                  {run.status === "running" ? "Strandly is still working on this run." : "This run left no summary. Its chat has everything Strandly did."}
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function runTone(run: ScheduleRun): "done" | "failed" | "running" | "none" {
+  const dot = runDot(run.status);
+  return dot === "done" || dot === "failed" || dot === "running" ? dot : "none";
+}
+
+/** What to say at the top when the last launch didn't start or isn't confirmed. */
+function launchAlert(job: Schedule): { status: "failed" | "needs"; title: string; detail: string; session: string } | null {
   const launch = job.last_run;
   if (launch?.status === "error")
     return { status: "failed", title: "The last run didn't start", detail: relTimeAgo(launch.time), session: launch.session_id };
@@ -236,14 +411,6 @@ function lastRunAlert(job: Schedule, runs: ScheduleRuns | null): RunAlert | null
       title: "The last run may not have started",
       detail: `${relTimeAgo(launch.time)} · Check its chat before running it again`,
       session: launch.session_id,
-    };
-  const newest = runs?.runs[0];
-  if (newest?.status === "failed")
-    return {
-      status: "failed",
-      title: "The last run failed",
-      detail: `${relTimeAgo(newest.started_at)} · ${newest.error?.replace(/\.$/, "") ?? "No reason recorded"}`,
-      session: newest.session_id,
     };
   return null;
 }
@@ -303,8 +470,16 @@ export function SchedulePage() {
   const { data, loading, error, reload } = useAsync(() => api.getSchedule(id), [id]);
   const [runsNonce, setRunsNonce] = useState(0);
   const runs = useAsync(() => api.listScheduleRuns(id), [id, runsNonce]);
+  // The latest run's result lives on its session; the read fails open.
+  const latestSession = runs.data?.runs[0]?.session_id ?? null;
+  const sessions = useAsync(
+    () => (latestSession ? api.listSessions(200).catch(() => [] as SessionSummary[]) : Promise.resolve([] as SessionSummary[])),
+    [latestSession],
+  );
+  const session = sessions.data?.find((s) => s.session_id === latestSession);
   const [flash, setFlash] = useFlash();
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   // The action in flight ("Run now", "Pause", …), or null.
   const [acting, setActing] = useState<string | null>(null);
   const busy = acting !== null;
@@ -316,6 +491,7 @@ export function SchedulePage() {
 
   const job = newestJob(data?.job ?? null, written);
   const enabled = wanted && job && wanted.version === job.version ? wanted.on : (job?.enabled ?? false);
+  const facts = useMemo(() => (job && !job.check ? jobFacts(job) : []), [job]);
 
   const act = async (label: string, fn: () => Promise<void>): Promise<boolean> => {
     if (actionPending.current) return false;
@@ -347,7 +523,7 @@ export function SchedulePage() {
 
   if (loading && !data) {
     return (
-      <div className={classes.page}>
+      <div className={`${classes.page} ${classes.pageJob}`}>
         <BackLink to={ROUTES.schedules}>Schedules</BackLink>
         <SkeletonRows rows={4} label="Loading schedule" />
       </div>
@@ -355,7 +531,7 @@ export function SchedulePage() {
   }
   if (error && !data) {
     return (
-      <div className={classes.page}>
+      <div className={`${classes.page} ${classes.pageJob}`}>
         <BackLink to={ROUTES.schedules}>Schedules</BackLink>
         <div className={classes.emptyBox}>
           {/ → 404: /.test(error) ? (
@@ -395,9 +571,8 @@ export function SchedulePage() {
     );
   }
 
-  const tone = jobTone(job);
   const sync = job ? syncHint(job) : null;
-  const alert = job && !job.check ? lastRunAlert(job, runs.data) : null;
+  const alert = job && !job.check ? launchAlert(job) : null;
 
   const runNow = () =>
     void act("Run now", async () => {
@@ -448,7 +623,8 @@ export function SchedulePage() {
     });
   };
 
-  const askRevert = (r: ScheduleRevision) =>
+  const askRevert = (r: ScheduleRevision) => {
+    setHistoryOpen(false);
     setConfirm({
       title: job ? `Go back to version ${r.rev}?` : `Restore version ${r.rev}?`,
       body: job
@@ -462,69 +638,10 @@ export function SchedulePage() {
         setRunsNonce((n) => n + 1);
       },
     });
+  };
 
-  const subtitle = (
-    <span className={classes.meta}>
-      <StatusPill status={tone.status}>{tone.label}</StatusPill>
-      {sync ? <StatusPill status={sync.status}>{sync.label}</StatusPill> : null}
-      {job ? <span>{scheduleWhen(job)}</span> : null}
-    </span>
-  );
-
-  const actions = !job ? null : job.check ? (
-    <div className={classes.actions}>
-      <Button href={sessionLink(job.check.session_id)}>Open chat</Button>
-      <Button variant="secondary" icon={<IconTrash size={16} stroke={1.8} />} onPress={askDelete} isDisabled={busy} danger>
-        {job.status === "active" ? "Cancel check" : "Delete"}
-      </Button>
-    </div>
-  ) : (
-    <div className={classes.actions}>
-      <Button variant="primary" icon={<IconPlayerPlay size={15} stroke={2} />} onPress={runNow} isDisabled={busy} className={classes.grow}>
-        {acting === "Run now" ? "Starting…" : "Run now"}
-      </Button>
-      <Button
-        variant="secondary"
-        icon={<IconPencil size={16} stroke={1.8} />}
-        onPress={() => navigate({ pathname: scheduleLink(job.id), search: "?edit" })}
-        isDisabled={busy}
-        className={classes.grow}
-      >
-        Edit
-      </Button>
-      {canToggle(job) ? null : (
-        <Button variant="secondary" onPress={resume} isDisabled={busy} className={classes.grow}>
-          Resume
-        </Button>
-      )}
-      <Menu
-        label="More actions"
-        placement="bottom end"
-        trigger={
-          <IconButton label="More actions">
-            <IconDots size={18} stroke={1.8} />
-          </IconButton>
-        }
-        items={[{ id: "delete", label: "Delete schedule", icon: <IconTrash size={16} stroke={1.8} />, danger: true }]}
-        onAction={(a) => a === "delete" && askDelete()}
-      />
-    </div>
-  );
-
-  return (
-    <div className={classes.page}>
-      <BackLink to={ROUTES.schedules}>Schedules</BackLink>
-      <PageHeader
-        title={job?.name ?? deletedName(data) ?? id}
-        subtitle={subtitle}
-        actions={
-          job && !job.check && canToggle(job) ? (
-            <RowSwitch label={`${job.name} on schedule`} isSelected={enabled} onChange={toggle} isDisabled={busy} />
-          ) : undefined
-        }
-      />
-      {actions}
-
+  const notices = (
+    <>
       {flash ? (
         <Notice
           tone={flash.tone}
@@ -540,50 +657,19 @@ export function SchedulePage() {
           {sync.detail}. Strandly retries every hour.
         </Notice>
       ) : null}
-      {!job ? (
-        <Notice tone="none" title="This schedule was deleted">
-          Its history stays: restore any version below.
-        </Notice>
-      ) : null}
       {alert ? (
         <Notice tone={alert.status} title={alert.title} action={<Button href={sessionLink(alert.session)}>Open chat</Button>}>
           {alert.detail}
         </Notice>
       ) : null}
+    </>
+  );
 
-      {job?.check ? (
-        <>
-          <Section title="What it checks" hint="Runs on its schedule; when it fires, it wakes the conversation that set it up.">
-            <Prompt text={job.check.code} code />
-          </Section>
-          <Section title="Coming up">
-            <ComingUp job={job} />
-          </Section>
-          <Section title="Details">
-            <Facts rows={checkFacts(job)} />
-          </Section>
-        </>
-      ) : job ? (
-        <>
-          <Section title="What Strandly does">
-            <Prompt text={job.prompt} />
-          </Section>
-          <Section title="Coming up" hint={job.next_runs.length && job.timezone !== browserTimezone() ? `${zoneLabel(job.timezone)} time` : undefined}>
-            <ComingUp job={job} />
-          </Section>
-          <Section title="Past runs">
-            <PastRuns runs={runs.data} loading={runs.loading} error={runs.error} />
-          </Section>
-          <Section title="Details">
-            <Facts rows={jobFacts(job)} />
-          </Section>
-        </>
-      ) : null}
-
-      <Section title="History">
+  const sheets = (
+    <>
+      <Sheet isOpen={historyOpen} onOpenChange={setHistoryOpen} title="History">
         <History revisions={data.revisions} current={job} onRevert={askRevert} />
-      </Section>
-
+      </Sheet>
       <ConfirmSheet
         confirm={confirm}
         busy={busy}
@@ -591,6 +677,128 @@ export function SchedulePage() {
         // Closes on failure too, so the notice explaining it is not hidden behind the sheet.
         onConfirm={(c) => void act(c.label, c.run).finally(() => setConfirm(null))}
       />
+    </>
+  );
+
+  if (!job) {
+    return (
+      <div className={`${classes.page} ${classes.pageJob}`}>
+        <BackLink to={ROUTES.schedules}>Schedules</BackLink>
+        <PageHeader title={deletedName(data) ?? id} />
+        {notices}
+        <Notice tone="none" title="This schedule was deleted">
+          Its history stays: restore any version below.
+        </Notice>
+        <Section title="History">
+          <History revisions={data.revisions} current={null} onRevert={askRevert} />
+        </Section>
+        {sheets}
+      </div>
+    );
+  }
+
+  if (job.check) {
+    return (
+      <div className={`${classes.page} ${classes.pageJob}`}>
+        <BackLink to={ROUTES.schedules}>Schedules</BackLink>
+        <PageHeader
+          title={job.name}
+          actions={
+            <>
+              <Button href={sessionLink(job.check.session_id)}>Open chat</Button>
+              <Button variant="secondary" icon={<IconTrash size={16} stroke={1.8} />} onPress={askDelete} isDisabled={busy} danger>
+                {job.status === "active" ? "Cancel check" : "Delete"}
+              </Button>
+            </>
+          }
+        />
+        {notices}
+        <Section title="What it checks" hint="Runs on its schedule; when it fires, it wakes the conversation that set it up.">
+          <Prompt text={job.check.code} code />
+        </Section>
+        <Section title="Coming up">
+          <ComingUp job={job} />
+        </Section>
+        <Section title="Details">
+          <Facts rows={checkFacts(job)} />
+        </Section>
+        <Section title="History">
+          <History revisions={data.revisions} current={job} onRevert={askRevert} />
+        </Section>
+        {sheets}
+      </div>
+    );
+  }
+
+  const menu = (
+    <Menu
+      label="More actions"
+      placement="bottom end"
+      width={220}
+      trigger={
+        <IconButton label="More actions">
+          <IconDots size={18} stroke={1.8} />
+        </IconButton>
+      }
+      items={[
+        { id: "history", label: "History", icon: <IconHistory size={16} stroke={1.8} /> },
+        { id: "duplicate", label: "Duplicate", icon: <IconCopy size={16} stroke={1.8} /> },
+        "separator",
+        { id: "delete", label: "Delete", icon: <IconTrash size={16} stroke={1.8} />, danger: true },
+      ]}
+      onAction={(a) => {
+        if (a === "history") setHistoryOpen(true);
+        else if (a === "duplicate") navigate({ pathname: NEW_SCHEDULE.pathname, search: `${NEW_SCHEDULE.search}&from=${encodeURIComponent(job.id)}` });
+        else if (a === "delete") askDelete();
+      }}
+    />
+  );
+  const actions = (
+    <>
+      <Button variant="primary" icon={<IconPlayerPlay size={15} stroke={2} />} onPress={runNow} isDisabled={busy}>
+        {acting === "Run now" ? "Starting…" : "Run now"}
+      </Button>
+      <Button
+        variant="secondary"
+        icon={<IconPencil size={16} stroke={1.8} />}
+        onPress={() => navigate({ pathname: scheduleLink(job.id), search: "?edit" })}
+        isDisabled={busy}
+      >
+        Edit
+      </Button>
+      {canToggle(job) ? (
+        <span className={classes.onSwitch}>
+          <Switch isSelected={enabled} onChange={toggle} isDisabled={busy} aria-label={`${job.name} on schedule`}>
+            {enabled ? "On" : "Off"}
+          </Switch>
+        </span>
+      ) : (
+        <Button variant="secondary" onPress={resume} isDisabled={busy}>
+          Resume
+        </Button>
+      )}
+    </>
+  );
+
+  return (
+    <div className={`${classes.page} ${classes.pageJob}`}>
+      <BackLink to={ROUTES.schedules}>Schedules</BackLink>
+      <header className={classes.jobHead}>
+        <h1>{job.name}</h1>
+        <div className={`${classes.jobActions} ${classes.wideActions}`}>{actions}</div>
+        {menu}
+      </header>
+      <Sentence job={job} />
+      <div className={`${classes.jobActions} ${classes.phoneActions}`}>{actions}</div>
+      {notices}
+      <div className={classes.jobCols}>
+        <LatestRun job={job} runs={runs.data} loading={runs.loading} error={runs.error} session={session} />
+        <div className={classes.jobSide}>
+          <Timeline job={job} runs={runs.data} shown={runs.data?.runs[0]?.task_id ?? null} />
+          <Details rows={facts} />
+        </div>
+      </div>
+      {sheets}
     </div>
   );
 }

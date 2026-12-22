@@ -748,3 +748,624 @@
     width: 100%;
   }
 }
+
+/* Schedule cards */
+.pageWide {
+  max-width: 1040px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 28px;
+}
+@media (min-width: 1100px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px 16px 14px 18px;
+  border: 1px solid var(--ui-line);
+  border-radius: 18px;
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow);
+}
+.card:hover {
+  border-color: var(--ui-line-strong);
+}
+.card:has(.cardLink:focus-visible) {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 2px;
+}
+.cardOff {
+  box-shadow: none;
+  background: color-mix(in oklab, var(--ui-surface) 55%, var(--ui-bg));
+}
+.cardSkeleton {
+  min-height: 150px;
+}
+.cardTop {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.cardIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--ui-src-schedule-bg);
+  color: var(--ui-src-schedule);
+}
+.cardName {
+  flex: 1;
+  min-width: 0;
+}
+.cardTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cardLink {
+  font: 650 15.5px/1.3 var(--ui-font);
+  color: var(--ui-text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+/* The whole card opens the job; the switch sits above this layer. */
+.cardLink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.cardName small {
+  display: block;
+  margin-top: 2px;
+  font-size: 13.5px;
+  color: var(--ui-text-2);
+}
+.cardOff .cardLink,
+.cardOff .cardName small {
+  color: var(--ui-text-3);
+}
+.cardSwitch {
+  position: relative;
+  z-index: 1;
+  flex: none;
+}
+.cardWarn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-failed);
+}
+.cardWarn svg {
+  flex: none;
+}
+.cardBottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-line);
+  font-size: 13px;
+  color: var(--ui-text-2);
+}
+.cardNext {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.cardNext svg,
+.cardLast svg {
+  flex: none;
+  color: var(--ui-text-3);
+}
+.cardLast {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--ui-text-3);
+  text-align: right;
+}
+.cardLastBad,
+.cardLastBad svg {
+  font-weight: 600;
+  color: var(--ui-failed);
+}
+.checkList {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ui-line);
+  border-radius: 14px;
+  background: var(--ui-surface);
+  overflow: hidden;
+}
+
+/* Run strip */
+.runs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.dots {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.dots i {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+}
+.dot_done {
+  background: var(--ui-done);
+}
+.dot_failed {
+  background: var(--ui-failed);
+}
+/* The bar inside a failed dot keeps it apart from done without color. */
+.dot_failed::after {
+  content: "";
+  display: block;
+  width: 6px;
+  height: 1.6px;
+  margin: 5.2px auto 0;
+  border-radius: 1px;
+  background: var(--ui-surface);
+}
+.dot_running {
+  background: var(--ui-running);
+}
+.dot_skipped {
+  background: var(--ui-line-strong);
+}
+.dot_none {
+  border: 1.5px dashed var(--ui-line-strong);
+}
+.runSum {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--ui-text-3);
+}
+
+@media (max-width: 767px) {
+  .card {
+    padding: 14px;
+  }
+  .cardName small {
+    font-size: 14px;
+  }
+  .dots {
+    gap: 3px;
+  }
+  .dots i {
+    width: 11px;
+    height: 14px;
+    border-radius: 3px;
+  }
+  .dot_failed::after {
+    width: 5px;
+    margin-top: 6.2px;
+  }
+  .runs {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .cardBottom {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .cardLast {
+    margin-left: 0;
+  }
+  .newButton {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 12px;
+  }
+  .newLabel {
+    display: none;
+  }
+}
+
+/* Job page */
+.pageJob {
+  max-width: 1080px;
+}
+.jobHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.jobHead h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: 760 28px/1.15 var(--ui-font);
+  letter-spacing: -0.02em;
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+.jobActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.phoneActions {
+  display: none;
+}
+.onSwitch {
+  padding: 0 6px 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text-2);
+}
+.sentence {
+  max-width: 760px;
+  margin: 14px 0 0;
+  font: 500 19px/1.5 var(--ui-font);
+  letter-spacing: -0.005em;
+  color: var(--ui-text);
+}
+.sentence b {
+  font-weight: 680;
+}
+.jobCols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 28px;
+  align-items: start;
+  margin-top: 26px;
+}
+.latestHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  margin: 0 0 10px 2px;
+}
+.latestHead h2 {
+  flex: none;
+  margin: 0;
+  white-space: nowrap;
+  font: 700 16px/1.3 var(--ui-font);
+}
+.latestHead small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--ui-text-3);
+}
+.latestChat {
+  flex: none;
+  margin-left: auto;
+}
+.frame {
+  overflow: hidden;
+  border: 1px solid var(--ui-line);
+  border-radius: 18px;
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow);
+}
+.frameBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--ui-line);
+  background: color-mix(in oklab, var(--ui-surface) 60%, var(--ui-bg));
+}
+.frameLabel {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ui-text-2);
+}
+.frameMeta {
+  font-size: 12.5px;
+  color: var(--ui-text-3);
+}
+.frameBody {
+  padding: 20px 22px 22px;
+}
+.frameText {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ui-text);
+}
+.frameError {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ui-failed-bg);
+  color: var(--ui-failed);
+  font-size: 13.5px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.frameQuiet {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ui-text-2);
+}
+.frameEmpty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 28px 22px;
+  font-size: 14px;
+  color: var(--ui-text-2);
+}
+.frameEmpty b {
+  font-size: 15px;
+  color: var(--ui-text);
+}
+
+/* Runs timeline */
+.tlTitle {
+  margin: 8px 0 10px 2px;
+  font: 700 14px/1.3 var(--ui-font);
+}
+.tlList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tlItem {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  padding: 0 0 14px;
+}
+.tlItem::before {
+  content: "";
+  position: absolute;
+  left: 8.25px;
+  top: 18px;
+  bottom: -2px;
+  width: 1.5px;
+  background: var(--ui-line-strong);
+}
+.tlDot {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ui-bg);
+}
+.tlUp {
+  width: 14px;
+  height: 14px;
+  margin: 2px;
+  border: 1.5px dashed var(--ui-line-strong);
+}
+.tl_done {
+  background: var(--ui-done-bg);
+  color: var(--ui-done);
+}
+.tl_failed {
+  background: var(--ui-failed);
+  color: var(--ui-surface);
+}
+.tl_running {
+  background: var(--ui-running-bg);
+  color: var(--ui-running);
+}
+.tl_skipped {
+  background: var(--ui-hover);
+  color: var(--ui-text-3);
+}
+.tlText b,
+.tlLink b {
+  display: flex;
+  align-items: center;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--ui-text);
+}
+.tlItemUp b {
+  font-weight: 550;
+  color: var(--ui-text-2);
+}
+.tlText small,
+.tlLink small {
+  display: block;
+  margin-top: 1px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ui-text-3);
+  overflow-wrap: anywhere;
+}
+.tlLink {
+  margin: -3px -6px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  text-decoration: none;
+  min-width: 0;
+}
+.tlLink:hover {
+  background: var(--ui-hover);
+  text-decoration: none;
+}
+.tlLink:focus-visible {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 1px;
+}
+.tlTag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--ui-tint);
+  color: var(--ui-brand-text);
+  font-size: 11px;
+  font-weight: 700;
+}
+.nowLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ui-text-3);
+}
+.nowLine::before,
+.nowLine::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--ui-line-strong);
+}
+.nowLine::before {
+  flex: 0 0 4px;
+}
+.tlMore {
+  margin-left: 20px;
+}
+
+/* Details disclosure */
+.disc {
+  margin-top: 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: 14px;
+  background: var(--ui-surface);
+}
+.discButton {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  font: 650 13.5px var(--ui-font);
+  color: var(--ui-text);
+  cursor: pointer;
+  text-align: left;
+}
+.discButton svg {
+  color: var(--ui-text-3);
+}
+.discButton:focus-visible {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 1px;
+}
+.discHint {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ui-text-3);
+}
+.discList {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 2px 14px 12px;
+  font-size: 13px;
+}
+.discRow {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+}
+.discRow dt {
+  color: var(--ui-text-3);
+}
+.discRow dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ui-text);
+}
+.discRow code {
+  font-family: var(--ui-mono);
+  font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  .jobCols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+    margin-top: 20px;
+  }
+}
+@media (max-width: 767px) {
+  .jobHead h1 {
+    font-size: 26px;
+  }
+  .wideActions {
+    display: none;
+  }
+  .phoneActions {
+    display: flex;
+    margin-top: 14px;
+  }
+  .phoneActions .onSwitch {
+    margin-left: auto;
+    font-size: 14px;
+  }
+  .sentence {
+    margin-top: 8px;
+    font-size: 17px;
+  }
+  .frameBody {
+    padding: 16px 14px;
+  }
+  .tlText b,
+  .tlLink b {
+    font-size: 14.5px;
+  }
+  .tlText small,
+  .tlLink small {
+    font-size: 13.5px;
+  }
+  .tlLink {
+    min-height: 44px;
+  }
+  .discButton {
+    min-height: 48px;
+    font-size: 15px;
+  }
+  .discList {
+    font-size: 14px;
+  }
+  .discRow {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+}

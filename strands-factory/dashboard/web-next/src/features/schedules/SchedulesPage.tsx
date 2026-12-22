@@ -1,18 +1,18 @@
 /**
- * Schedules: the scheduled jobs (GET /api/schedules) with when each runs next, how its last run
- * went (linked to its chat), who made it, a sync hint and an enabled switch; the check jobs a chat
- * armed; and "New schedule", whose form is this page with `?new`.
+ * Schedules: each job as a card (what runs when, a strip of its last runs from the ledger, the
+ * next run, how the last one went, and its switch), failing and unsynced jobs first; the check
+ * jobs a chat armed; and "New schedule", whose form is this page with `?new` (`&from=<id>` copies a job).
  */
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { IconChevronRight, IconPlus, IconAlertTriangle } from "@tabler/icons-react";
+import { IconAlertCircle, IconAlertTriangle, IconCheck, IconChevronRight, IconClock, IconMinus, IconPlus, IconX } from "@tabler/icons-react";
 import { useApi } from "../../api/ApiContext";
-import type { Schedule, ScheduleList, SessionSummary } from "../../api/types";
+import type { Schedule, ScheduleList, ScheduleRun } from "../../api/types";
 import { relTimeAgo } from "../../lib/format";
-import { ROUTES, scheduleLink, sessionLink } from "../../lib/links";
+import { ROUTES, scheduleLink } from "../../lib/links";
 import { useBack } from "../../lib/useBack";
 import { useAsync } from "../../lib/useAsync";
-import { Button, Card, EmptyState, Frog, PageHeader, StatusMark, StatusPill } from "../../ui";
+import { Button, EmptyState, Frog, PageHeader, StatusPill } from "../../ui";
 import { BackLink, Notice, RowSwitch, Section, SkeletonRows, useFlash, type Flash } from "./parts";
 import {
   apiErrorMessage,
@@ -20,69 +20,121 @@ import {
   creatorText,
   defaultForm,
   describeCadence,
+  formFromJob,
   isCheck,
   isConflict,
-  lastRunOutcome,
   newestJob,
   nextRunText,
   relFutureWords,
-  scheduleWhen,
   specFromForm,
-  syncHint,
 } from "./schedule";
+import { lastOutcome, orderJobs, runCounts, runMoment, runStrip, runWord, scheduleWords, STRIP_RUNS, type RunDot } from "./runs";
 import { ScheduleForm } from "./ScheduleForm";
+import { useJobRuns } from "./useJobRuns";
 import classes from "./schedules.module.css";
 
 /** The new-schedule form's address: this page with `?new`. */
 export const NEW_SCHEDULE = { pathname: ROUTES.schedules, search: "?new" };
 
-function JobRow({
+const DOT_WORDS: Record<RunDot, string> = { done: "Done", failed: "Failed", running: "Running", skipped: "Skipped", none: "No run" };
+
+/** A job's last runs, oldest to newest; a failed dot carries a mark so it never relies on color. */
+export function RunStrip({ runs, once }: { runs: ScheduleRun[] | null | undefined; once?: boolean }) {
+  const loaded = runs !== undefined;
+  const list = runs ?? [];
+  const dots = once && list.length === 0 ? (["none"] as RunDot[]) : runStrip(list, once ? Math.max(1, list.length) : STRIP_RUNS);
+  const sum = !loaded ? "Loading runs" : runs === null ? "Couldn't load runs" : once && list.length === 0 ? "Runs once" : runCounts(list);
+  const newestFirst = [...list].slice(0, dots.length).reverse();
+  const pad = dots.length - newestFirst.length;
+  return (
+    <div className={classes.runs}>
+      <span className={classes.dots} role="img" aria-label={`Last runs: ${sum}`}>
+        {dots.map((d, i) => (
+          <i key={i} className={classes[`dot_${d}`]} title={d === "none" ? DOT_WORDS.none : runWord(newestFirst[i - pad]?.status ?? "")} />
+        ))}
+      </span>
+      <span className={classes.runSum} aria-hidden>
+        {sum}
+      </span>
+    </div>
+  );
+}
+
+const OUTCOME_ICON = { done: IconCheck, failed: IconX, needs: IconAlertCircle, running: IconClock, none: IconMinus } as const;
+
+/** "ThrottlingException: Rate exceeded" → "rate exceeded". */
+function syncWords(error: string | null): string {
+  const short = (error ?? "the scheduler does not match this job yet").replace(/^\w+(Exception|Error):\s*/, "");
+  return short.charAt(0).toLowerCase() + short.slice(1);
+}
+
+function nextText(job: Schedule): string {
+  const next = job.next_runs[0];
+  if (job.status !== "active" || !next) return nextRunText(job);
+  const soon = Date.parse(next) - Date.now() < 86_400_000;
+  return `Next: ${runMoment(next, job.timezone)}${soon ? ` (${relFutureWords(next)})` : ""}`;
+}
+
+function JobCard({
   job,
-  session,
+  runs,
   enabled,
   busy,
   onToggle,
 }: {
   job: Schedule;
-  session?: SessionSummary;
+  runs: ScheduleRun[] | null | undefined;
   enabled: boolean;
   busy: boolean;
   onToggle: (on: boolean) => void;
 }) {
-  const sync = syncHint(job);
-  const last = lastRunOutcome(job, session);
+  const off = job.status !== "active";
+  const last = lastOutcome(job, runs);
+  const Icon = OUTCOME_ICON[last.status];
+  const never = !job.last_run && !(runs && runs.length);
   return (
-    <div className={`${classes.row} ${job.status === "active" ? "" : classes.rowOff}`}>
-      <div className={classes.rowMain}>
-        <div className={classes.rowTitle}>
-          <Link to={scheduleLink(job.id)} className={classes.rowLink}>
-            {job.name}
-          </Link>
-          {sync ? <StatusPill status={sync.status}>{sync.label}</StatusPill> : null}
+    <article className={`${classes.card} ${off ? classes.cardOff : ""}`}>
+      <div className={classes.cardTop}>
+        <span className={classes.cardIcon} aria-hidden>
+          <IconClock size={18} stroke={1.8} />
+        </span>
+        <div className={classes.cardName}>
+          <span className={classes.cardTitle}>
+            <Link to={scheduleLink(job.id)} className={classes.cardLink}>
+              {job.name}
+            </Link>
+            {off ? <StatusPill status="plain">{job.status.charAt(0).toUpperCase() + job.status.slice(1)}</StatusPill> : null}
+          </span>
+          <small>{scheduleWords(job)}</small>
         </div>
-        <div className={classes.rowSub}>
-          {scheduleWhen(job)} · {creatorText(job.created_by.actor)}
-        </div>
-      </div>
-      <div className={classes.rowWhen}>
-        <span className={classes.rowNext}>{nextRunText(job)}</span>
-        {last && job.last_run ? (
-          <Link to={sessionLink(job.last_run.session_id)} className={classes.rowLast} aria-label={`Last run: ${last.label}. Open its chat`}>
-            <StatusMark status={last.status} label={last.label} />
-            {last.label}
-          </Link>
-        ) : (
-          <span className={classes.rowLastPlain}>Never run</span>
-        )}
-      </div>
-      <div className={classes.rowEnd}>
         {canToggle(job) ? (
-          <RowSwitch label={`${job.name} on schedule`} isSelected={enabled} onChange={onToggle} isDisabled={busy} />
+          <span className={classes.cardSwitch}>
+            <RowSwitch label={`${job.name} on schedule`} isSelected={enabled} onChange={onToggle} isDisabled={busy} />
+          </span>
+        ) : null}
+      </div>
+      <RunStrip runs={runs} once={job.kind === "once"} />
+      {job.sync_state === "unsynced" ? (
+        <p className={classes.cardWarn}>
+          <IconAlertCircle size={16} stroke={1.8} aria-hidden />
+          Not synced: {syncWords(job.sync_error)}. Strandly retries every hour.
+        </p>
+      ) : null}
+      <div className={classes.cardBottom}>
+        <span className={classes.cardNext}>
+          <IconClock size={15} stroke={1.8} aria-hidden />
+          {nextText(job)}
+        </span>
+        {never && off ? (
+          <span className={classes.cardLast}>{creatorText(job.created_by.actor)}</span>
         ) : (
-          <IconChevronRight size={18} stroke={1.8} className={classes.chevron} aria-hidden />
+          <span className={`${classes.cardLast} ${last.status === "failed" ? classes.cardLastBad : ""}`}>
+            {never ? null : <Icon size={15} stroke={2} aria-hidden />}
+            {last.label}
+          </span>
         )}
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -112,25 +164,22 @@ function CheckRow({ job }: { job: Schedule }) {
   );
 }
 
-/** "Next up: Nightly triage, in 14 hours." for the soonest active job, or nothing. */
-function nextUp(jobs: Schedule[]): string {
-  const soonest = jobs
-    .filter((j) => j.status === "active" && j.next_runs[0])
-    .sort((a, b) => a.next_runs[0].localeCompare(b.next_runs[0]))[0];
-  return soonest ? `Next up: ${soonest.name}, ${relFutureWords(soonest.next_runs[0])}.` : "";
-}
-
 function NewSchedule({ list, error, reload }: { list: ScheduleList | null; error: string | null; reload: () => void }) {
   const api = useApi();
   const navigate = useNavigate();
   const back = useBack(ROUTES.schedules);
-  const initial = useMemo(() => defaultForm(), []);
+  const [params] = useSearchParams();
+  const from = params.get("from");
+  const source = list?.jobs.find((j) => j.id === from) ?? null;
+  // A copy starts from the job's definition under a new name, switched on.
+  const initial = useMemo(() => (source ? { ...formFromJob(source), name: `${source.name} copy` } : defaultForm()), [source]);
   return (
     <div className={classes.page}>
       <BackLink to={ROUTES.schedules}>Schedules</BackLink>
-      <PageHeader title="New schedule" />
+      <PageHeader title={source ? `Copy of ${source.name}` : "New schedule"} />
       {list ? (
         <ScheduleForm
+          key={source?.id ?? "new"}
           initial={initial}
           skills={list.skills}
           sessionModes={list.session_modes}
@@ -179,13 +228,14 @@ export function SchedulesPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const { data, loading, error, reload } = useAsync(() => api.listSchedules(), []);
-  // The launch outcome is all a job records; its chat says how the run went. Fails open.
-  const { data: sessionList } = useAsync(() => api.listSessions(200).catch(() => [] as SessionSummary[]), []);
-  const sessions = useMemo(() => new Map((sessionList ?? []).map((s) => [s.session_id, s])), [sessionList]);
   const [flash, setFlash] = useFlash();
   // Switch positions asked for while their write is in flight, and jobs as those writes returned them.
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [written, setWritten] = useState<Record<string, Schedule>>({});
+  const jobs = (data?.jobs ?? []).map((j) => newestJob(j, written[j.id]) ?? j);
+  const agentJobs = jobs.filter((j) => !isCheck(j));
+  const runs = useJobRuns(agentJobs.filter((j) => j.last_run).map((j) => j.id));
+  const runsFor = (id: string) => (jobs.find((j) => j.id === id)?.last_run ? runs[id] : []);
 
   if (params.has("new")) return <NewSchedule list={data} error={error} reload={reload} />;
 
@@ -207,26 +257,19 @@ export function SchedulesPage() {
     reload();
   };
 
-  const jobs = (data?.jobs ?? []).map((j) => newestJob(j, written[j.id]) ?? j);
-  const agentJobs = jobs.filter((j) => !isCheck(j));
+  const ordered = orderJobs(agentJobs, runsFor);
   const checks = jobs.filter(isCheck);
-  const soon = nextUp(agentJobs);
   const newButton = (
-    <Button variant="primary" icon={<IconPlus size={16} stroke={2} />} onPress={() => navigate(NEW_SCHEDULE)}>
-      New schedule
+    <Button variant="primary" icon={<IconPlus size={16} stroke={2} />} onPress={() => navigate(NEW_SCHEDULE)} className={classes.newButton} aria-label="New schedule">
+      <span className={classes.newLabel}>New schedule</span>
     </Button>
   );
 
   return (
-    <div className={classes.page}>
+    <div className={`${classes.page} ${classes.pageWide}`}>
       <PageHeader
         title="Schedules"
-        subtitle={
-          <>
-            Things Strandly does for the team on its own.
-            {soon ? <span className={classes.wideOnly}> {soon}</span> : null}
-          </>
-        }
+        subtitle="Things Strandly does for the team on its own. Failing jobs come first."
         actions={data && jobs.length === 0 ? undefined : newButton}
       />
 
@@ -242,27 +285,29 @@ export function SchedulesPage() {
       ) : null}
 
       {loading && !data ? (
-        <Card padded={false} className={classes.list}>
-          <SkeletonRows label="Loading schedules" />
-        </Card>
+        <div className={classes.grid} role="status" aria-label="Loading schedules">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className={`${classes.card} ${classes.cardSkeleton}`} aria-hidden>
+              <SkeletonRows rows={2} label="" />
+            </div>
+          ))}
+        </div>
       ) : error && !data ? (
         <LoadError error={error} onRetry={reload} />
       ) : (
         <>
-          {agentJobs.length ? (
-            <div className={classes.section}>
-              <Card padded={false} className={classes.list}>
-                {agentJobs.map((job) => (
-                  <JobRow
-                    key={job.id}
-                    job={job}
-                    session={job.last_run ? sessions.get(job.last_run.session_id) : undefined}
-                    enabled={pending[job.id] ?? job.enabled}
-                    busy={job.id in pending}
-                    onToggle={(on) => void toggle(job, on)}
-                  />
-                ))}
-              </Card>
+          {ordered.length ? (
+            <div className={classes.grid}>
+              {ordered.map((job) => (
+                <JobCard
+                  key={job.id}
+                  job={job}
+                  runs={runsFor(job.id)}
+                  enabled={pending[job.id] ?? job.enabled}
+                  busy={job.id in pending}
+                  onToggle={(on) => void toggle(job, on)}
+                />
+              ))}
             </div>
           ) : (
             <div className={classes.emptyBox}>
@@ -282,11 +327,11 @@ export function SchedulesPage() {
           )}
           {checks.length ? (
             <Section title="Waiting and checking" hint="Strandly set these up in a chat, and picks that chat back up when something changes.">
-              <Card padded={false} className={classes.list}>
+              <div className={classes.checkList}>
                 {checks.map((job) => (
                   <CheckRow key={job.id} job={job} />
                 ))}
-              </Card>
+              </div>
             </Section>
           ) : null}
         </>
