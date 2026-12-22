@@ -8,7 +8,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { IconAlertCircle, IconBrandGithub } from "@tabler/icons-react";
 import { useDataSource } from "../../api/ApiContext";
 import { useUser } from "../../auth/auth";
-import { ROUTES } from "../../lib/links";
+import { settingsPath } from "../settings/sections";
 import { Button, Count, Frog } from "../../ui";
 import { ActivityList, ActivitySkeleton } from "./ActivityList";
 import { bucketSearchUrl, filterRows, parseFilter, REASON_META, type Filter, type Reason } from "./buckets";
@@ -51,7 +51,7 @@ function Problem({ children, onRetry }: { children: ReactNode; onRetry?: () => v
 function GitHubNote({ github, onRetry }: { github: GitHubState; onRetry: () => void }) {
   if (github.status === "no-token") {
     return (
-      <Link to={ROUTES.settings} className={classes.note}>
+      <Link to={settingsPath("github")} className={classes.note}>
         <IconBrandGithub size={16} stroke={1.7} aria-hidden />
         <span>Add a GitHub token in Settings to see review requests and mentions</span>
       </Link>

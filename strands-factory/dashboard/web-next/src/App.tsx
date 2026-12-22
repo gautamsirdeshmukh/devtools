@@ -31,11 +31,22 @@ function LegacyTriage() {
   return <Navigate to={issueLink(`${owner}/${repo}`, Number(number))} replace />;
 }
 
+/** True for an href with a scheme (`https:`, `mailto:`): those leave the app as they are. */
+export function isExternalHref(href: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:/i.test(href);
+}
+
+/** The router's href for in-app paths; external URLs pass through untouched. */
+function useAppHref(href: string): string {
+  const internal = useHref(isExternalHref(href) ? "/" : href);
+  return isExternalHref(href) ? href : internal;
+}
+
 export function App() {
   const navigate = useNavigate();
   return (
     // React Aria links (a Button with `href`) navigate in-app paths through the router.
-    <RouterProvider navigate={(to) => navigate(to)} useHref={useHref}>
+    <RouterProvider navigate={(to) => (isExternalHref(to) ? window.open(to, "_blank", "noopener") : navigate(to))} useHref={useAppHref}>
     <SignInGate>
     <Shell>
       <Routes>
