@@ -1,0 +1,472 @@
+/* Settings > Appearance: grouped cards of rows, the theme grid, font chips, the accent well and
+   the preview. Colors in the theme tiles are each palette's own, set inline. */
+
+/* Groups: a small heading over a card. */
+.group {
+  margin-top: 16px;
+}
+.group + .group {
+  margin-top: 24px;
+}
+.groupHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 20px;
+  margin: 0 4px 8px;
+}
+.groupHead h3 {
+  margin: 0;
+  font: 600 13px/1.3 var(--ui-font);
+  color: var(--ui-text-2);
+}
+.reset {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 6px;
+  font: 600 12.5px var(--ui-font);
+  color: var(--ui-brand-text);
+  cursor: pointer;
+  outline: none;
+}
+.reset[data-hovered] {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.reset[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Theme: families of tiles, each a miniature window in its palette. */
+.themeBlock {
+  gap: 16px;
+  padding-bottom: 20px;
+}
+.themesWrap {
+  width: 100%;
+  min-width: 0;
+}
+.themes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 14px;
+  padding: 2px 0 0;
+}
+.family {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.wide {
+  flex-basis: 100%;
+}
+.familyTitle {
+  font: 600 12px/1.3 var(--ui-font);
+  color: var(--ui-text-3);
+}
+.tiles {
+  display: grid;
+  gap: 14px 14px;
+}
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.swatch {
+  position: relative;
+  display: block;
+  width: var(--tile, 96px);
+  aspect-ratio: 96 / 62;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--ui-line);
+  transition: box-shadow 140ms ease;
+}
+.tile[data-hovered] .swatch {
+  box-shadow: 0 0 0 1px var(--ui-line-strong);
+}
+.tile[data-selected] .swatch {
+  box-shadow: 0 0 0 1px var(--ui-line), 0 0 0 3px var(--ui-surface), 0 0 0 5px var(--ui-brand);
+}
+.tile[data-focus-visible] .swatch {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 7px;
+}
+.tileName {
+  font: 450 13px/1.25 var(--ui-font);
+  color: var(--ui-text-2);
+  white-space: nowrap;
+}
+.tile[data-selected] .tileName {
+  color: var(--ui-text);
+  font-weight: 600;
+}
+.swSide {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 13% 4px 0;
+  border-right: 1px solid transparent;
+}
+.swMain {
+  position: absolute;
+  inset: 13% 8% 0 calc(30% + 8%);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.swRow {
+  display: block;
+  width: 100%;
+  height: 7px;
+  border-radius: 2px;
+}
+.swLine {
+  display: block;
+  height: 3px;
+  border-radius: 1px;
+}
+.swCard {
+  display: block;
+  align-self: flex-end;
+  width: 52%;
+  height: 10px;
+  border-radius: 3px;
+  margin-bottom: 2px;
+}
+.swButton {
+  display: block;
+  align-self: flex-end;
+  width: 30%;
+  height: 8px;
+  border-radius: 2.5px;
+  margin-top: 4px;
+}
+
+/* Mode */
+.segmented > * {
+  display: flex;
+}
+.segmented button {
+  justify-content: center;
+  min-width: 72px;
+}
+
+/* Accent: Theme's own, then the color well. */
+.accent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.well {
+  position: relative;
+  display: block;
+  width: 46px;
+  height: 32px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--ui-surface);
+  box-shadow: inset 0 0 0 1px var(--ui-line-strong);
+  cursor: pointer;
+  flex: none;
+}
+.well:hover {
+  box-shadow: inset 0 0 0 1px var(--ui-text-3);
+}
+.well:has(input:focus-visible) {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 2px;
+}
+.wellColor {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.well input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.ownButton {
+  white-space: nowrap;
+}
+
+/* Fonts: quick choices in their own faces, then Other… */
+.fonts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.fontGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--ui-hover);
+  color: var(--ui-text-2);
+  font-size: 14px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+.chip[data-hovered] {
+  color: var(--ui-text);
+}
+.chip[data-selected] {
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: inset 0 0 0 2px var(--ui-brand);
+}
+.chip[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 2px;
+}
+.chipLabel {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Other… */
+.other {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.otherStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ui-text-3);
+}
+.found {
+  color: var(--ui-done);
+  font-weight: 600;
+}
+.otherSample {
+  margin: 2px 0 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--ui-hover);
+  font-size: 17px;
+  line-height: 1.35;
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+.listButton {
+  align-self: flex-start;
+}
+.familyList {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--ui-line);
+  outline: none;
+}
+.familyList[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+}
+.familyItem {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 14.5px;
+  color: var(--ui-text);
+  cursor: pointer;
+  outline: none;
+}
+.familyItem[data-hovered],
+.familyItem[data-focused] {
+  background: var(--ui-hover);
+}
+.familyItem[data-selected] {
+  background: var(--ui-tint-strong);
+}
+.otherFoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* Preview: a message and a reply on the page's own background, in the chosen fonts and sizes. */
+.preview {
+  margin: 0;
+  padding: 20px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--ui-bg);
+  border-radius: inherit;
+}
+.you {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 9px 15px;
+  border-radius: 20px 20px 7px 20px;
+  background: var(--ui-out);
+  color: var(--ui-out-fg);
+  font-size: var(--ui-chat-size);
+  line-height: 1.5;
+}
+.reply {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 12px;
+}
+.reply > svg {
+  margin-top: 2px;
+}
+.replyBody {
+  min-width: 0;
+}
+.replyBody p {
+  margin: 0 0 10px;
+  font-size: var(--ui-chat-size);
+  line-height: var(--ui-chat-leading);
+  color: var(--ui-text);
+}
+.replyBody p code {
+  font-family: var(--ui-mono);
+  font-size: 0.87em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--ui-hover);
+}
+.replyBody pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-m);
+  background: var(--ui-surface);
+}
+.replyBody pre code {
+  font: 400 var(--ui-code-size) / var(--ui-code-leading) var(--ui-mono);
+  color: var(--ui-text);
+}
+.statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 34px;
+}
+
+.installButton {
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swatch,
+  .chip {
+    transition: none;
+  }
+}
+
+/* Phone: controls under their labels at full width, 44 px targets. */
+@media (max-width: 767.98px) {
+  .group + .group {
+    margin-top: 22px;
+  }
+  .reset {
+    min-height: 44px;
+    margin: -12px -8px;
+    padding: 0 8px;
+  }
+  .themeBlock {
+    padding-bottom: 18px;
+  }
+  .segmented {
+    flex: 1;
+  }
+  .segmented > * {
+    width: 100%;
+  }
+  .segmented button {
+    flex: 1;
+    min-height: 44px;
+    min-width: 0;
+  }
+  .well {
+    width: 56px;
+    height: 44px;
+  }
+  .ownButton {
+    min-height: 44px;
+  }
+  .fonts {
+    width: 100%;
+  }
+  .fontGroup {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+  .chip {
+    justify-content: center;
+    height: 44px;
+    padding: 0 12px;
+  }
+  .otherFoot > * {
+    min-height: 44px;
+  }
+  .familyItem {
+    padding: 12px;
+  }
+  .preview {
+    padding: 16px 14px;
+  }
+  .you,
+  .replyBody p {
+    font-size: calc(var(--ui-chat-size) + 1px);
+  }
+  .statuses {
+    padding-left: 0;
+  }
+  .installButton {
+    min-height: 44px;
+  }
+}
