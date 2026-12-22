@@ -5,7 +5,7 @@
  * Duplicate and Delete open on demand. A deleted job shows its history with "Restore", a check job
  * what it checks. `?edit` shows the edit form in place of the page.
  */
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   IconAlertTriangle,
@@ -38,7 +38,6 @@ import {
   apiErrorMessage,
   canToggle,
   changedText,
-  changesFromForm,
   creatorName,
   dayAndTime,
   durationText,
@@ -56,6 +55,7 @@ import {
   syncHint,
   zoneLabel,
 } from "./schedule";
+import { saveEdit } from "./draft";
 import { jobSentence, runDot, runLine, runMoment, runWord, zoneWords, type RunDot } from "./runs";
 import { NEW_SCHEDULE } from "./SchedulesPage";
 import { ScheduleForm } from "./ScheduleForm";
@@ -417,10 +417,15 @@ function launchAlert(job: Schedule): { status: "failed" | "needs"; title: string
 
 function EditSchedule({
   detail,
+  notice,
+  onHistory,
   onSaved,
   reload,
 }: {
   detail: ScheduleDetail & { job: Schedule };
+  /** A message about what just happened here (a revert from the history). */
+  notice: ReactNode;
+  onHistory: () => void;
   onSaved: (f: Flash, updated: Schedule | null) => void;
   reload: () => void;
 }) {
@@ -429,9 +434,19 @@ function EditSchedule({
   const back = useBack(scheduleLink(job.id));
   const meta = useAsync(() => api.listSchedules(), []);
   return (
-    <div className={classes.page}>
+    <div className={`${classes.page} ${classes.pageJob}`}>
       <BackLink to={scheduleLink(job.id)}>{job.name}</BackLink>
-      <PageHeader title="Edit schedule" />
+      <PageHeader
+        title={`Edit ${job.name}`}
+        actions={
+          detail.revisions.length > 1 ? (
+            <Button variant="ghost" onPress={onHistory} aria-label="Revert to an earlier version" icon={<IconHistory size={16} stroke={1.8} />}>
+              <span className={classes.wideOnly}>Revert to an earlier version</span>
+            </Button>
+          ) : null
+        }
+      />
+      {notice}
       {meta.data ? (
         <ScheduleForm
           key={job.version}
@@ -439,16 +454,13 @@ function EditSchedule({
           skills={meta.data.skills}
           sessionModes={meta.data.session_modes}
           limits={meta.data.limits}
-          jobId={job.id}
-          status={job.status}
+          job={job}
           submitLabel="Save changes"
           onCancel={back}
           onReload={reload}
           onSubmit={async (form) => {
-            const changes = changesFromForm(job, form);
-            const changed = Object.keys(changes).length > 0;
-            const updated = changed ? await api.updateSchedule(job.id, changes, job.version) : null;
-            onSaved({ tone: "done", title: changed ? "Changes saved" : "Nothing changed" }, updated);
+            const updated = await saveEdit(api, job, form);
+            onSaved({ tone: "done", title: updated ? "Changes saved" : "Nothing changed" }, updated);
           }}
         />
       ) : meta.error ? (
@@ -478,6 +490,11 @@ export function SchedulePage() {
   );
   const session = sessions.data?.find((s) => s.session_id === latestSession);
   const [flash, setFlash] = useFlash();
+  const editing = params.has("edit");
+  // A message about the job page does not follow into the edit form.
+  useEffect(() => {
+    if (editing) setFlash(null);
+  }, [editing, setFlash]);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   // The action in flight ("Run now", "Pause", …), or null.
@@ -557,20 +574,6 @@ export function SchedulePage() {
   }
   if (!data) return null;
 
-  if (params.has("edit") && job && !job.check) {
-    return (
-      <EditSchedule
-        detail={{ ...data, job }}
-        reload={reload}
-        onSaved={(f, updated) => {
-          if (updated) setWritten(updated);
-          navigate(scheduleLink(job.id), { replace: true, state: { flash: f } });
-          reload();
-        }}
-      />
-    );
-  }
-
   const sync = job ? syncHint(job) : null;
   const alert = job && !job.check ? launchAlert(job) : null;
 
@@ -640,18 +643,20 @@ export function SchedulePage() {
     });
   };
 
+  const flashNotice = flash ? (
+    <Notice
+      tone={flash.tone}
+      title={flash.title}
+      onDismiss={() => setFlash(null)}
+      action={flash.link ? <Button href={flash.link.to}>{flash.link.label}</Button> : undefined}
+    >
+      {flash.detail}
+    </Notice>
+  ) : null;
+
   const notices = (
     <>
-      {flash ? (
-        <Notice
-          tone={flash.tone}
-          title={flash.title}
-          onDismiss={() => setFlash(null)}
-          action={flash.link ? <Button href={flash.link.to}>{flash.link.label}</Button> : undefined}
-        >
-          {flash.detail}
-        </Notice>
-      ) : null}
+      {flashNotice}
       {job && sync?.status === "failed" ? (
         <Notice tone="failed" title="Not synced with the scheduler">
           {sync.detail}. Strandly retries every hour.
@@ -679,6 +684,25 @@ export function SchedulePage() {
       />
     </>
   );
+
+  if (editing && job && !job.check) {
+    return (
+      <>
+        <EditSchedule
+          detail={{ ...data, job }}
+          reload={reload}
+          notice={flashNotice}
+          onHistory={() => setHistoryOpen(true)}
+          onSaved={(f, updated) => {
+            if (updated) setWritten(updated);
+            navigate(scheduleLink(job.id), { replace: true, state: { flash: f } });
+            reload();
+          }}
+        />
+        {sheets}
+      </>
+    );
+  }
 
   if (!job) {
     return (

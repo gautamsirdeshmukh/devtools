@@ -45,10 +45,11 @@ const CRON_DAY_NUMBERS: Record<string, Weekday> = {
   "7": "SAT",
 };
 
-export type RecurringPreset = "daily" | "weekly" | "hours" | "custom";
+export type RecurringPreset = "daily" | "weekdays" | "weekly" | "hours" | "custom";
 
 export const PRESETS: { value: RecurringPreset; label: string }[] = [
   { value: "daily", label: "Daily" },
+  { value: "weekdays", label: "Weekdays" },
   { value: "weekly", label: "Weekly" },
   { value: "hours", label: "Every N hours" },
   { value: "custom", label: "Cron / rate" },
@@ -74,7 +75,7 @@ export interface ScheduleForm {
   onceDate: string;
   onceTime: string;
   preset: RecurringPreset;
-  /** daily / weekly: HH:MM in `timezone`. */
+  /** daily / weekdays / weekly: HH:MM in `timezone`. */
   time: string;
   weekday: Weekday;
   everyHours: string;
@@ -172,6 +173,7 @@ export function expressionFor(form: ScheduleForm): string {
   if (!m) return "";
   const [hour, minute] = [Number(m[1]), Number(m[2])];
   if (form.preset === "weekly") return `cron(${minute} ${hour} ? * ${form.weekday} *)`;
+  if (form.preset === "weekdays") return `cron(${minute} ${hour} ? * MON-FRI *)`;
   return `cron(${minute} ${hour} * * ? *)`;
 }
 
@@ -197,6 +199,7 @@ export function presetFor(expression: string): Partial<PresetFields> {
       if (minute <= 59 && hour <= 23) {
         const time = `${pad(hour)}:${pad(minute)}`;
         if (f[2] === "*" && f[4] === "?") return { kind: "recurring", preset: "daily", time };
+        if (f[2] === "?" && (f[4] === "MON-FRI" || f[4] === "2-6")) return { kind: "recurring", preset: "weekdays", time };
         const day = (WEEKDAYS as readonly string[]).includes(f[4]) ? (f[4] as Weekday) : CRON_DAY_NUMBERS[f[4]];
         if (f[2] === "?" && day) return { kind: "recurring", preset: "weekly", time, weekday: day };
       }
@@ -293,10 +296,14 @@ export function specFromForm(form: ScheduleForm): ScheduleSpec {
   };
 }
 
-/** Preview uses the existing job id so edits preserve status and rate phase. */
+/**
+ * The preview request: about when it runs, so placeholders stand in for a name, prompt or GitHub
+ * link not filled in yet. The existing job id keeps an edit's status and rate phase.
+ */
 export function previewFromForm(form: ScheduleForm, id?: string): ScheduleSpec & { id?: string } {
   const spec = specFromForm(form);
-  const preview = { ...spec, name: spec.name || "preview", prompt: spec.prompt || "preview" };
+  const unlinked = form.notifyKind === "github" && !form.notifyUrl.trim();
+  const preview = { ...spec, name: spec.name || "preview", prompt: spec.prompt || "preview", ...(unlinked ? { notify: null } : {}) };
   return id ? { ...preview, id } : preview;
 }
 
@@ -322,24 +329,25 @@ export function changesFromForm(job: Schedule, form: ScheduleForm): ScheduleChan
   return changes;
 }
 
-/** What is wrong with the form before asking the server (which validates everything again). */
+/**
+ * What the form is missing before it can ask the server, which validates everything else (the
+ * name, when empty, comes from the prompt).
+ */
 export function formErrors(form: ScheduleForm, limits?: ScheduleLimits): Partial<Record<keyof ScheduleForm, string>> {
   const errors: Partial<Record<keyof ScheduleForm, string>> = {};
-  if (!form.name.trim()) errors.name = "Give the job a name";
-  if (!form.prompt.trim()) errors.prompt = "The prompt is empty";
+  if (!form.prompt.trim()) errors.prompt = "Say what Strandly should do";
   else if (limits && form.prompt.length > limits.max_prompt_chars)
     errors.prompt = `At most ${limits.max_prompt_chars.toLocaleString()} characters`;
   if (form.kind === "once") {
     if (!DATE_RE.test(form.onceDate)) errors.onceDate = "Pick a date";
     if (!ONCE_TIME_RE.test(form.onceTime)) errors.onceTime = "Pick a time";
   } else if (form.preset === "custom") {
-    if (!/^(cron|rate)\(.+\)$/.test(form.custom.trim())) errors.custom = "A cron(...) or rate(...) expression";
+    if (!form.custom.trim()) errors.custom = "Write a cron(...) or rate(...) expression";
   } else if (form.preset === "hours") {
     const n = Number(form.everyHours);
-    if (!Number.isInteger(n) || n < 1 || n > 168) errors.everyHours = "A whole number of hours, 1-168";
+    if (!Number.isInteger(n) || n < 1) errors.everyHours = "Pick how many hours";
   } else if (!TIME_RE.test(form.time)) errors.time = "Pick a time";
-  if (form.notifyKind === "github" && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(issues|pull|discussions)\/\d+$/.test(form.notifyUrl.trim()))
-    errors.notifyUrl = "A GitHub issue, PR or discussion URL";
+  if (form.notifyKind === "github" && !form.notifyUrl.trim()) errors.notifyUrl = "Paste the issue or PR link";
   if (form.kind === "recurring" && form.endDate && !DATE_RE.test(form.endDate)) errors.endDate = "Pick a date, or leave it empty";
   return errors;
 }
@@ -360,6 +368,7 @@ export function describeSchedule(expression: string, timezone: string): string {
   const tz = ` (${timezone || "UTC"})`;
   if (p.kind === "once" && p.onceDate && p.onceTime) return `Once on ${formatAt(p.onceDate, p.onceTime)}${tz}`;
   if (p.preset === "daily") return `Daily at ${p.time}${tz}`;
+  if (p.preset === "weekdays") return `Weekdays at ${p.time}${tz}`;
   if (p.preset === "weekly" && p.weekday) return `Weekly on ${WEEKDAY_NAMES[p.weekday]} at ${p.time}${tz}`;
   if (p.preset === "hours") return Number(p.everyHours) === 1 ? "Every hour" : `Every ${p.everyHours} hours`;
   const rate = RATE_RE.exec(expression.trim());
@@ -431,6 +440,7 @@ export function describeCadence(expression: string): string {
   const p = presetFor(expression);
   if (p.kind === "once" && p.onceDate && p.onceTime) return `Once on ${formatAt(p.onceDate, p.onceTime)}`;
   if (p.preset === "daily") return `Every day at ${p.time}`;
+  if (p.preset === "weekdays") return `Weekdays at ${p.time}`;
   if (p.preset === "weekly" && p.weekday) return `${WEEKDAY_PLURALS[p.weekday]} at ${p.time}`;
   if (p.preset === "hours") return Number(p.everyHours) === 1 ? "Every hour" : `Every ${p.everyHours} hours`;
   const rate = RATE_RE.exec(expression.trim());

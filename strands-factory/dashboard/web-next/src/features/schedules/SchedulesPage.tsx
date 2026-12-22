@@ -174,7 +174,7 @@ function NewSchedule({ list, error, reload }: { list: ScheduleList | null; error
   // A copy starts from the job's definition under a new name, switched on.
   const initial = useMemo(() => (source ? { ...formFromJob(source), name: `${source.name} copy` } : defaultForm()), [source]);
   return (
-    <div className={classes.page}>
+    <div className={`${classes.page} ${classes.pageJob}`}>
       <BackLink to={ROUTES.schedules}>Schedules</BackLink>
       <PageHeader title={source ? `Copy of ${source.name}` : "New schedule"} />
       {list ? (

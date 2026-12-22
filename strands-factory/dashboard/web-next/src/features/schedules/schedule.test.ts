@@ -80,6 +80,7 @@ describe("expressions from the form", () => {
     expect(expressionFor(form({ kind: "once", onceDate: "2030-01-02", onceTime: "15:30" }))).toBe("at(2030-01-02T15:30:00)");
     expect(expressionFor(form({ preset: "daily", time: "09:05" }))).toBe("cron(5 9 * * ? *)");
     expect(expressionFor(form({ preset: "weekly", time: "17:00", weekday: "FRI" }))).toBe("cron(0 17 ? * FRI *)");
+    expect(expressionFor(form({ preset: "weekdays", time: "08:30" }))).toBe("cron(30 8 ? * MON-FRI *)");
     expect(expressionFor(form({ preset: "hours", everyHours: "1" }))).toBe("rate(1 hour)");
     expect(expressionFor(form({ preset: "hours", everyHours: "6" }))).toBe("rate(6 hours)");
     expect(expressionFor(form({ preset: "custom", custom: "  rate(30 minutes) " }))).toBe("rate(30 minutes)");
@@ -104,6 +105,7 @@ describe("presets from an expression (editing)", () => {
       form({ kind: "once", onceDate: "2030-02-03", onceTime: "08:15" }),
       form({ preset: "daily", time: "14:00" }),
       form({ preset: "weekly", weekday: "MON", time: "15:00" }),
+      form({ preset: "weekdays", time: "09:00" }),
       form({ preset: "hours", everyHours: "12" }),
     ]) {
       const expr = expressionFor(f);
@@ -113,7 +115,8 @@ describe("presets from an expression (editing)", () => {
 
   it("reads numeric cron days and leaves anything else to the raw box", () => {
     expect(presetFor("cron(0 15 ? * 2 *)")).toMatchObject({ preset: "weekly", weekday: "MON", time: "15:00" });
-    expect(presetFor("cron(0 9 ? * MON-FRI *)")).toEqual({ kind: "recurring", preset: "custom", custom: "cron(0 9 ? * MON-FRI *)" });
+    expect(presetFor("cron(0 9 ? * 2-6 *)")).toEqual({ kind: "recurring", preset: "weekdays", time: "09:00" });
+    expect(presetFor("cron(0 9 ? * MON,WED *)")).toEqual({ kind: "recurring", preset: "custom", custom: "cron(0 9 ? * MON,WED *)" });
     expect(presetFor("rate(1 day)")).toMatchObject({ preset: "custom" });
     expect(presetFor("cron(0/30 * * * ? *)")).toMatchObject({ preset: "custom" });
   });
@@ -179,15 +182,16 @@ describe("request bodies", () => {
 
 describe("form validation", () => {
   const limits = { min_interval_minutes: 60, max_prompt_chars: 10 };
-  it("flags missing and malformed fields", () => {
+  it("flags only what is missing, leaving the rest to the server", () => {
     expect(formErrors(form(), limits)).toEqual({});
-    expect(Object.keys(formErrors(form({ name: " ", prompt: "" })))).toEqual(["name", "prompt"]);
+    expect(Object.keys(formErrors(form({ name: " ", prompt: "" })))).toEqual(["prompt"]);
     expect(formErrors(form({ prompt: "x".repeat(11) }), limits).prompt).toMatch(/At most 10/);
-    expect(formErrors(form({ preset: "custom", custom: "every day" })).custom).toBeTruthy();
+    expect(formErrors(form({ preset: "custom", custom: " " })).custom).toBeTruthy();
+    expect(formErrors(form({ preset: "custom", custom: "every day" }))).toEqual({});
     expect(formErrors(form({ preset: "hours", everyHours: "0" })).everyHours).toBeTruthy();
     expect(formErrors(form({ kind: "once", onceDate: "" })).onceDate).toBeTruthy();
-    expect(formErrors(form({ notifyKind: "github", notifyUrl: "https://github.com/o/r" })).notifyUrl).toBeTruthy();
-    expect(formErrors(form({ notifyKind: "github", notifyUrl: "https://github.com/o/r/pull/3" }))).toEqual({});
+    expect(formErrors(form({ notifyKind: "github", notifyUrl: "" })).notifyUrl).toBeTruthy();
+    expect(formErrors(form({ notifyKind: "github", notifyUrl: "https://github.com/o/r" }))).toEqual({});
   });
 });
 
@@ -200,7 +204,8 @@ describe("display", () => {
     expect(describeSchedule("rate(1 day)", "UTC")).toBe("Every day");
     expect(describeSchedule("rate(30 minutes)", "UTC")).toBe("Every 30 minutes");
     expect(describeSchedule("at(2030-01-02T09:00:00)", "America/New_York")).toBe("Once on Jan 2, 2030 at 09:00 (America/New_York)");
-    expect(describeSchedule("cron(0 9 ? * MON-FRI *)", "UTC")).toBe("cron(0 9 ? * MON-FRI *) (UTC)");
+    expect(describeSchedule("cron(0 9 ? * MON-FRI *)", "UTC")).toBe("Weekdays at 09:00 (UTC)");
+    expect(describeSchedule("cron(0 9 ? * MON,WED *)", "UTC")).toBe("cron(0 9 ? * MON,WED *) (UTC)");
   });
 
   it("formats times in the job's zone and relative to now", () => {
@@ -357,7 +362,8 @@ describe("wording", () => {
     expect(describeCadence("rate(6 hours)")).toBe("Every 6 hours");
     expect(describeCadence("rate(10 minutes)")).toBe("Every 10 minutes");
     expect(describeCadence("at(2030-01-02T09:00:00)")).toBe("Once on Jan 2, 2030 at 09:00");
-    expect(describeCadence("cron(0 9 ? * MON-FRI *)")).toBe("cron(0 9 ? * MON-FRI *)");
+    expect(describeCadence("cron(0 9 ? * MON-FRI *)")).toBe("Weekdays at 09:00");
+    expect(describeCadence("cron(0 9 ? * MON,WED *)")).toBe("cron(0 9 ? * MON,WED *)");
     expect(zoneLabel("America/New_York")).toBe("New York");
     expect(zoneLabel("America/Argentina/Buenos_Aires")).toBe("Buenos Aires");
     expect(zoneLabel("UTC")).toBe("UTC");

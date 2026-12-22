@@ -100,6 +100,7 @@ describe("schedule words and sentence", () => {
     expect(scheduleWords(job())).toBe("Every day at 2 PM UTC");
     expect(scheduleWords(job({ expression: "cron(0 9 ? * MON *)", timezone: "America/New_York" }))).toBe("Every Monday at 9 AM New York time");
     expect(scheduleWords(job({ expression: "rate(6 hours)" }))).toBe("Every 6 hours");
+    expect(scheduleWords(job({ expression: "cron(30 8 ? * MON-FRI *)" }))).toBe("Every weekday at 8:30 AM UTC");
     expect(scheduleWords(job({ expression: "at(2030-12-24T09:00:00)", kind: "once" }))).toBe("Once, Tuesday, Dec 24 at 9 AM UTC");
   });
 
@@ -114,6 +115,16 @@ describe("schedule words and sentence", () => {
     expect(text(jobSentence(triage))).toBe("Every 6 hours, Strandly will look for new issues without a first response and draft one.");
     const odd = job({ skill: null, prompt: "Every PR needs a label" });
     expect(text(jobSentence(odd))).toBe("Every day at 2 PM UTC, Strandly works on: “Every PR needs a label.”");
+  });
+
+  it("ends with where the results go, and leaves the schedule out until it is valid", () => {
+    const github = { kind: "github" as const, url: "https://github.com/example-org/harness-sdk/issues/2961" };
+    expect(text(jobSentence(job({ notify: github })))).toBe("Every day at 2 PM UTC, Strandly runs parity-sync in harness-sdk and comments on harness-sdk #2961.");
+    const triage = job({ skill: null, prompt: "Triage new issues in harness-sdk: label each one.", notify: github });
+    expect(text(jobSentence(triage, { when: false }))).toBe("Strandly will triage new issues in harness-sdk and comment on harness-sdk #2961.");
+    const home = job({ notify: { kind: "slack", channel: "C0HOME", thread_ts: "1.2" } });
+    expect(text(jobSentence(home))).toBe("Every day at 2 PM UTC, Strandly runs parity-sync in harness-sdk and posts in its home-channel thread.");
+    expect(text(jobSentence(job({ notify: { kind: "slack", channel: "D0ALICE" } })))).toBe("Every day at 2 PM UTC, Strandly runs parity-sync in harness-sdk.");
   });
 });
 

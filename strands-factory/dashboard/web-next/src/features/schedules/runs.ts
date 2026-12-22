@@ -4,9 +4,9 @@
  * the one sentence that says what a job does. A run's outcome is always its ledger row's status;
  * `last_run.status` only says whether the launch happened.
  */
-import type { Schedule, ScheduleRun } from "../../api/types";
+import type { NotifyTarget, Schedule, ScheduleRun } from "../../api/types";
 import { relTimeAgo } from "../../lib/format";
-import { durationText, presetFor, zoneLabel, type Tone, type Weekday } from "./schedule";
+import { durationText, isSlackDm, presetFor, zoneLabel, type Tone, type Weekday } from "./schedule";
 
 /** How many past runs a card's strip shows. */
 export const STRIP_RUNS = 14;
@@ -146,6 +146,7 @@ export function whenParts(job: Pick<Schedule, "expression" | "timezone">): { lea
     return { lead: `Once, ${day} at`, at: `${clock12(p.onceTime)} ${zone}` };
   }
   if (p.preset === "daily" && p.time) return { lead: "Every day at", at: `${clock12(p.time)} ${zone}` };
+  if (p.preset === "weekdays" && p.time) return { lead: "Every weekday at", at: `${clock12(p.time)} ${zone}` };
   if (p.preset === "weekly" && p.weekday && p.time) return { lead: `Every ${WEEKDAY_NAMES[p.weekday]} at`, at: `${clock12(p.time)} ${zone}` };
   if (p.preset === "hours") return { lead: Number(p.everyHours) === 1 ? "Every hour" : `Every ${p.everyHours} hours` };
   const rate = /^rate\((\d+)\s+(minute|minutes|hour|hours|day|days)\)$/.exec(job.expression.trim());
@@ -178,36 +179,61 @@ const VERBS = new Set([
   "sweep", "sync", "triage", "update", "watch", "write",
 ]);
 
-/** The prompt's first sentence, clipped, without its final stop. */
-function firstSentence(prompt: string): string {
-  const one = prompt.trim().split(/(?<=[.!?])\s|\n/)[0].replace(/[.!?]+$/, "").trim();
+/** The prompt's first clause (up to a sentence stop, colon or semicolon), clipped, without its stop. */
+function firstClause(prompt: string): string {
+  const one = prompt.trim().split(/(?<=[.!?:;])\s|\n/)[0].replace(/[.!?:;]+$/, "").trim();
   return one.length > SENTENCE_MAX ? `${one.slice(0, SENTENCE_MAX - 1).trimEnd()}…` : one;
 }
 
+/** `https://github.com/o/harness-sdk/issues/12` → `harness-sdk #12`; null when it is not one. */
+function threadRef(url: string): string | null {
+  const m = /^https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:issues|pull|discussions)\/(\d+)$/.exec(url.trim());
+  return m ? `${m[1]} #${m[2]}` : null;
+}
+
 /**
- * What the job does in one sentence, from its schedule, skill and prompt, and nothing else:
- * "Every day at **2 PM UTC**, Strandly runs **parity-sync** in **harness-sdk**." A job without a
- * skill says its prompt's first sentence ("Strandly will look for …"), or quotes it when it does
- * not open with a known verb.
+ * Where the results go, as the sentence's last clause ("comment on **harness-sdk #12**"), or
+ * nothing when they stay in the run's chat. A stored Slack DM is never honored, so it says nothing.
  */
-export function jobSentence(job: Pick<Schedule, "expression" | "timezone" | "prompt" | "skill">): SentencePart[] {
-  const { lead, at } = whenParts(job);
-  const parts: SentencePart[] = at ? [{ text: `${lead} ` }, { text: at, strong: true }] : [{ text: lead }];
-  parts.push({ text: ", Strandly " });
+function destinationParts(notify: NotifyTarget | null | undefined, verb: "base" | "s"): SentencePart[] {
+  const s = verb === "s" ? "s" : "";
+  if (notify?.kind === "github") return [{ text: ` and comment${s} on ` }, { text: threadRef(notify.url ?? "") ?? "a GitHub thread", strong: true }];
+  if (notify?.kind === "slack" && !isSlackDm(notify))
+    return [{ text: ` and post${s} in ` }, { text: notify.thread_ts ? "its home-channel thread" : "the home channel", strong: true }];
+  return [];
+}
+
+/**
+ * What the job does in one sentence, from its schedule, skill, prompt and destination, and nothing
+ * else: "Every day at **2 PM UTC**, Strandly runs **parity-sync** in **harness-sdk**." A job
+ * without a skill says its prompt's first clause ("Strandly will look for …"), or quotes it when
+ * it does not open with a known verb. `when: false` leaves the schedule out (it is not valid yet).
+ */
+export function jobSentence(
+  job: Pick<Schedule, "expression" | "timezone" | "prompt" | "skill"> & { notify?: NotifyTarget | null },
+  { when = true }: { when?: boolean } = {},
+): SentencePart[] {
+  const parts: SentencePart[] = [];
+  if (when) {
+    const { lead, at } = whenParts(job);
+    parts.push(...(at ? [{ text: `${lead} ` }, { text: at, strong: true }] : [{ text: lead }]), { text: ", Strandly " });
+  } else {
+    parts.push({ text: "Strandly " });
+  }
   const repo = REPO_RE.exec(job.prompt)?.[1];
   if (job.skill) {
     parts.push({ text: "runs " }, { text: job.skill, strong: true });
     if (repo) parts.push({ text: " in " }, { text: repo, strong: true });
-    parts.push({ text: "." });
+    parts.push(...destinationParts(job.notify, "s"), { text: "." });
     return parts;
   }
-  const first = firstSentence(job.prompt);
+  const first = firstClause(job.prompt);
   const [word, ...rest] = first.split(" ");
-  if (word && VERBS.has(word.toLowerCase())) {
-    parts.push({ text: `will ${[word.toLowerCase(), ...rest].join(" ")}.` });
-  } else {
-    parts.push({ text: `works on: “${first}.”` });
-  }
+  const dest = destinationParts(job.notify, VERBS.has(word?.toLowerCase() ?? "") ? "base" : "s");
+  if (!first) parts.push({ text: "runs your prompt" }, ...dest, { text: "." });
+  else if (VERBS.has(word.toLowerCase())) parts.push({ text: `will ${[word.toLowerCase(), ...rest].join(" ")}` }, ...dest, { text: "." });
+  else if (dest.length) parts.push({ text: `works on “${first}”` }, ...dest, { text: "." });
+  else parts.push({ text: `works on: “${first}.”` });
   return parts;
 }
 
