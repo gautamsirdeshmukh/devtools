@@ -1,9 +1,9 @@
 /**
  * Small pieces the schedules screens share: the back link, section headings, inline notices, the
- * confirm sheet, a row switch with a phone-sized target, and loading placeholders.
+ * confirm sheet, a row switch, and loading placeholders.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useLocation, useNavigate, type To } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { IconChevronLeft, IconX } from "@tabler/icons-react";
 import { hasHistory } from "../../lib/useBack";
 import { Button, IconButton, Sheet, StatusMark, Switch } from "../../ui";
@@ -65,21 +65,12 @@ export function Notice({
       <div className={classes.noticeEnd}>
         {action}
         {onDismiss ? (
-          <IconButton label="Dismiss" onPress={onDismiss} className={classes.touchIcon}>
+          <IconButton label="Dismiss" onPress={onDismiss}>
             <IconX size={16} stroke={1.8} />
           </IconButton>
         ) : null}
       </div>
     </div>
-  );
-}
-
-/** A router link that looks like a secondary button ("Open chat"). */
-export function LinkButton({ to, children }: { to: To; children: ReactNode }) {
-  return (
-    <Link to={to} className={classes.linkButton}>
-      {children}
-    </Link>
   );
 }
 
@@ -116,12 +107,7 @@ export function ConfirmSheet({
         <Button variant="secondary" onPress={onClose} isDisabled={busy} autoFocus>
           Cancel
         </Button>
-        <Button
-          variant="primary"
-          className={shown?.danger ? classes.danger : undefined}
-          onPress={() => confirm && onConfirm(confirm)}
-          isDisabled={busy}
-        >
+        <Button variant="primary" danger={shown?.danger} onPress={() => confirm && onConfirm(confirm)} isDisabled={busy}>
           {shown?.label}
         </Button>
       </div>
@@ -129,7 +115,7 @@ export function ConfirmSheet({
   );
 }
 
-/** The enabled switch with a target big enough for a thumb; `label` names it for screen readers. */
+/** A job's on/off switch in a row; `label` names it for screen readers. */
 export function RowSwitch({
   label,
   isSelected,
@@ -141,13 +127,7 @@ export function RowSwitch({
   onChange: (on: boolean) => void;
   isDisabled?: boolean;
 }) {
-  return (
-    <span className={classes.switchHit}>
-      <Switch isSelected={isSelected} onChange={onChange} isDisabled={isDisabled}>
-        <span className={classes.srOnly}>{label}</span>
-      </Switch>
-    </span>
-  );
+  return <Switch aria-label={label} isSelected={isSelected} onChange={onChange} isDisabled={isDisabled} />;
 }
 
 /** Grey bars where rows will be, so the page keeps its shape while it loads. */

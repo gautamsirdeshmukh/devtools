@@ -14,7 +14,7 @@ import { ROUTES, scheduleLink, sessionLink } from "../../lib/links";
 import { useAsync } from "../../lib/useAsync";
 import { useBack } from "../../lib/useBack";
 import { Button, Card, EmptyState, IconButton, Menu, PageHeader, StatusMark, StatusPill } from "../../ui";
-import { BackLink, ConfirmSheet, LinkButton, Notice, RowSwitch, Section, SkeletonRows, useFlash, type Confirmation, type Flash } from "./parts";
+import { BackLink, ConfirmSheet, Notice, RowSwitch, Section, SkeletonRows, useFlash, type Confirmation, type Flash } from "./parts";
 import {
   actorLabel,
   actsAsValue,
@@ -234,7 +234,7 @@ function lastRunAlert(job: Schedule, runs: ScheduleRuns | null): RunAlert | null
     return {
       status: "needs",
       title: "The last run may not have started",
-      detail: `Check its chat before running it again, ${relTimeAgo(launch.time)}`,
+      detail: `${relTimeAgo(launch.time)} · Check its chat before running it again`,
       session: launch.session_id,
     };
   const newest = runs?.runs[0];
@@ -242,7 +242,7 @@ function lastRunAlert(job: Schedule, runs: ScheduleRuns | null): RunAlert | null
     return {
       status: "failed",
       title: "The last run failed",
-      detail: `${newest.error ?? "No reason recorded"}, ${relTimeAgo(newest.started_at)}`,
+      detail: `${relTimeAgo(newest.started_at)} · ${newest.error?.replace(/\.$/, "") ?? "No reason recorded"}`,
       session: newest.session_id,
     };
   return null;
@@ -362,7 +362,7 @@ export function SchedulePage() {
             <EmptyState
               icon={<IconAlertTriangle size={26} stroke={1.7} />}
               title="This schedule doesn't exist"
-              action={<LinkButton to={ROUTES.schedules}>All schedules</LinkButton>}
+              action={<Button href={ROUTES.schedules}>All schedules</Button>}
             >
               No schedule has the id {id}. Check the link, or find it in the list.
             </EmptyState>
@@ -473,8 +473,8 @@ export function SchedulePage() {
 
   const actions = !job ? null : job.check ? (
     <div className={classes.actions}>
-      <LinkButton to={sessionLink(job.check.session_id)}>Open chat</LinkButton>
-      <Button variant="secondary" icon={<IconTrash size={16} stroke={1.8} />} onPress={askDelete} isDisabled={busy} className={classes.dangerText}>
+      <Button href={sessionLink(job.check.session_id)}>Open chat</Button>
+      <Button variant="secondary" icon={<IconTrash size={16} stroke={1.8} />} onPress={askDelete} isDisabled={busy} danger>
         {job.status === "active" ? "Cancel check" : "Delete"}
       </Button>
     </div>
@@ -501,7 +501,7 @@ export function SchedulePage() {
         label="More actions"
         placement="bottom end"
         trigger={
-          <IconButton label="More actions" className={classes.touchIcon}>
+          <IconButton label="More actions">
             <IconDots size={18} stroke={1.8} />
           </IconButton>
         }
@@ -530,7 +530,7 @@ export function SchedulePage() {
           tone={flash.tone}
           title={flash.title}
           onDismiss={() => setFlash(null)}
-          action={flash.link ? <LinkButton to={flash.link.to}>{flash.link.label}</LinkButton> : undefined}
+          action={flash.link ? <Button href={flash.link.to}>{flash.link.label}</Button> : undefined}
         >
           {flash.detail}
         </Notice>
@@ -546,7 +546,7 @@ export function SchedulePage() {
         </Notice>
       ) : null}
       {alert ? (
-        <Notice tone={alert.status} title={alert.title} action={<LinkButton to={sessionLink(alert.session)}>Open chat</LinkButton>}>
+        <Notice tone={alert.status} title={alert.title} action={<Button href={sessionLink(alert.session)}>Open chat</Button>}>
           {alert.detail}
         </Notice>
       ) : null}
