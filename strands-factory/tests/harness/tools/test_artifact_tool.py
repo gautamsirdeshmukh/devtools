@@ -73,6 +73,10 @@ def test_versions_count_up_under_the_sessions_store_prefix():
         {"actions": [{"id": "go", "label": "x" * 41, "message": "go"}]},
         {"actions": [{"id": "go", "label": "Go", "message": "go", "url": "https://x"}]},
         {"actions": [{"id": "go", "label": "Go", "message": "go"}] * 2},
+        {"progress": {"done": 6, "total": 5}},
+        {"progress": {"done": 1, "total": 51}},
+        {"progress": {"done": True, "total": 9}},
+        {"step": "z" * 121},
     ],
 )
 def test_invalid_input_is_a_tool_error_and_writes_nothing(kw):
@@ -80,6 +84,14 @@ def test_invalid_input_is_a_tool_error_and_writes_nothing(kw):
     out = _call(store, **kw)
     assert out["status"] == "error" and out["content"][0]["text"].startswith("Artifact not saved")
     assert _read(store, artifact_manifest_key(SID)) is None
+
+
+def test_progress_and_step_are_stored_on_the_version():
+    store = _store()
+    progress = {"done": 5, "total": 9}
+    assert _call(store, progress=progress, step="Retrying the release build")["status"] == "success"
+    newest = json.loads(_read(store, artifact_manifest_key(SID)) or b"")["versions"][0]
+    assert newest["progress"] == progress and newest["step"] == "Retrying the release build"
 
 
 @pytest.mark.parametrize("turn_session", [None, "portal-bob-20300101-other1"])

@@ -18,8 +18,10 @@ from strands import ToolContext, tool
 
 from strandly.core.context import RUN_CONTEXT_STATE_KEY, RuntimeContext
 from strandly.core.session_ids import (
+    ARTIFACT_STEP_MAX_LEN,
     artifact_actions,
     artifact_manifest_key,
+    artifact_progress,
     artifact_version_key,
     clean_session_title,
     store_session_id,
@@ -76,6 +78,8 @@ def make_artifact_tool(ctx: RuntimeContext, storage: Callable[[], Any]) -> Any:
         summary: str,
         tool_context: ToolContext,
         actions: list[dict[str, str]] | None = None,
+        progress: dict[str, int] | None = None,
+        step: str | None = None,
     ) -> dict[str, Any]:
         """Publish a new version of this task's artifact: a live status page the person watches.
 
@@ -91,8 +95,9 @@ def make_artifact_tool(ctx: RuntimeContext, storage: Callable[[], Any]) -> Any:
         static HTML and CSS with inline SVG: no scripts, forms, external images, fonts or
         stylesheets (they are removed). Links do not open, so write a URL as text. Use the theme's
         CSS variables (``var(--bg)``, ``var(--surface)``, ``var(--text)``, ``var(--muted)``,
-        ``var(--border)``, ``var(--accent)``, ``var(--done)``, ``var(--failed)``,
-        ``var(--running)``, ``var(--needs)``) so it follows light and dark mode.
+        ``var(--border)``, ``var(--accent)``, ``var(--mono)``, and ``var(--done)``,
+        ``var(--failed)``, ``var(--running)``, ``var(--needs)`` with their ``-bg`` tints) so it
+        follows light and dark mode.
 
         Args:
             title: The task's name, one line, at most 120 characters.
@@ -103,6 +108,10 @@ def make_artifact_tool(ctx: RuntimeContext, storage: Callable[[], Any]) -> Any:
                 ``{"id": "retry", "label": "Retry with more disk", "message": "..."}``; pressing
                 one sends ``message`` to this conversation as the person. Offer the next choices
                 the person can make; omit when there are none.
+            progress: Steps done out of the plan's total, ``{"done": 5, "total": 9}``; omit
+                when the work has no countable steps.
+            step: What you are doing now, one line, at most 120 characters, e.g. "Retrying the
+                release build"; omit when the task is finished or waiting on the person.
         """
         current = (tool_context.invocation_state or {}).get(RUN_CONTEXT_STATE_KEY)
         current_raw = None
@@ -115,6 +124,8 @@ def make_artifact_tool(ctx: RuntimeContext, storage: Callable[[], Any]) -> Any:
             clean_title = _line(title, "title", ARTIFACT_TITLE_MAX_LEN)
             clean_summary = _line(summary, "summary", ARTIFACT_SUMMARY_MAX_LEN)
             clean_actions = artifact_actions(actions)
+            clean_progress = artifact_progress(progress)
+            clean_step = None if step is None else _line(step, "step", ARTIFACT_STEP_MAX_LEN)
             if not isinstance(html, str) or not html.strip():
                 raise ValueError("html must be a non-empty string")
             body = html.encode("utf-8")
@@ -138,6 +149,10 @@ def make_artifact_tool(ctx: RuntimeContext, storage: Callable[[], Any]) -> Any:
                 "bytes": len(body),
                 "actions": clean_actions,
             }
+            if clean_progress is not None:
+                entry["progress"] = clean_progress
+            if clean_step is not None:
+                entry["step"] = clean_step
             # The version's HTML lands before the manifest names it, so a reader never sees a gap.
             await store.write(artifact_version_key(bound, version), body)
             versions = [entry, *manifest["versions"]][:ARTIFACT_MANIFEST_MAX_VERSIONS]

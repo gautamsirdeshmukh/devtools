@@ -242,3 +242,24 @@ def artifact_actions(raw: Any) -> list[dict[str, str]]:
             )
         actions.append({"id": action_id, "label": label, "message": message.strip()})
     return actions
+
+
+ARTIFACT_STEP_MAX_LEN = 120
+ARTIFACT_PROGRESS_MAX_TOTAL = 50
+
+
+def artifact_progress(raw: Any) -> dict[str, int] | None:
+    """Validate an artifact's ``progress``: ``{done, total}`` with ``0 <= done <= total <= 50``.
+
+    ``None`` is no progress. Raises ``ValueError`` naming the problem.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) != {"done", "total"}:
+        raise ValueError("progress is exactly {done, total}")
+    done, total = raw["done"], raw["total"]
+    if not all(isinstance(n, int) and not isinstance(n, bool) for n in (done, total)):
+        raise ValueError("progress done and total must be integers")
+    if not 0 <= done <= total <= ARTIFACT_PROGRESS_MAX_TOTAL or total == 0:
+        raise ValueError(f"progress needs 0 <= done <= total, 1 <= total <= {ARTIFACT_PROGRESS_MAX_TOTAL}")
+    return {"done": done, "total": total}

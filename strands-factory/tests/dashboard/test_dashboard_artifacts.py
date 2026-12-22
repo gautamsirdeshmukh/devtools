@@ -54,7 +54,9 @@ def _entry(version: int, actions: Any = None) -> dict[str, Any]:
 
 
 def _objects(sid: str = SID, *, actions: Any = None) -> dict[str, bytes]:
-    manifest = {"latest": 2, "versions": [_entry(2, actions), _entry(1)]}
+    newest = {**_entry(2, actions), "step": "Retrying the release build",
+              "progress": {"done": 5, "total": 9}}
+    manifest = {"latest": 2, "versions": [newest, {**_entry(1), "progress": {"done": 9, "total": 2}}]}
     return {
         artifact_manifest_key(sid): json.dumps(manifest).encode(),
         artifact_version_key(sid, 1): b"<p>v1</p>",
@@ -79,7 +81,9 @@ def test_artifact_route_returns_versions_newest_first_and_the_newest_page():
     status, body = _get(FakeS3(_objects(actions=ACTIONS)), f"/api/sessions/{SID}/artifact")
     assert status == 200
     assert [v["version"] for v in body["versions"]] == [2, 1]
-    assert set(body["versions"][0]) == {"version", "title", "summary", "created_at", "bytes"}
+    assert set(body["versions"][0]) == {"version", "title", "summary", "created_at", "bytes",
+                                        "step", "progress"}
+    assert "progress" not in body["versions"][1]  # malformed progress is dropped
     assert body["latest"]["version"] == 2 and body["latest"]["html"] == "<p>v2</p>"
     assert body["latest"]["actions"] == ACTIONS
 
@@ -138,7 +142,8 @@ def test_session_list_carries_the_newest_artifact_summary_or_null():
     by_id = {s["session_id"]: s for s in body["sessions"]}
     assert by_id[SID]["artifact"] == {
         "version": 2, "title": "Port the eval runner", "summary": "Step 2",
-        "updated_at": "2030-01-01T00:02:00+00:00",
+        "updated_at": "2030-01-01T00:02:00+00:00", "step": "Retrying the release build",
+        "progress": {"done": 5, "total": 9},
     }
     assert by_id["plain"]["artifact"] is None
 

@@ -8,11 +8,11 @@ Routes (behind an API Gateway HTTP API with a Cognito JWT authorizer):
                                one (prompt + result per turn). Both session routes carry the
                                session's ``title`` (``null`` when it has none)
     GET  /api/sessions/{id}/artifact[?version=N]  the session's task artifact: ``{versions:
-                               [{version, title, summary, created_at, bytes}], latest: {version,
-                               title, summary, created_at, bytes, html, actions}}``, newest first;
-                               ``version`` returns that version as ``latest``. 404 when it has none.
+                               [{version, title, summary, created_at, bytes, step?, progress?}],
+                               latest: {...the same, html, actions}}``, newest first; ``version``
+                               returns that version as ``latest``. 404 when it has none.
                                ``GET /api/sessions`` adds ``artifact: {version, title, summary,
-                               updated_at} | null`` (read for the newest 20 sessions only)
+                               updated_at, step?, progress?} | null`` (newest 20 sessions only)
     GET  /api/sessions/search?q=&limit=  past sessions matching ``q`` (``strandly.ops.session_search``:
                                Memory session summaries, then a keyword match over recent runs):
                                ``{sessions: [{session_id, title, last_activity, snippet}]}``. A
@@ -97,6 +97,7 @@ from strandly.core.session_ids import (
     actor_marker_key,
     artifact_actions,
     artifact_manifest_key,
+    artifact_progress,
     artifact_version_key,
     clean_session_title,
     memory_session_id,
@@ -1090,14 +1091,23 @@ def _artifact_version(entry: dict[str, Any]) -> int | None:
 
 
 def _artifact_meta(entry: dict[str, Any]) -> dict[str, Any]:
-    """One manifest entry as the API lists it (no HTML, no actions)."""
-    return {
+    """One manifest entry as the API lists it (no HTML, no actions); bad progress is dropped."""
+    meta: dict[str, Any] = {
         "version": entry["version"],
         "title": str(entry.get("title") or ""),
         "summary": str(entry.get("summary") or ""),
         "created_at": entry.get("created_at"),
         "bytes": int(entry.get("bytes") or 0),
     }
+    if isinstance(entry.get("step"), str) and entry["step"]:
+        meta["step"] = entry["step"]
+    try:
+        progress = artifact_progress(entry.get("progress"))
+    except ValueError:
+        progress = None
+    if progress is not None:
+        meta["progress"] = progress
+    return meta
 
 
 def _session_artifact(
@@ -1160,6 +1170,7 @@ def _attach_artifacts(sessions: list[dict[str, Any]], memory: SessionStoreReader
                 "title": newest["title"],
                 "summary": newest["summary"],
                 "updated_at": newest["created_at"],
+                **{k: newest[k] for k in ("step", "progress") if k in newest},
             }
 
     with ThreadPoolExecutor(max_workers=ARTIFACT_LIST_WORKERS) as pool:
