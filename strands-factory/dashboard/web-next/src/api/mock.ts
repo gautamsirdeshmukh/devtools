@@ -497,7 +497,7 @@ const BULKY_TURN: BulkyStep[] = [
           rest_method: "POST",
           rest_path: "/repos/strands-agents/harness-sdk/pulls",
           rest_body: {
-            head: "strandly-the-agent:agent-tasks/7293",
+            head: "example-bot:agent-tasks/7293",
             base: "main",
             title: "feat(harness-rs): add Ollama and LiteLLM providers",
             body: "Ports the Ollama and LiteLLM providers from the TypeScript harness.\n\nCloses #7293",

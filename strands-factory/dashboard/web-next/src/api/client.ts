@@ -216,7 +216,7 @@ export class LiveApi implements PortalApi {
     // GET /api/sessions serves a fixed recent window grouped into sessions, newest-active-first
     // (handler.py `_sessions` over SESSIONS_WINDOW = 200 ledger rows; the route takes no `limit`
     // or cursor, so there is nothing to bound server-side — the response is already ≤200 compact
-    // summaries). `limit` clips client-side; the Sessions page windows what it RENDERS.
+    // summaries). `limit` clips client-side; the Chats list windows what it RENDERS.
     const res = await this.req<{ sessions: SessionSummary[] }>(`/api/sessions`);
     const sessions = res.sessions ?? [];
     return limit ? sessions.slice(0, limit) : sessions;
