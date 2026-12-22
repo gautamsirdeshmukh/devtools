@@ -70,20 +70,21 @@ Ingresses check authorization before the agent sees a request, so the agent itse
 
 ## Portal
 
-The portal is the deployment's web app. You sign in with the account your operator created for you. Your first sign-in asks you to register an authenticator app (TOTP); every sign-in after that asks for its code.
+The portal is the deployment's web app, laid out for phones and desktops alike. You sign in with the account your operator created for you. Your first sign-in asks you to register an authenticator app (TOTP); every sign-in after that asks for its code. The portal reads GitHub from your browser with your own GitHub token, which never leaves the browser, and posts to GitHub only what you write yourself.
 
-- **Today, Pulls, Issues:** your repositories' open work, read from GitHub in the browser with your own GitHub token. That token never leaves the browser.
-- **Strandly:** start a chat, watch a run's events stream in, rename sessions, cancel a run, and open the work products (reviews, comments, pull requests) a run produced. Text of three or more characters in the Sessions box filters the list and also searches past sessions (see [Work across sessions](#work-across-sessions)).
-- **Schedules:** create, edit, pause, resume, run, revert, and delete scheduled jobs.
-- **Settings, Who are you?:** your GitHub login, which the portal sends with every request (see [Tell the agent who you are](#tell-the-agent-who-you-are)). **Use my GitHub login** fills it from your GitHub token in the browser.
+- **Overview:** the home page. Its message box starts a new chat. **Needs you** lists what waits on you: review requests, failing checks on your pull requests, and mentions from GitHub (with your token), and your chats and schedules whose last run failed. Each item has the buttons that handle it, such as **Ask Strandly why** or **Run now**, and **Dismiss**. A button that asks the agent sends its question to that item's conversation and never interrupts a turn already running there ([`queue_strategy`](../dashboard/README.md#api)); the item asks you to try again instead. **Strandly is working on** and **Done today** list the running conversations and the ones that finished today.
+- **Chat:** start a chat from **New chat** or Overview, watch a run's events stream in, choose the personality and the model, rename the chat, and stop a run. A reply that links a pull request or issue shows a card that opens it. **Chats**, the phone's tab, lists your chats or everyone's; its search box filters the list, text of three or more characters also searches past conversations ([Work across sessions](#work-across-sessions)), and a pasted issue or pull request URL opens that item's chat. The desktop sidebar lists your recent chats.
+- **GitHub:** the open pull requests and issues in your organizations. On a pull request you read its conversation, files, and checks, review it, and comment on a line; on an issue you comment, assign yourself, label, close, and reopen. Both show the agent's latest take on the item, and **Ask Strandly** opens the item's chat.
+- **Schedules:** create, edit, pause, resume, run, revert, and delete scheduled jobs ([Schedule work](#schedule-work)).
+- **Settings:** your sign-in, your GitHub token, the theme (light, dark, or the system's), **Strandly context** (background about you that goes with every message), and the organizations the portal searches. **Account** also holds the GitHub login the portal sends with every request ([Tell the agent who you are](#tell-the-agent-who-you-are)); **Use my GitHub login** fills it from your GitHub token.
 
 A chat turn can run for many minutes. The portal launches it detached and polls for events, so closing the tab does not stop the run.
 
-The model field under the chat input chooses the model and effort for your next turns. Leave it empty to run the deployment's model, or type any [harness model string](architecture.md#models); the suggestions are examples, not a list. Leave **Effort** empty for the model's default. When the harness cannot build your choice, the chat shows its reason and no turn starts. The browser remembers your choice. You can switch models between turns of one session: the next turn replays the conversation to the new model, which starts with a cold prompt cache. Each run records its model and effort, and the chat shows the newest run's model.
+The model chip in the message box chooses the model and effort for your next turns. Leave the model empty, or pick **Default**, to run the deployment's model, or type any [harness model string](architecture.md#models); the suggestions are examples, not a list. Leave **Effort** on **Default** for the model's default. When the harness cannot build your choice, the chat shows its reason and no turn starts. The browser remembers your choice. You can switch models between turns of one session: the next turn replays the conversation to the new model, which starts with a cold prompt cache. Each run records its model and effort, and the chip's panel shows the newest run's model.
 
 ### Choose a personality
 
-The personality picker in a chat sets the voice of the agent's replies to you, from your next turn on:
+The personality picker at the top of a chat sets the voice of the agent's replies to you, from your next turn on. Overview and **New chat** offer the same choice for a new chat. The chat marks each switch, and this browser keeps your choice for that conversation.
 
 | Personality | Voice |
 |---|---|
