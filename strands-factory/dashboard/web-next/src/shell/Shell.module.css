@@ -280,7 +280,7 @@
     color: var(--ui-text);
   }
   .scrollPage {
-    padding: 12px 14px 24px;
+    padding: 14px 16px 24px;
   }
   .tabbar {
     display: grid;

@@ -370,7 +370,7 @@
 /* Page header */
 .pageHeader {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -393,6 +393,8 @@
   display: flex;
   gap: 8px;
   align-items: center;
+  /* Centered on the title's first line. */
+  min-height: 32px;
 }
 
 /* Empty state */
@@ -500,6 +502,6 @@
     text-align: center;
   }
   .pageTitles h1 {
-    font-size: 28px;
+    font-size: 30px;
   }
 }

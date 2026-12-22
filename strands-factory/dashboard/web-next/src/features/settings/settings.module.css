@@ -6,9 +6,9 @@
   overflow-y: auto;
 }
 .inner {
-  max-width: 720px;
+  max-width: 860px;
   margin: 0 auto;
-  padding: 48px 32px 56px;
+  padding: 40px 32px 56px;
 }
 
 /* A section: short title and one-line description above its card. */
@@ -317,7 +317,7 @@
 /* Phone: one column, full-width inputs, 44 px targets. */
 @media (max-width: 767.98px) {
   .inner {
-    padding: 20px 16px 28px;
+    padding: 14px 16px 28px;
   }
   .section + .section {
     margin-top: 28px;
