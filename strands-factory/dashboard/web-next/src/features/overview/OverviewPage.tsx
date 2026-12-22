@@ -5,6 +5,7 @@
 import { useId, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { IconAlertCircle, IconBrandGithub } from "@tabler/icons-react";
+import { useDataSource } from "../../api/ApiContext";
 import { useUser } from "../../auth/auth";
 import { ROUTES } from "../../lib/links";
 import { Button, Count, Frog } from "../../ui";
@@ -58,7 +59,8 @@ function GitHubNote({ github, onRetry }: { github: GitHubState; onRetry: () => v
 export function OverviewPage() {
   const user = useUser();
   const o = useOverview();
-  const name = firstName(user);
+  // The demo identity is not a person to greet.
+  const name = useDataSource() === "mock" ? null : firstName(user);
   const date = new Date(o.now);
   const loadingNeeds = !o.ready || o.github.status === "loading";
   const failed = !o.ready && !!o.sessionsError;
