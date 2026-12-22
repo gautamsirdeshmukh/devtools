@@ -52,9 +52,9 @@ import {
   TextButton,
   partClasses as parts,
   useAskStrandly,
-  useIsPhone,
   notify,
 } from "./parts";
+import { useIsPhone } from "../../lib/useIsPhone";
 import {
   checkSummaryText,
   checkTone,

@@ -30,7 +30,7 @@ import {
 } from "../strandly/filters";
 import type { SessionNavState } from "../strandly/navState";
 import { isPersonalityId } from "./personality";
-import { useIsPhone } from "./useIsPhone";
+import { useIsPhone } from "../../lib/useIsPhone";
 import classes from "./chats.module.css";
 
 const SEARCH_DEBOUNCE_MS = 350;

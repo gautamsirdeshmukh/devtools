@@ -25,7 +25,7 @@ import { itemPage, ItemPanel } from "./ItemCard";
 import { itemKey, type LinkedItem } from "./items";
 import { initialPersonality, isPersonalityId, latestRunPersonality, storedPersonality, storePersonality } from "./personality";
 import { PersonalityPicker } from "./PersonalityPicker";
-import { useIsPhone } from "./useIsPhone";
+import { useIsPhone } from "../../lib/useIsPhone";
 import classes from "./chat.module.css";
 
 /** How often the header re-reads the title while a turn runs (the agent may set it mid-turn). */

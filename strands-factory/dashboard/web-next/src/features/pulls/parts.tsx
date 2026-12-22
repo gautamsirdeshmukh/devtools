@@ -9,7 +9,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -20,24 +19,12 @@ import { Markdown } from "../../components/Markdown";
 import { ALL } from "../../components/FilterChips";
 import { itemSessionLink, ROUTES } from "../../lib/links";
 import { relTimeAgo } from "../../lib/format";
+import { useIsPhone } from "../../lib/useIsPhone";
 import type { WorkProduct } from "../../types/workProduct";
 import { Button, EmptyState, Frog, IconButton, Menu, Segmented, StatusMark, type Status } from "../../ui";
 import { showToast } from "../../ui/Toast";
 import { errorText, hueFor, longTimeAgo, personKind, verdictLabel, verdictTone, type TagSpec, type Tone } from "./view";
 import classes from "./parts.module.css";
-
-const PHONE_QUERY = "(max-width: 767.98px)";
-
-function subscribePhone(onChange: () => void): () => void {
-  const mq = window.matchMedia(PHONE_QUERY);
-  mq.addEventListener("change", onChange);
-  return () => mq.removeEventListener("change", onChange);
-}
-
-/** True on phone-width screens (the same breakpoint as the shell's tab bar). */
-export function useIsPhone(): boolean {
-  return useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE_QUERY).matches, () => false);
-}
 
 /** The scrolling page column. `resetKey` scrolls back to the top when it changes (a new item). */
 export function GitHubPage({ children, resetKey }: { children: ReactNode; resetKey?: string }) {

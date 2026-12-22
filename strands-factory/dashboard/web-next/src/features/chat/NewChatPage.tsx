@@ -9,7 +9,7 @@ import { ROUTES } from "../../lib/links";
 import { useBack } from "../../lib/useBack";
 import { DEFAULT_PERSONALITY, Frog, IconButton, personality, type PersonalityId } from "../../ui";
 import { NewChatComposer } from "./NewChatComposer";
-import { useIsPhone } from "./useIsPhone";
+import { useIsPhone } from "../../lib/useIsPhone";
 import classes from "./newChat.module.css";
 
 export function NewChatPage() {

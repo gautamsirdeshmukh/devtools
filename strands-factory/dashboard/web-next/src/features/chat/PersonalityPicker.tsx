@@ -16,7 +16,7 @@ import {
 } from "react-aria-components";
 import { Frog, PERSONALITIES, personality, Sheet, type PersonalityId } from "../../ui";
 import { isPersonalityId } from "./personality";
-import { useIsPhone } from "./useIsPhone";
+import { useIsPhone } from "../../lib/useIsPhone";
 import classes from "./PersonalityPicker.module.css";
 
 const FOOT = "Changes the voice from your next message.";
