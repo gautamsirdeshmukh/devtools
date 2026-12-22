@@ -261,49 +261,77 @@
   color: var(--ui-text-2);
 }
 
-/* GitHub */
+/* GitHub: one card of sections (connection, where it searches, your login) split by quiet rules. */
 .stackGap {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
-.connectCard {
-  padding: 24px 26px 20px;
+.ghCard > * + * {
+  border-top: 1px solid var(--ui-line);
+}
+.connectBlock {
+  padding: 22px 22px 18px;
+}
+.subLine {
+  display: block;
+  margin-top: 2px;
+}
+.strong {
+  font-weight: 600;
+  color: var(--ui-text);
 }
 .quiet {
   margin: 0 4px;
   font-size: 12.5px;
   color: var(--ui-text-3);
 }
-
-/* Account's "Details": a quiet subheading over one card of rarely changed settings. */
-.details {
-  margin-top: 40px;
-}
-.detailsHead {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 0 4px 10px;
-  font: 600 11.5px/1.3 var(--ui-font);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ui-text-3);
-}
-.detailsHead::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--ui-line);
-}
 .blockHead {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
 }
 .blockHead > .rowText {
   flex: 1 1 260px;
+}
+.headTitle {
+  margin-right: auto;
+}
+.teamRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.teamFields {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.teamField {
+  width: 148px;
+}
+.teamField input {
+  width: 100%;
+  min-width: 0;
+}
+.scopeForm > .block {
+  gap: 10px;
+}
+.slash {
+  font: 500 16px var(--ui-font);
+  color: var(--ui-text-3);
+}
+.scopeFoot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.scopeFoot > .hint {
+  margin-right: auto;
 }
 
 /* Forms */
@@ -322,11 +350,6 @@
 .grow {
   flex: 1 1 240px;
   min-width: 0;
-}
-.pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
 }
 .formFoot {
   display: flex;
@@ -359,10 +382,6 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-.label {
-  font: 600 13px var(--ui-font);
-  color: var(--ui-text-2);
 }
 .tagBox {
   display: flex;
@@ -540,14 +559,22 @@
   .stack > :first-child:not(.rowText) ~ .rowEnd {
     padding-left: 50px;
   }
-  .connectCard {
+  .connectBlock {
     padding: 18px 16px 16px;
+  }
+  .teamRow {
+    flex-wrap: wrap;
+  }
+  .teamFields {
+    flex: 1 1 100%;
+  }
+  .teamField {
+    flex: 1;
+    width: auto;
+    min-width: 0;
   }
   .grow {
     flex: 1 1 100%;
-  }
-  .pair {
-    grid-template-columns: 1fr;
   }
   /* The shared fields already do this; the tag input is a bare input. */
   .tagInput {
