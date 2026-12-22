@@ -1,12 +1,10 @@
 /* Tool views (registry.ts / views.tsx). The detail frame, labels and plain <pre> blocks come from
    AgentChat.module.css; this file is the code block (gutter, +/- tints) and the path row. Diff tints
-   are the same values as the PR diff (features/pulls/Pull.module.css). */
+   are the status tokens, mixed like the PR diff's (features/pulls/Pull.module.css). */
 
 .code {
-  --tool-add-bg: rgba(0, 176, 77, 0.12);
-  --tool-del-bg: rgba(220, 38, 38, 0.1);
-  --tool-add-fg: #0a5d2a;
-  --tool-del-fg: #9f1d1d;
+  --tool-add-bg: var(--ui-done-bg);
+  --tool-del-bg: var(--ui-failed-bg);
   margin: 0;
   padding: 6px 0;
   max-height: 280px;
@@ -20,10 +18,8 @@
   color: var(--ui-text);
 }
 [data-color-scheme="dark"] .code {
-  --tool-add-bg: rgba(19, 226, 113, 0.1);
-  --tool-del-bg: rgba(248, 81, 73, 0.12);
-  --tool-add-fg: #7ee787;
-  --tool-del-fg: #ffa198;
+  --tool-add-bg: color-mix(in oklab, var(--ui-done-bg) 72%, var(--ui-surface));
+  --tool-del-bg: color-mix(in oklab, var(--ui-failed-bg) 72%, var(--ui-surface));
 }
 .line {
   display: flex;
@@ -50,10 +46,10 @@
   user-select: none;
 }
 .add .mark {
-  color: var(--tool-add-fg);
+  color: var(--ui-done);
 }
 .del .mark {
-  color: var(--tool-del-fg);
+  color: var(--ui-failed);
 }
 .text {
   flex: 1 1 auto;
