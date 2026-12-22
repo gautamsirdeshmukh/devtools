@@ -1,74 +1,62 @@
-/* The Overview's filter chips and the rows of one reason (see ReasonChips.tsx, ReasonList.tsx). */
+/* The Overview's filter heading and the rows of one reason (see FilterHeading.tsx, ReasonList.tsx). */
 
-/* Chips: one row; sideways scroll with a fade at the edge that has more */
-.rail {
-  position: relative;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-  padding: 3px;
-  margin: -3px -3px 23px;
-}
-.rail::-webkit-scrollbar {
-  display: none;
-}
-.rail[data-fade="end"] {
-  mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
-}
-.rail[data-fade="start"] {
-  mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent);
-}
-.rail[data-fade="both"] {
-  mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent);
-}
-.chips {
+/* Heading: the current filter is the section title; with filters it opens the filter menu */
+.heading {
   display: flex;
-  gap: 6px;
-  width: max-content;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font: 700 20px/1.3 var(--ui-font);
+  letter-spacing: -0.01em;
+  color: var(--ui-text);
 }
-.chip {
-  flex: none;
+.headingButton {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 6px 13px;
+  gap: 8px;
+  min-height: 40px;
+  margin-left: -10px;
+  padding: 4px 8px 4px 10px;
   border: 0;
-  border-radius: 99px;
+  border-radius: 12px;
   background: transparent;
-  font: 600 13px/1.2 var(--ui-font);
-  color: var(--ui-text-2);
-  white-space: nowrap;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
   cursor: pointer;
+  outline: none;
   transition: background-color 120ms ease;
   -webkit-tap-highlight-color: transparent;
 }
-.chip[data-hovered] {
+.headingButton[data-hovered],
+.headingButton[data-pressed] {
   background: var(--ui-hover);
 }
-.chip[data-selected] {
-  padding-left: 10px;
-  background: var(--ui-tint-strong);
-  color: var(--ui-text);
-}
-.chip[data-focus-visible] {
+.headingButton[data-focus-visible] {
   outline: 2px solid var(--ui-brand);
   outline-offset: 1px;
 }
-.check {
-  flex: none;
-  color: var(--ui-brand-text);
-}
-.count {
-  font-size: 12px;
+.headingCount {
   font-weight: 600;
   color: var(--ui-text-3);
   font-variant-numeric: tabular-nums;
 }
-.chip[data-selected] .count {
-  color: var(--ui-text-2);
+.caret {
+  flex: none;
+  color: var(--ui-text-3);
+  transition: transform 140ms ease;
 }
-
+.headingButton[aria-expanded="true"] .caret {
+  transform: rotate(180deg);
+}
+.menuLabel {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.menuLabel .headingCount {
+  font-size: 13px;
+}
 /* Rows: the stretched title link opens the item; Ask Strandly sits above it */
 .item {
   position: relative;
@@ -213,33 +201,8 @@ li.item:hover .tag {
 }
 
 @media (max-width: 767.98px) {
-  /* The rail runs edge to edge, so chips scroll out from under the screen's edge. */
-  .rail {
-    margin: -3px -16px 19px;
-    padding: 3px 0;
-  }
-  .chips {
-    padding-inline: 16px;
-  }
-  .rail[data-fade="end"] {
-    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
-  }
-  .rail[data-fade="start"] {
-    mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
-  }
-  .rail[data-fade="both"] {
-    mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
-  }
-  .chip {
+  .headingButton {
     min-height: 44px;
-    padding: 10px 15px;
-    font-size: 14px;
-  }
-  .chip[data-selected] {
-    padding-left: 12px;
-  }
-  .count {
-    font-size: 13px;
   }
   .item {
     gap: 11px;

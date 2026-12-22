@@ -1,33 +1,33 @@
 /**
- * Overview, the portal's home: a greeting and one-line summary, a composer, filter chips, then what
- * needs you (each card with the buttons that handle it), what Strandly is working on, and what it
- * finished today. A reason chip swaps those for every open item with that reason (`?filter=`).
+ * Overview, the portal's home: a greeting and one-line summary, a composer, then what needs you
+ * (each card with the buttons that handle it), what Strandly is working on, and what it finished
+ * today. The Needs-you heading is a filter menu: a reason swaps all three for every open item with
+ * that reason (`?filter=`).
  */
 import { useId, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { IconAlertCircle, IconBrandGithub } from "@tabler/icons-react";
-import { useDataSource } from "../../api/ApiContext";
 import { useUser } from "../../auth/auth";
+import { useAuth } from "../../auth/AuthContext";
 import { settingsPath } from "../settings/sections";
-import { Button, Count, Frog } from "../../ui";
+import { Button, Frog } from "../../ui";
 import { ActivityList, ActivitySkeleton } from "./ActivityList";
-import { bucketSearchUrl, filterRows, parseFilter, REASON_META, type Filter, type Reason } from "./buckets";
+import { bucketSearchUrl, filterLabel, filterRows, parseFilter, type Filter, type Reason } from "./buckets";
 import { Composer } from "./Composer";
-import { firstName, greeting, summarySentence } from "./data";
+import { FilterHeading } from "./FilterHeading";
+import { firstName, greeting, nameFromEmail, summarySentence } from "./data";
 import { NeedCard, NeedCardSkeleton } from "./NeedCard";
-import { ReasonChips } from "./ReasonChips";
 import { ReasonList, ReasonSkeleton } from "./ReasonList";
 import { useBuckets, type BucketsModel } from "./useBuckets";
 import { useOverview, type GitHubState } from "./useOverview";
 import classes from "./Overview.module.css";
 
-function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
     <section className={classes.section} aria-labelledby={id}>
       <h2 id={id} className={classes.sectionTitle}>
         {title}
-        {count ? <Count n={count} label={`${count} ${count === 1 ? "item" : "items"}`} /> : null}
       </h2>
       {children}
     </section>
@@ -61,11 +61,9 @@ function GitHubNote({ github, onRetry }: { github: GitHubState; onRetry: () => v
   return null;
 }
 
-function ReasonSection({ reason, buckets }: { reason: Reason; buckets: BucketsModel }) {
+function ReasonBody({ reason, buckets }: { reason: Reason; buckets: BucketsModel }) {
   const { state } = buckets;
-  return (
-    <section className={classes.section} aria-label={REASON_META[reason].filter}>
-      {state.status === "ready" ? (
+  return state.status === "ready" ? (
         <ReasonList
           reason={reason}
           rows={filterRows(state.rows, reason)}
@@ -73,12 +71,10 @@ function ReasonSection({ reason, buckets }: { reason: Reason; buckets: BucketsMo
           viewer={buckets.login}
           moreHref={bucketSearchUrl(reason, buckets.login ?? "", buckets.orgs)}
         />
-      ) : state.status === "error" ? (
-        <Problem onRetry={buckets.retry}>Couldn't load your issues and pull requests from GitHub.</Problem>
-      ) : (
-        <ReasonSkeleton />
-      )}
-    </section>
+  ) : state.status === "error" ? (
+    <Problem onRetry={buckets.retry}>Couldn't load your issues and pull requests from GitHub.</Problem>
+  ) : (
+    <ReasonSkeleton />
   );
 }
 
@@ -91,12 +87,15 @@ export function OverviewPage() {
   const filters = buckets.state.status !== "no-token";
   const filter = filters ? parseFilter(params.get("filter")) : "all";
   const pick = (f: Filter) => setParams(f === "all" ? {} : { filter: f }, { replace: true });
-  const counts = buckets.state.status === "ready" ? { all: buckets.state.rows.length, ...buckets.state.counts } : null;
-  // The demo identity is not a person to greet.
-  const name = useDataSource() === "mock" ? null : firstName(user);
+  const { identity } = useAuth();
+  const name = firstName(user) ?? nameFromEmail(identity?.email);
   const date = new Date(o.now);
   const loadingNeeds = !o.ready || o.github.status === "loading";
   const failed = !o.ready && !!o.sessionsError;
+  const counts: Partial<Record<Filter, number>> = {
+    ...(buckets.state.status === "ready" ? buckets.state.counts : {}),
+    ...(loadingNeeds || failed ? {} : { all: o.needs.length }),
+  };
 
   return (
     <div className={classes.page}>
@@ -114,13 +113,12 @@ export function OverviewPage() {
 
         <Composer login={o.login} />
 
-        {filters ? <ReasonChips value={filter} onChange={pick} counts={counts} /> : null}
-
-        {filter !== "all" ? (
-          <ReasonSection reason={filter} buckets={buckets} />
-        ) : (
-          <>
-            <Section title="Needs you" count={loadingNeeds ? 0 : o.needs.length}>
+        <section className={classes.section} aria-label={filterLabel(filter)}>
+          <FilterHeading value={filter} counts={counts} onChange={filters ? pick : undefined} />
+          {filter !== "all" ? (
+            <ReasonBody reason={filter} buckets={buckets} />
+          ) : (
+            <>
               {failed ? (
                 <Problem onRetry={o.retry}>Couldn't load what needs you.</Problem>
               ) : loadingNeeds ? (
@@ -143,8 +141,12 @@ export function OverviewPage() {
               )}
               {!failed && !loadingNeeds ? <GitHubNote github={o.github} onRetry={o.retry} /> : null}
               {!failed && o.ready && o.schedulesError ? <Problem onRetry={o.retry}>Couldn't check your schedules.</Problem> : null}
-            </Section>
+            </>
+          )}
+        </section>
 
+        {filter === "all" ? (
+          <>
             <Section title="Strandly is working on">
               {failed ? (
                 <p className={classes.quiet}>Couldn't load what Strandly is working on.</p>
@@ -169,7 +171,7 @@ export function OverviewPage() {
               )}
             </Section>
           </>
-        )}
+        ) : null}
       </div>
     </div>
   );
