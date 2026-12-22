@@ -79,7 +79,7 @@ def refusal(directory: PeopleDirectory | None, people: Sequence[str]) -> str | N
             return "the people directory could not be read to check the Slack DM recipients; try again"
         problem = _unreachable(person)
         if problem:
-            return f"{person_id!r} {problem}"
+            return f"Slack DM recipient {person_id!r} {problem}"
     return None
 
 

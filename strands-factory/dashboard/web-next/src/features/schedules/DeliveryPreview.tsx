@@ -25,7 +25,6 @@ function Body({ text }: { text: string | null }) {
 }
 
 /** Link-looking words in the footer: the preview is a picture, so they do nothing here. */
-const Fake = ({ children }: { children: string }) => <span className={classes.dmLink}>{children}</span>;
 
 export function DeliveryPreview({
   kind,
@@ -51,14 +50,7 @@ export function DeliveryPreview({
           <span>commented{time ? ` · ${time}` : ""}</span>
         </div>
         <div className={classes.ghBody}>
-          <div className={classes.dmTitle}>{name}</div>
           <Body text={body} />
-          <div className={classes.dmFoot}>
-            <IconClock size={13} stroke={1.8} aria-hidden />
-            <span>
-              Scheduled by {by} in Strandly · <Fake>Open the run</Fake>
-            </span>
-          </div>
         </div>
       </div>
     );
@@ -79,7 +71,7 @@ export function DeliveryPreview({
         <div className={classes.dmFoot}>
           <IconClock size={13} stroke={1.8} aria-hidden />
           <span>
-            Scheduled by {by} · <Fake>Open the run</Fake> · <Fake>Stop these messages</Fake>
+            Scheduled by {by}
           </span>
         </div>
       </div>
