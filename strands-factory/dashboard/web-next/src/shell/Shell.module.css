@@ -167,8 +167,14 @@
   cursor: pointer;
   padding: 4px 0;
 }
-.gear {
+.footActions {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.gear {
   color: var(--ui-text-3);
   display: grid;
   place-items: center;
@@ -178,6 +184,7 @@
 }
 .gear:hover {
   background: var(--ui-hover);
+  color: var(--ui-text);
 }
 
 /* Main */
