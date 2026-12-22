@@ -18,6 +18,7 @@ SESSION_STORE_AGENT_ID = "default"
 SESSION_STORE_LATEST_SNAPSHOT = "snapshot_latest.json"
 SESSION_STORE_ACTOR_MARKER = "memory-actor.json"
 SESSION_STORE_TRANSCRIPT_DIR = "transcript"
+SESSION_STORE_ARTIFACT_DIR = "artifact"
 SESSION_ID_MAX_LEN = 100
 _DIGEST_LEN = 16
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -139,6 +140,24 @@ def transcript_payload_key(session_id: str, seq: str) -> str:
     return f"{SESSION_STORE_CONTEXT_PREFIX}/{sid}/{SESSION_STORE_TRANSCRIPT_DIR}/{seq}.json"
 
 
+def _artifact_dir(session_id: str) -> str:
+    sid = store_session_id(session_id)
+    return f"{SESSION_STORE_SESSION_PREFIX}/{sid}/{SESSION_STORE_ARTIFACT_DIR}"
+
+
+def artifact_manifest_key(session_id: str) -> str:
+    """The session's artifact manifest: every stored version's metadata, newest first.
+
+    Under the session's own store prefix, so artifacts share the session's retention and grants.
+    """
+    return f"{_artifact_dir(session_id)}/manifest.json"
+
+
+def artifact_version_key(session_id: str, version: int) -> str:
+    """The HTML of one version of the session's artifact."""
+    return f"{_artifact_dir(session_id)}/v{version}.html"
+
+
 def snapshot_messages(raw: bytes) -> list[Any]:
     """Decode the managed history, retaining positions (including malformed entries).
 
@@ -178,3 +197,48 @@ def clean_session_title(raw: Any, *, truncate: bool = False) -> str:
             raise ValueError(f"title must be at most {SESSION_TITLE_MAX_LEN} characters")
         text = text[: SESSION_TITLE_MAX_LEN - 1].rstrip() + "\u2026"
     return text
+
+
+# A task artifact's buttons are data the portal draws outside the artifact: each one only sends
+# its ``message`` to the artifact's own session. Shared by the writer (the agent's tool, strict)
+# and the dashboard reader (which drops a malformed list).
+ARTIFACT_MAX_ACTIONS = 4
+ARTIFACT_ACTION_LABEL_MAX_LEN = 40
+ARTIFACT_ACTION_MESSAGE_MAX_LEN = 500
+_ARTIFACT_ACTION_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+
+
+def artifact_actions(raw: Any) -> list[dict[str, str]]:
+    """Validate an artifact's ``actions``: at most four ``{id, label, message}`` of short strings.
+
+    ``None`` is no actions. Raises ``ValueError`` naming the first problem.
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("actions must be a list")
+    if len(raw) > ARTIFACT_MAX_ACTIONS:
+        raise ValueError(f"at most {ARTIFACT_MAX_ACTIONS} actions")
+    actions: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != {"id", "label", "message"}:
+            raise ValueError("each action is exactly {id, label, message}")
+        action_id, label, message = item["id"], item["label"], item["message"]
+        if not isinstance(action_id, str) or not _ARTIFACT_ACTION_ID.match(action_id):
+            raise ValueError("action id must be 1-40 lowercase letters, digits, '-' or '_'")
+        if any(a["id"] == action_id for a in actions):
+            raise ValueError(f"duplicate action id {action_id!r}")
+        try:
+            label = clean_session_title(label)
+        except TypeError as exc:
+            raise ValueError("action label must be a string") from exc
+        if not label or len(label) > ARTIFACT_ACTION_LABEL_MAX_LEN:
+            raise ValueError(f"action label must be 1-{ARTIFACT_ACTION_LABEL_MAX_LEN} characters")
+        if not isinstance(message, str) or not message.strip():
+            raise ValueError("action message must be a non-empty string")
+        if len(message) > ARTIFACT_ACTION_MESSAGE_MAX_LEN:
+            raise ValueError(
+                f"action message must be at most {ARTIFACT_ACTION_MESSAGE_MAX_LEN} characters"
+            )
+        actions.append({"id": action_id, "label": label, "message": message.strip()})
+    return actions
