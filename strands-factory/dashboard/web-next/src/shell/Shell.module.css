@@ -1,4 +1,6 @@
 .app {
+  /* The chat list's two-line rows need more room than the token's default. */
+  --ui-sidebar-w: 288px;
   display: grid;
   grid-template-columns: var(--ui-sidebar-w) 1fr;
   height: 100dvh;
@@ -111,57 +113,35 @@
   background: var(--ui-tint-strong);
   color: var(--ui-text);
 }
-.sectionHead {
-  align-self: flex-start;
-  font-size: 11.5px;
-  font-weight: 650;
-  color: var(--ui-text-3);
-  margin: 12px 0 0;
-  padding: 6px 10px;
-  border-radius: 6px;
-  text-decoration: none;
+/* Chats: the grouping picker, then the grouped list, which scrolls on its own */
+.chats {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-top: 14px;
 }
-.sectionHead:hover {
-  color: var(--ui-text-2);
-  text-decoration: none;
-}
-.recent.allChats {
-  color: var(--ui-text-3);
-  font-weight: 600;
-}
-.recent.allChats:hover {
-  color: var(--ui-text-2);
-}
-.allChats svg {
+.picker {
   flex: none;
-  margin-left: auto;
+  margin: 0 0 6px;
 }
-.recents {
+.picker > button {
+  font-size: 12.5px;
+  padding: 5px 8px;
+}
+.chatScroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* Room for the rows' focus rings and the list's last row above the footer line. */
+  margin: 0 -4px;
+  padding: 2px 4px 10px;
+  scrollbar-width: thin;
 }
-.recent {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-size: 13.5px;
-  color: var(--ui-text-2);
-  text-decoration: none;
-  white-space: nowrap;
-}
-.recent span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.recent:hover {
-  background: var(--ui-hover);
-  text-decoration: none;
-}
-.recent.on {
-  font-weight: 550;
+.noChats {
+  margin: 8px 10px;
+  font-size: 13px;
+  color: var(--ui-text-3);
 }
 .foot {
   display: flex;
