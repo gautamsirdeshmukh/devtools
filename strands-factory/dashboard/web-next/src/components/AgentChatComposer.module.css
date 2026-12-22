@@ -105,9 +105,10 @@
 .send[data-hovered] {
   background: color-mix(in oklab, var(--ui-brand-strong) 88%, black);
 }
+/* Disabled stays recognizably the send button: the brand color, dimmed. */
 .send[data-disabled] {
-  background: var(--ui-line-strong);
-  color: var(--ui-surface);
+  background: color-mix(in oklab, var(--ui-brand-strong) 45%, var(--ui-surface));
+  color: var(--ui-on-brand);
   cursor: default;
 }
 .icon[data-focus-visible],
@@ -147,10 +148,5 @@
   .send {
     width: 44px;
     height: 44px;
-  }
-  .send {
-    width: 40px;
-    height: 40px;
-    margin: 2px;
   }
 }

@@ -23,7 +23,7 @@ import {
   type Selection,
 } from "react-aria-components";
 import type { SessionRun } from "../api/types";
-import { useIsPhone } from "../features/chat/useIsPhone";
+import { useIsPhone } from "../lib/useIsPhone";
 import { Sheet } from "../ui";
 import { EFFORT_STOPS, MODEL_SUGGESTIONS, effortAtStop, effortStop, modelLabel, type ModelSelection } from "../lib/modelChoice";
 import classes from "./ModelPicker.module.css";

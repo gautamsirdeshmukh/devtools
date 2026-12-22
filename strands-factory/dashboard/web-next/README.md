@@ -241,7 +241,7 @@ CDK: `dataSource`, `apiBase`, Cognito fields) overrides the build-time env
 mock runs without it.
 
 In `mock`, `MockApi` (`src/api/mock.ts`, fixtures in `fixtures.ts`) serves a realistic day for the
-demo identity, **Sam Rivera** (`@example-maintainer`, `github/mock.ts`): their chats (one failed,
+demo identity, **Demo account** (`@example-maintainer`, `github/mock.ts`): their chats (one failed,
 one running, one done), the team's running work and today's finished work, a weekly schedule whose
 last run failed, Strandly's takes on the demo PRs, a 130-message paginated transcript for the
 sessions with work products, and a streamed canned reply to any chat message, so Overview, the
