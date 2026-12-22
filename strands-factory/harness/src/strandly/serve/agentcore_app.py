@@ -64,7 +64,7 @@ from strandly.ops.work_product import (
     WorkProductStore,
 )
 from strandly.otel_guard import cap_cloudwatch_log_batches
-from strandly.serve import lifetime, run_receipts
+from strandly.serve import lifetime, run_receipts, scheduled_delivery
 from strandly.serve.cache import session_key
 from strandly.serve.instance_init import InstanceInit, ReseedRandomnessMiddleware
 from strandly.serve.turn import cancel_session_background_tasks, run_turn
@@ -997,6 +997,23 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
         except Exception as e:  # noqa: BLE001 — telemetry only; never break a finished run
             logger.warning("terminal reaction %r failed for %s: %s", content, url, e)
 
+    async def _deliver_scheduled(payload: dict[str, Any], reply: str, task_id: str) -> None:
+        """Post a ``slack_dm`` job's final reply to its recipients (``serve/scheduled_delivery``).
+
+        Only the platform posts it, and only on a scheduled run; a failure never fails the run.
+        """
+        delivery = scheduled_delivery.delivery_of(payload)
+        if delivery is None:
+            return
+        session_id = str(payload.get("sessionId") or "")
+        try:
+            await asyncio.to_thread(
+                scheduled_delivery.deliver, config.slack, delivery, reply,
+                task_id=task_id, session_id=session_id,
+            )
+        except Exception:  # noqa: BLE001 — the run already completed; delivery is best-effort
+            logger.exception("scheduled delivery failed (task_id=%s)", task_id)
+
     async def _run(
         payload: dict[str, Any],
         run: _Run,
@@ -1238,6 +1255,7 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
             # A superseded trigger gets no terminal reaction: the run that replaced it reacts.
             if not cancelled:
                 await _terminal_reaction(payload, REACTION_COMPLETED)
+                await _deliver_scheduled(payload, last_turn or text, task_id)
         except Exception as e:  # noqa: BLE001 — record failure for the poll, don't crash the worker
             logger.exception("background run failed (task_id=%s)", task_id)
             # Terminal error onto the live channel (attached streams render it inline; the

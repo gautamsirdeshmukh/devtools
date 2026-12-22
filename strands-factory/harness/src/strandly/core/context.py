@@ -64,6 +64,11 @@ RUN_CONTEXT_STATE_KEY = "strandly.run_context"
 MESSAGE_TRIGGER_PREFIX = "message:"
 MESSAGE_HOPS_KEY = "messageHops"
 MESSAGE_BUDGET_KEY = "messageBudget"
+# The Slack users a ``slack_dm`` job's run posts its final reply to, set only by the scheduled
+# invoker from the people directory (``ops/schedules/recipients.py``). The runtime honors it only
+# with a ``scheduled:`` trigger source for the same job (``serve/scheduled_delivery.py``).
+SCHEDULED_DELIVERY_KEY = "scheduledDelivery"
+SCHEDULED_TRIGGER_PREFIX = "scheduled:"
 
 # Slack channel-id prefix for an IM (a 1:1 direct message). Channel ids are typed by their first
 # letter — ``D`` is a DM, ``C``/``G`` are (multi-person) channels and group DMs. This matters because

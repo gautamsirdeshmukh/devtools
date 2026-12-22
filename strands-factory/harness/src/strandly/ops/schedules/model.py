@@ -148,12 +148,14 @@ class Actor:
 
 @dataclass(frozen=True)
 class NotifyTarget:
-    """Where a run posts its result: a Slack channel (optionally a thread) or a GitHub thread."""
+    """Where a run's result goes: a Slack channel (optionally a thread), a GitHub thread, or
+    (``slack_dm``) a Slack DM to each of ``people``, people-directory ids the platform posts to."""
 
-    kind: str  # "slack" | "github"
+    kind: str  # "slack" | "github" | "slack_dm"
     channel: str | None = None
     thread_ts: str | None = None
     url: str | None = None
+    people: tuple[str, ...] = ()
 
     def instruction(self) -> str:
         if self.kind == "slack":
@@ -161,20 +163,27 @@ class NotifyTarget:
             if self.thread_ts:
                 where += f" (thread {self.thread_ts})"
             return f"When you are done, post your result to {where} using use_slack."
+        if self.kind == "slack_dm":
+            return "Your final reply is sent to the job's recipients as a Slack DM."
         return f"When you are done, post your result as a comment on {self.url} using use_github."
 
-    def to_item(self) -> dict[str, str]:
-        return {k: v for k, v in asdict(self).items() if v}
+    def to_item(self) -> dict[str, Any]:
+        item = {k: v for k, v in asdict(self).items() if v}
+        if self.people:
+            item["people"] = list(self.people)
+        return item
 
     @classmethod
     def from_item(cls, item: dict[str, Any] | None) -> NotifyTarget | None:
         if not item:
             return None
+        people = item.get("people")
         return cls(
             kind=str(item.get("kind", "")),
             channel=item.get("channel"),
             thread_ts=item.get("thread_ts"),
             url=item.get("url"),
+            people=tuple(str(p) for p in people) if isinstance(people, (list, tuple)) else (),
         )
 
 

@@ -5,7 +5,8 @@ change goes through ``ScheduleService`` as the caller from :func:`caller_actor`:
 subject through API Gateway; for a direct Lambda invoke, the person its ``X-Strandly-Person``
 names, else :data:`DIRECT_INVOKE_ACTOR`.
 
-    GET    /api/schedules                jobs (+ next runs), the skills and limits the form needs
+    GET    /api/schedules                jobs (+ next runs), the skills, limits and Slack DM
+                                         recipients the form needs
     POST   /api/schedules                create a job
     POST   /api/schedules/preview        validate a job spec: errors + the next 5 runs
     GET    /api/schedules/{id}           one job + its revisions (a deleted job: revisions only)
@@ -15,14 +16,17 @@ names, else :data:`DIRECT_INVOKE_ACTOR`.
     POST   /api/schedules/{id}/resume    resume (optional ``expires_at``)
     POST   /api/schedules/{id}/run       run now
     POST   /api/schedules/{id}/revert    restore revision ``rev``
+    POST   /api/schedules/{id}/unsubscribe  stop the job's Slack DMs to the caller's own person
     GET    /api/schedules/{id}/runs      past runs: run-ledger rows in the job's sessions
 
 A check job (``acts_as: "requester"``, with a ``check`` summary) can only be read or deleted, which
 cancels it; the trigger context its wake-ups replay is never returned.
 
 Errors are ``{"error": message, "code": invalid|forbidden|not_found|conflict|...}`` with a 4xx/5xx.
-A job's Slack ``notify`` can be kept or cleared here, never set, and is never a DM
-(``service.resolve_notify``).
+A job's Slack ``notify`` can be kept or cleared here, never set, and is never a DM channel
+(``service.resolve_notify``). A ``slack_dm`` notify names people-directory ids, each an enabled row
+with a Slack id when it is set; ``recipients`` lists the rows it may name, with no Slack id or other
+directory field, and ``you`` marks the caller's own (:func:`caller_person`).
 """
 
 from __future__ import annotations
@@ -41,7 +45,9 @@ from strandly.core.constants import RUN_LEDGER_GSI_NAME
 from strandly.ops import runtime_client
 from strandly.ops.people import (
     PEOPLE_TABLE_ENV,
+    DirectoryError,
     PeopleDirectory,
+    Person,
     direct_invoke_person,
     is_direct_invoke,
 )
@@ -104,7 +110,7 @@ _SPEC_FIELDS = frozenset(
         "enabled",
     }
 )
-_ACTIONS = frozenset({"pause", "resume", "run", "revert"})
+_ACTIONS = frozenset({"pause", "resume", "run", "revert", "unsubscribe"})
 
 
 class HttpError(Exception):
@@ -144,19 +150,60 @@ def caller_actor(event: Mapping[str, Any], people_dir: PeopleDirectory | None = 
         if person is None:
             return DIRECT_INVOKE_ACTOR
         return Actor(f"person:{person.person_id}", SURFACE_DASHBOARD, issuer=PERSON_ISSUER)
+    verified = _verified_subject(event)
+    if verified is None:
+        raise HttpError(401, "no authenticated caller", "unauthenticated")
+    subject, issuer = verified
+    return Actor(f"portal:{subject}", SURFACE_DASHBOARD, issuer=issuer)
+
+
+def _verified_subject(event: Mapping[str, Any]) -> tuple[str, str] | None:
+    """The access token's Cognito ``sub`` and issuer, when the authorizer verified one of ours."""
     claims = _claims(event)
     subject = claims.get("sub")
-    issuer = claims.get("iss")
     expected_issuer = os.environ.get(ENV_COGNITO_ISSUER)
     if (
         not expected_issuer
-        or issuer != expected_issuer
+        or claims.get("iss") != expected_issuer
         or claims.get("token_use") != "access"
         or not isinstance(subject, str)
         or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", subject)
     ):
-        raise HttpError(401, "no authenticated caller", "unauthenticated")
-    return Actor(f"portal:{subject}", SURFACE_DASHBOARD, issuer=expected_issuer)
+        return None
+    return subject, expected_issuer
+
+
+def caller_person(event: Mapping[str, Any], people_dir: PeopleDirectory | None) -> Person | None:
+    """The caller's own people-directory row, never one the request body names.
+
+    Through API Gateway it is the row bound (``by_cognito``) to the verified Cognito ``sub``, whatever
+    header the request sends. A direct invoke, which only an IAM-trusted principal can make, is the
+    enabled person its ``X-Strandly-Person`` names, as in :func:`caller_actor`.
+    """
+    if people_dir is None:
+        return None
+    if is_direct_invoke(event):
+        return direct_invoke_person(event, people_dir)
+    verified = _verified_subject(event)
+    return people_dir.find_by_cognito(verified[0]) if verified else None
+
+
+def recipients_json(event: Mapping[str, Any], people_dir: PeopleDirectory | None) -> list[dict[str, Any]]:
+    """Who a job may send Slack DMs to: enabled rows with a Slack id, by name; ``[]`` when the
+    directory cannot be read."""
+    try:
+        if people_dir is None:
+            raise DirectoryError("the people directory is not configured")
+        rows = people_dir.recipients()
+    except DirectoryError as e:
+        logger.warning("schedules-api: no Slack DM recipients offered: %s", e)
+        return []
+    me = caller_person(event, people_dir)
+    return [
+        {"person_id": p.person_id, "name": p.name or p.person_id,
+         "you": me is not None and p.person_id == me.person_id}
+        for p in rows
+    ]
 
 
 # --- past runs ---------------------------------------------------------------------------------
@@ -388,6 +435,7 @@ def route(
     actor_for: Callable[[Mapping[str, Any]], Actor],
     runs: RunsReader | None = None,
     skills: Callable[[], Any] = builtin_skill_names,
+    people: PeopleDirectory | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Answer one ``/api/schedules*`` request; pure apart from the injected service and readers."""
     segments = _segments(event)
@@ -398,7 +446,7 @@ def route(
         actor_for(event)
         if service is None:
             return 503, {"error": "scheduled jobs are not configured", "code": "unconfigured"}
-        return _dispatch(event, segments[2:], method, service, actor_for, runs, skills)
+        return _dispatch(event, segments[2:], method, service, actor_for, runs, skills, people)
     except HttpError as e:
         return e.status, {"error": e.message, "code": e.code}
     except ValidationError as e:
@@ -422,6 +470,7 @@ def _dispatch(
     actor_for: Callable[[Mapping[str, Any]], Actor],
     runs: RunsReader | None,
     skills: Callable[[], Any],
+    people: PeopleDirectory | None,
 ) -> tuple[int, dict[str, Any]]:
     if not rest:
         if method == "GET":
@@ -431,6 +480,7 @@ def _dispatch(
                 "skills": sorted(skills()),
                 "session_modes": list(SESSION_MODES),
                 "limits": _limits(),
+                "recipients": recipients_json(event, people),
                 "now": iso(service.now()),
             }
         if method == "POST":
@@ -493,9 +543,16 @@ def _dispatch(
         allowed.add("rev")
     if set(body) - allowed:
         raise HttpError(400, "unknown action fields", "bad_request")
-    expected = _int_param(body.get("expected_version"), "expected_version", required=action != "run")
+    expected = _int_param(
+        body.get("expected_version"), "expected_version", required=action not in ("run", "unsubscribe")
+    )
     if action == "pause":
         job = service.pause(job_id, actor, expected_version=expected)
+    elif action == "unsubscribe":
+        person = caller_person(event, people)
+        if person is None:
+            raise HttpError(400, "your sign-in is bound to no person in the people directory", "no_person")
+        job = service.unsubscribe(job_id, person.person_id, actor, expected_version=expected)
     elif action == "resume":
         job = service.resume(
             job_id, actor, expires_at=_opt_str(body, "expires_at"), expected_version=expected
@@ -536,13 +593,16 @@ def _preview(body: dict[str, Any], service: ScheduleService, actor: Actor) -> di
 # --- Lambda wiring -----------------------------------------------------------------------------
 
 
-def launch_within_budget(job: Job, config: Any, *, now: datetime, trigger_source: str) -> RunOutcome:
+def launch_within_budget(
+    job: Job, config: Any, *, now: datetime, trigger_source: str,
+    delivery: dispatch.ResolveDelivery | None = None,
+) -> RunOutcome:
     """``dispatch.launch`` with socket timeouts that fit the API's 29 s (see the constants)."""
     saved = (runtime_client.INVOKE_CONNECT_TIMEOUT_S, runtime_client.INVOKE_READ_TIMEOUT_S)
     runtime_client.INVOKE_CONNECT_TIMEOUT_S = RUN_NOW_CONNECT_TIMEOUT_S
     runtime_client.INVOKE_READ_TIMEOUT_S = RUN_NOW_READ_TIMEOUT_S
     try:
-        return dispatch.launch(job, config, now=now, trigger_source=trigger_source)
+        return dispatch.launch(job, config, now=now, trigger_source=trigger_source, delivery=delivery)
     finally:
         runtime_client.INVOKE_CONNECT_TIMEOUT_S, runtime_client.INVOKE_READ_TIMEOUT_S = saved
 
@@ -554,18 +614,17 @@ def _wiring() -> dict[str, Any]:
     if not _wired:
         import boto3
 
+        people_table = os.environ.get(PEOPLE_TABLE_ENV)
+        people_dir = PeopleDirectory(boto3.client("dynamodb"), people_table) if people_table else None
         settings = ScheduleSettings.from_env()
         _wired["service"] = (
-            ScheduleService.from_settings(settings, launcher=launch_within_budget)
+            ScheduleService.from_settings(settings, launcher=launch_within_budget, people=people_dir)
             if settings
             else None
         )
         ledger = os.environ.get(ENV_RUN_LEDGER_TABLE)
         _wired["runs"] = RunsReader(boto3.resource("dynamodb").Table(ledger)) if ledger else None
-        people_table = os.environ.get(PEOPLE_TABLE_ENV)
-        _wired["people"] = (
-            PeopleDirectory(boto3.client("dynamodb"), people_table) if people_table else None
-        )
+        _wired["people"] = people_dir
     return _wired
 
 
@@ -585,6 +644,7 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
             service=wired["service"],
             actor_for=lambda e: caller_actor(e, wired.get("people")),
             runs=wired["runs"],
+            people=wired.get("people"),
         )
     except Exception:  # noqa: BLE001 — an unexpected failure is a 500, logged with its trace
         logger.exception("schedules-api: %s %s failed", _method(event), "/".join(_segments(event)))

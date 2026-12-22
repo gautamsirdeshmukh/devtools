@@ -48,6 +48,13 @@ def test_a_message_without_a_session_starts_a_new_one(launches):
     assert call["triggerSource"] == f"message:{SENDER}" and call["messageHops"] == 1 and call["messageBudget"] == 2
 
 
+def test_a_message_never_carries_a_scheduled_delivery_to_the_runtime(launches):
+    _message(session_id="sched-digest-20300101", name="", triggerSource="scheduled:digest",
+             scheduledDelivery={"slackUsers": ["U0VICTIM"], "jobId": "digest"})
+    (call,) = launches
+    assert "scheduledDelivery" not in call and call["triggerSource"] == f"message:{SENDER}"
+
+
 def test_every_new_session_is_its_own(launches):
     _message()
     _message()

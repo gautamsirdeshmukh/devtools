@@ -11,13 +11,14 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from strandly.core.config import AWS_REGION, RUNTIME_ARN, Config
-from strandly.core.context import SLACK_CHANNEL_KEY, SLACK_THREAD_KEY
+from strandly.core.context import SCHEDULED_DELIVERY_KEY, SLACK_CHANNEL_KEY, SLACK_THREAD_KEY
+from strandly.ops.schedules import recipients
 from strandly.ops.schedules.model import Job
 
 logger = logging.getLogger(__name__)
@@ -83,16 +84,35 @@ def notify_context(job: Job, config: Config | None = None) -> dict[str, str]:
     return keys
 
 
-def launch(job: Job, config: Config, *, now: datetime, trigger_source: str) -> RunOutcome:
-    """Send the job's prompt to its session. Never raises; failures come back as ``error``."""
+#: Resolves a ``slack_dm`` job's recipients when its run starts (``ScheduleService.delivery``).
+ResolveDelivery = Callable[[], recipients.Delivery | None]
+
+
+def launch(
+    job: Job, config: Config, *, now: datetime, trigger_source: str,
+    delivery: ResolveDelivery | None = None,
+) -> RunOutcome:
+    """Send the job's prompt to its session. Never raises; failures come back as ``error``.
+
+    A ``slack_dm`` job's run gets no Slack channel keys: ``delivery`` names the recipients the
+    directory still admits, and the payload's ``scheduledDelivery`` carries their Slack user ids
+    for the runtime to post the final reply to. With none, the result stays in the run's session.
+    """
     session_id = job.session_id(now)
     if not schedules_enabled():
         return RunOutcome(DISABLED, session_id, detail="Scheduled jobs are globally disabled.")
     notify = notify_context(job, config)
-    extra = {"queueStrategy": "reject", "triggerSource": trigger_source, **notify}
+    extra: dict[str, Any] = {"queueStrategy": "reject", "triggerSource": trigger_source, **notify}
     prompt = job.run_prompt()
     home = config.slack_home_channel
-    if home and notify.get(SLACK_CHANNEL_KEY) == home and not notify.get(SLACK_THREAD_KEY):
+    if job.notify is not None and job.notify.kind == recipients.KIND:
+        prompt = job.with_changes(notify=None).run_prompt()
+        resolved = delivery() if delivery is not None else None
+        if resolved is not None:
+            prompt += resolved.instruction()
+            extra[SCHEDULED_DELIVERY_KEY] = resolved.payload()
+            logger.info("scheduled: job %r delivers to %d recipient(s)", job.id, len(resolved.recipients))
+    elif home and notify.get(SLACK_CHANNEL_KEY) == home and not notify.get(SLACK_THREAD_KEY):
         # A home-channel result is a notification: a title plus details in its thread.
         prompt = job.with_changes(notify=None).run_prompt() + HOME_NOTIFY_INSTRUCTION
     elif job.notify is not None and job.notify.kind == "slack" and not notify:
@@ -167,8 +187,10 @@ def remote_launcher(lambda_client: Any, function_arn: str) -> Any:
     """A ``ScheduleService`` launcher that asks the invoker Lambda to launch the job (its
     ``{"launch": {"job_id": ...}}`` event), for callers that may not invoke the runtime."""
 
-    def launch_via_invoker(job: Job, config: Any, *, now: datetime, trigger_source: str) -> RunOutcome:
-        del config, trigger_source  # the invoker reads the job and names the trigger itself
+    def launch_via_invoker(
+        job: Job, config: Any, *, now: datetime, trigger_source: str, delivery: Any = None,
+    ) -> RunOutcome:
+        del config, trigger_source, delivery  # the invoker reads the job and resolves the rest
         out = invoke_invoker(
             lambda_client, function_arn, {"launch": {"job_id": job.id}}, job.session_id(now),
             label=f"launch of job {job.id!r}",

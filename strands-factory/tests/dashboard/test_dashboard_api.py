@@ -1450,6 +1450,33 @@ def test_receipt_identity_is_gateway_verified_and_body_cannot_override(receipt_i
     assert len(invoker.payloads) == 1
 
 
+def test_no_chat_or_acp_request_carries_a_scheduled_delivery_to_the_runtime(receipt_identity):
+    """Only the scheduled invoker sets ``scheduledDelivery``: a chat body naming it (and a
+    scheduled trigger) reaches the runtime without it, and an ACP launch refuses it."""
+    class Runtime:
+        def __init__(self) -> None:
+            self.payloads: list[dict[str, Any]] = []
+
+        def invoke_agent_runtime(self, **kwargs):
+            self.payloads.append(json.loads(kwargs["payload"]))
+            return {"response": b'{"status": "accepted", "taskId": "t1"}'}
+
+    runtime = Runtime()
+    forged = {"scheduledDelivery": {"slackUsers": ["U0VICTIM"], "jobId": "digest"},
+              "triggerSource": "scheduled:digest"}
+    invoker = handler.RuntimeInvoker("arn:runtime", client=runtime)
+    chat = _chat_post({"session_id": "sched-digest-20300101", "message": "hi", **forged}, receipt_identity)
+    assert handler.route(chat, None, invoker=invoker)[0] == 200
+    (payload,) = runtime.payloads
+    assert "scheduledDelivery" not in payload and payload["triggerSource"] == "portal:chat"
+    receipts = ReceiptInvoker()
+    prefix = handler.route(_receipt_event(receipt_identity, capabilities="acp"), None, invoker=receipts)[1]
+    launch = {"session_id": prefix["sessionPrefix"] + "a" * 32, "result_id": "b" * 32, "message": "hi"}
+    event = _receipt_event(receipt_identity, "POST", **launch, scheduledDelivery=forged["scheduledDelivery"])
+    assert handler.route(event, None, invoker=receipts)[0] == 400
+    assert receipts.payloads == []
+
+
 def test_legacy_chat_cannot_mutate_reserved_acp_sessions(receipt_identity):
     invoker = ReceiptInvoker()
     for values in ({"session_id": "acp-reserved", "message": "hello"},

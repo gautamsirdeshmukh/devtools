@@ -60,7 +60,7 @@ A GitHub item's session id is `gh-<owner>-<repo>-<h8>-<kind>-<number>`, lowercas
 | Long-term memory (team facts and preferences, personal facts per person, shared between their Slack DMs and the portal) | AgentCore Memory namespaces per actor | Fails open |
 | Session summaries, read by session search | AgentCore Memory, `/summaries/<actor>/<session>` | Fails open: search falls back to keywords over recent runs |
 | Run ledger, work products, dedup, mention log | DynamoDB | Ledger writes alarm on failure |
-| People directory | DynamoDB, read only by the ingresses | Fails closed |
+| People directory | DynamoDB, read only by the ingresses, the schedules API and the scheduled invoker | Fails closed |
 | Schedules and revisions | DynamoDB, plus one EventBridge schedule per job | The table wins at fire time. Every job belongs to the team, and a run can schedule more work ([Schedule work](using-strands-factory.md#schedule-work)) |
 | Check jobs | The schedules table (a job with a `check`), plus its own EventBridge schedule | A firing runs the check in the check runner; a wake-up resumes the arming conversation as its requester and waits while it is busy ([Wait for something](using-strands-factory.md#wait-for-something)). The retired watcher's table is kept only to convert its watches |
 
@@ -70,7 +70,7 @@ The snapshot holds what the context manager kept: old turns are summarized, and 
 
 Strands Factory reduces privilege at each hop. It does not make prompt injection impossible. Review who can invoke a deployment and which repositories it may write to before you give it a write token.
 
-- **Who may call** is decided outside the agent. The ingress Lambdas, the dashboard API among them, hold the only read grant on the people directory (`dynamodb:Query` on its indexes), and the table's name is not in the agent's config. The dashboard API uses it only to find the caller's person ([Portal and CLI users](security.md#portal-and-cli-users)). Nothing the model runs can read or edit the allow-lists.
+- **Who may call** is decided outside the agent. The ingress Lambdas, the dashboard API among them, the schedules API and the scheduled invoker hold the only read grants on the people directory, and the table's name is not in the agent's config. The dashboard API uses it only to find the caller's person ([Portal and CLI users](security.md#portal-and-cli-users)); the schedules API and the invoker also read the rows a Slack DM job names ([Schedule work](using-strands-factory.md#schedule-work)). Nothing the model runs can read or edit the allow-lists.
 - **Where it may write** is the managed repositories list, enforced per call in `use_github`: a REST write by its path, a GraphQL write only through a listed mutation whose target resolves to a managed repository, and an unresolved target is refused. Every write is attributed to the bot account. A fork of a managed repository lands only in the bot account.
 - **What runs commands** is the sandbox, whose role has no secret, session, ledger, or memory permissions and no copy of the agent's GitHub token.
 - **What it can tell Slack** is limited to the thread that started the run.

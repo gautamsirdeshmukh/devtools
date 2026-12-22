@@ -3,7 +3,8 @@
 One DynamoDB row per person with any of GitHub login (stored lowercase), Slack user id, name and
 role, so an ingress authorizes and introduces a caller in one lookup. A row may also be bound to one
 portal user (its Cognito ``sub``), which is how the dashboard API knows who a signed-in caller is.
-The agent runtime has no grant on the table; the ingress Lambdas read it and operators write it.
+The agent runtime has no grant on the table; the ingress, dashboard and scheduled-invoker Lambdas
+read it and operators write it.
 Authorization is fail-closed: no table, an error, a malformed row or an ambiguous identity all mean
 "unknown". It is the access list: Slack admits only enabled rows (plus allow-listed channels), and
 GitHub also admits allowed-org members. Lookups are cached per container for a short TTL, hits and
@@ -58,6 +59,11 @@ _COGNITO_SUB_RE = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
 # (kind, key) -> (expires_at, person-or-None)
 _CACHE: dict[tuple[str, str], tuple[float, Person | None]] = {}
+
+
+def is_person_id(value: object) -> bool:
+    """Whether ``value`` is shaped like a ``person_id`` slug."""
+    return isinstance(value, str) and bool(_PERSON_ID_RE.match(value))
 
 
 def _one_line(value: Any, limit: int = MAX_FIELD_CHARS) -> str:
@@ -157,6 +163,10 @@ def person_to_item(person: Person, *, now: datetime | None = None) -> dict[str, 
     return item
 
 
+class DirectoryError(RuntimeError):
+    """The directory could not answer (it is off, or a read failed): never an absence."""
+
+
 class PeopleDirectory:
     """Read side: resolve a GitHub login or Slack user id to a :class:`Person`, fail-closed.
 
@@ -190,6 +200,42 @@ class PeopleDirectory:
         if not isinstance(sub, str) or not _COGNITO_SUB_RE.match(sub.strip()):
             return None
         return self._lookup("cognito", PEOPLE_COGNITO_GSI_NAME, "cognito_sub", sub.strip())
+
+    def get(self, person_id: str) -> Person | None:
+        """The row ``person_id`` names (one uncached, consistent GetItem), or ``None`` without one.
+
+        Raises:
+            DirectoryError: The directory is off or the read failed.
+        """
+        if not self.enabled:
+            raise DirectoryError("the people directory is not configured")
+        if not is_person_id(person_id):
+            return None
+        try:
+            resp = self._client.get_item(  # type: ignore[union-attr]  # enabled ⇒ client is set
+                TableName=self._table, Key={"person_id": {"S": person_id}}, ConsistentRead=True
+            )
+        except Exception as e:  # noqa: BLE001 — re-raised: a failed read is no absence
+            raise DirectoryError(f"reading person {person_id} failed: {type(e).__name__}") from e
+        item = resp.get("Item")
+        return person_from_item(item) if isinstance(item, dict) else None
+
+    def recipients(self) -> list[Person]:
+        """Every enabled row with a Slack id, by name (one Scan): who a job may send DMs to.
+
+        Raises:
+            DirectoryError: The directory is off or the read failed.
+        """
+        if not self.enabled:
+            raise DirectoryError("the people directory is not configured")
+        try:
+            rows = list_people(self._client, str(self._table))
+        except Exception as e:  # noqa: BLE001 — re-raised: a failed read is no absence
+            raise DirectoryError(f"listing people failed: {type(e).__name__}") from e
+        return sorted(
+            (p for p in rows if p.enabled and p.slack_user_id),
+            key=lambda p: ((p.name or p.person_id).lower(), p.person_id),
+        )
 
     def slack_id_unclaimed(self, user_id: str) -> bool:
         """True only if the directory is off or confirms no row claims Slack ``user_id``.

@@ -47,13 +47,14 @@ dashboard/
 | `GET /api/sessions/search?q=&limit=` | portal, MCP | Past sessions matching `q` (1 to 500 characters, else a 400): AgentCore Memory session summaries by meaning, then a keyword match over recent runs. Returns `{sessions: [{session_id, title, last_activity, snippet}]}` |
 | `PATCH /api/sessions/{id}` | portal | `{"title": string \| null}`: rename the session; empty or `null` clears the title |
 | `GET /api/workproducts?session_id=&kind=` | portal | The work products a session produced |
-| `GET /api/schedules` | portal | Scheduled jobs with their next runs, plus the skills, session modes and limits the form needs |
+| `GET /api/schedules` | portal | Scheduled jobs with their next runs, plus the skills, session modes, limits and Slack DM `recipients` (`person_id`, `name`, `you`) the form needs |
 | `POST /api/schedules` | portal | Create a job |
 | `POST /api/schedules/preview` | portal | Validate a job spec: the errors a save would raise, else the next 5 runs |
 | `GET /api/schedules/{id}` | portal | One job and its revisions (a deleted job: its revisions, `job: null`) |
 | `PUT /api/schedules/{id}` | portal | Edit fields (`expected_version` required) |
 | `DELETE /api/schedules/{id}` | portal | Delete the job and its schedule (revisions stay) |
 | `POST /api/schedules/{id}/pause` · `/resume` · `/run` · `/revert` | portal | Pause, resume, run now, restore revision `rev` |
+| `POST /api/schedules/{id}/unsubscribe` | portal | Remove the caller's own person from the job's Slack DM recipients (`expected_version` optional) |
 | `GET /api/schedules/{id}/runs?days=&limit=` | portal | Past runs: the run-ledger rows of the job's sessions |
 
 Any other path returns 404.
@@ -131,8 +132,8 @@ runtime ARN, since the schedules table and jobs group live in the Scheduler stac
 - **Edit preview.** Send `id` when editing. Validation uses the existing status and rate phase.
   Editing a completed once job does not rearm it: save a future time, then explicitly resume it.
 - **Errors** are `{"error", "code"}`: `400 invalid` (the service's validation message), `400
-  bad_request` (malformed body, unknown fields), `403 forbidden`, `404 not_found`, `409 conflict`,
-  `503 unconfigured`.
+  bad_request` (malformed body, unknown fields), `400 no_person` (unsubscribe by a sign-in bound
+  to no person), `403 forbidden`, `404 not_found`, `409 conflict`, `503 unconfigured`.
 - **Global kill switch.** The CDK `schedules_enabled` context value is evaluated once and wired
   to both the Scheduler invoker and `SchedulesApiFn` as `STRANDLY_SCHEDULES_ENABLED`. Deploy both
   stacks with the same context to apply a global stop; changing one Lambda's environment alone

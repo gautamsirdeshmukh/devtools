@@ -329,6 +329,8 @@ def test_launch_without_a_session_is_per_run_and_carries_no_item():
         ({"prompt": "hi", "sessionId": "gh-x-y-bd3c9047-issue-1"}, "unsupported fields: sessionId"),
         ({"prompt": "hi", "githubActions": {}}, "unsupported fields"),
         ({"prompt": "hi", "mode": "post"}, "unsupported fields"),
+        ({"prompt": "hi", "scheduledDelivery": {"slackUsers": ["U0VICTIM"]}},
+         "unsupported fields: scheduledDelivery"),
     ],
 )
 def test_launch_rejects_anything_but_prompt_and_session(body, error):

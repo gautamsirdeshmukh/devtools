@@ -31,6 +31,8 @@ def test_resume_context_keeps_only_the_trigger_keys():
         "ackReactionsUrl": "https://api.github.com/x",
         "mode": "stream",
         "personName": "",
+        # A check armed in a Slack DM job's run never replays that run's delivery.
+        "scheduledDelivery": {"slackUsers": ["U0VICTIM"], "jobId": "digest"},
     }
     assert resume_context(event) == {TRIGGER_SOURCE_KEY: "slack:U1", SLACK_CHANNEL_KEY: "D1"}
     assert resume_context({"mode": "draft"}) == {"mode": "draft"}

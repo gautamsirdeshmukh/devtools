@@ -7,6 +7,9 @@ reconcile tick, ``{"launch": {"job_id"}}`` from the agent's ``run_now``, or ``{"
 runs a job at most once, so a redelivery never double-fires. The handler reports and never raises,
 so EventBridge does not redeliver.
 
+A ``slack_dm`` job's run reaches the Slack users its recipients' people-directory rows
+(``STRANDLY_PEOPLE_TABLE``) name at that moment (``ops/schedules/recipients.py``).
+
 A check job's fire runs its check in the check-runner Lambda (``STRANDLY_CHECK_RUNNER_ARN``), which
 gets only the check, its state, the sandbox git token and the managed owners in its event: the
 record, the schedules and the runtime stay here. The reconcile tick (and a cold start) also converts
@@ -23,6 +26,7 @@ from typing import Any
 
 from strandly.core.config import Config
 from strandly.ops.lambdas import configure_logging
+from strandly.ops.people import PEOPLE_TABLE_ENV, PeopleDirectory
 from strandly.ops.schedules import checks, dispatch, messages
 from strandly.ops.schedules.model import utcnow
 from strandly.ops.schedules.service import (
@@ -49,7 +53,16 @@ def _service() -> ScheduleService | None:
         return None
     runner = os.environ.get(ENV_CHECK_RUNNER_ARN)
     run_check = checks.remote_runner(_lambda_client(settings.region), runner) if runner else None
-    return ScheduleService.from_settings(settings, run_check=run_check)
+    return ScheduleService.from_settings(settings, run_check=run_check, people=_people(settings.region))
+
+
+def _people(region: str | None) -> PeopleDirectory | None:
+    table = os.environ.get(PEOPLE_TABLE_ENV)
+    if not table:
+        return None
+    import boto3
+
+    return PeopleDirectory(boto3.client("dynamodb", region_name=region), table)
 
 
 def _lambda_client(region: str | None) -> Any:
