@@ -1,11 +1,11 @@
 /**
- * The chat list's remembered choices, kept in the browser: how it groups, and which groups are
+ * The session list's remembered choices, kept in the browser: its filter, and which groups are
  * collapsed. The sidebar and the Chats page read the same values, so a choice in one shows in both.
  */
 import { useSyncExternalStore } from "react";
-import { isGrouping, type Grouping } from "./chatList";
+import { parseFilter, type SessionFilter } from "./chatList";
 
-const GROUPING_KEY = "strandly.chats.grouping";
+const FILTER_KEY = "strandly.sessions.filter";
 const COLLAPSED_KEY = "strandly.chats.collapsed";
 
 const listeners = new Set<() => void>();
@@ -26,10 +26,7 @@ function write(key: string, value: unknown): void {
   }
 }
 
-let grouping: Grouping = (() => {
-  const stored = read(GROUPING_KEY);
-  return isGrouping(stored) ? stored : "repos";
-})();
+let filter: SessionFilter = parseFilter(read(FILTER_KEY));
 
 let collapsed: ReadonlySet<string> = (() => {
   const stored = read(COLLAPSED_KEY);
@@ -45,10 +42,11 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function setGrouping(next: Grouping): void {
-  if (next === grouping) return;
-  grouping = next;
-  write(GROUPING_KEY, next);
+export function setFilter(change: Partial<SessionFilter>): void {
+  const next = { ...filter, ...change };
+  if (next.show === filter.show && next.source === filter.source) return;
+  filter = next;
+  write(FILTER_KEY, next);
   emit();
 }
 
@@ -63,11 +61,11 @@ export function updateCollapsed(collapse: Iterable<string>, expand: Iterable<str
   emit();
 }
 
-export function useGrouping(): Grouping {
+export function useFilter(): SessionFilter {
   return useSyncExternalStore(
     subscribe,
-    () => grouping,
-    () => grouping,
+    () => filter,
+    () => filter,
   );
 }
 

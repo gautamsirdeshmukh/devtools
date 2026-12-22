@@ -1,8 +1,8 @@
 /**
- * Your chats (the phone's Chats tab): search, then the same grouped list as the sidebar (by
- * repository, status or recency, each row with the personality's frog, a status line and a mark).
- * The search box filters every chat, searches past chats on the server, and turns a pasted GitHub
- * issue or PR link into a jump to that item's chat.
+ * Your sessions (the phone's Sessions tab): the sidebar's "Sessions" header and filter menu, search,
+ * then the same status groups (each row with the personality's frog, a status line and a mark).
+ * The search box filters every session, searches past chats on the server, and turns a pasted
+ * GitHub issue or PR link into a jump to that item's chat.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -14,11 +14,10 @@ import { relTime } from "../../lib/format";
 import { ROUTES, sessionLink } from "../../lib/links";
 import { kindLabel, type ParsedItem } from "../../lib/sessionId";
 import { useAsync } from "../../lib/useAsync";
-import { useIsPhone } from "../../lib/useIsPhone";
-import { groupChats, listedSessions } from "../../shell/chatList";
-import { useGrouping } from "../../shell/chatListPrefs";
+import { DEFAULT_FILTER, filteredSessions, groupChats, isDefaultFilter } from "../../shell/chatList";
+import { setFilter, useFilter } from "../../shell/chatListPrefs";
 import { useChatList } from "../../shell/ChatListData";
-import { ChatTree, GroupingPicker } from "../../shell/ChatTree";
+import { ChatTree, SessionsHeader } from "../../shell/ChatTree";
 import { Button, EmptyState, Frog, Spinner } from "../../ui";
 import { filterSessions, itemTargets, searchQuery, viewingFor } from "../strandly/filters";
 import type { SessionNavState } from "../strandly/navState";
@@ -91,17 +90,16 @@ function JumpRow({ item, onOpen }: { item: ParsedItem; onOpen: () => void }) {
 export function ChatsPage() {
   const api = useApi();
   const navigate = useNavigate();
-  const phone = useIsPhone();
-  const { sessions, error, facts, login, now, reload } = useChatList();
-  const grouping = useGrouping();
+  const { sessions, error, facts, login, reload } = useChatList();
+  const filter = useFilter();
   const [query, setQuery] = useState("");
 
-  // Typed text searches every chat, the team's too; otherwise the list is the sidebar's.
+  // Typed text searches every session, the team's too; otherwise the list is the sidebar's.
   const groups = useMemo(() => {
     if (!sessions) return [];
-    const shown = query.trim() ? filterSessions(sessions, "all", query, login) : listedSessions(sessions, login);
-    return groupChats(shown, grouping, facts, now);
-  }, [sessions, query, login, grouping, facts, now]);
+    const shown = query.trim() ? filterSessions(sessions, "all", query, login) : filteredSessions(sessions, filter, login);
+    return groupChats(shown, facts);
+  }, [sessions, query, login, filter, facts]);
 
   const targets = useMemo(() => itemTargets(query), [query]);
   const debounced = useDebounced(query, SEARCH_DEBOUNCE_MS);
@@ -116,10 +114,11 @@ export function ChatsPage() {
     <div className={classes.page}>
       <div className={classes.inner}>
         <header className={classes.header}>
-          <h1>Chats</h1>
-          <Button variant="primary" icon={<IconEdit size={16} stroke={1.8} />} onPress={() => navigate(ROUTES.chat)}>
-            New chat
-          </Button>
+          <SessionsHeader variant="page">
+            <Button variant="primary" icon={<IconEdit size={16} stroke={1.8} />} onPress={() => navigate(ROUTES.chat)}>
+              New chat
+            </Button>
+          </SessionsHeader>
         </header>
 
         <div className={classes.tools}>
@@ -142,9 +141,6 @@ export function ChatsPage() {
               <IconX size={15} stroke={2} />
             </AriaButton>
           </SearchField>
-          <span className={classes.scope}>
-            <GroupingPicker fullWidth={phone} />
-          </span>
         </div>
 
         {targets.length > 0 ? (
@@ -175,12 +171,21 @@ export function ChatsPage() {
         ) : groups.length === 0 ? (
           search ? null : query || targets.length ? (
             <div className={classes.quiet}>
-              {targets.length ? "No chat for that item yet. Open it above to start one." : "No chats match that search."}
+              {targets.length ? "No chat for that item yet. Open it above to start one." : "No sessions match that search."}
             </div>
+          ) : sessions.length && !isDefaultFilter(filter) ? (
+            <EmptyState
+              title="No sessions match this filter"
+              action={
+                <Button variant="secondary" onPress={() => setFilter(DEFAULT_FILTER)}>
+                  Show my sessions
+                </Button>
+              }
+            />
           ) : (
             <EmptyState
               icon={<Frog size={44} />}
-              title="No chats yet"
+              title="No sessions yet"
               action={
                 <Button variant="primary" onPress={() => navigate(ROUTES.chat)}>
                   New chat
@@ -191,9 +196,9 @@ export function ChatsPage() {
             </EmptyState>
           )
         ) : (
-          <section className={classes.section} aria-label="Your chats">
-            {search ? <h3 className={classes.sectionHead}>Your chats</h3> : null}
-            <ChatTree groups={groups} label="Chats" variant="page" />
+          <section className={classes.section} aria-label="Your sessions">
+            {search ? <h3 className={classes.sectionHead}>Your sessions</h3> : null}
+            <ChatTree groups={groups} label="Sessions" variant="page" />
           </section>
         )}
       </div>

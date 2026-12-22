@@ -121,14 +121,6 @@
   flex-direction: column;
   margin-top: 14px;
 }
-.picker {
-  flex: none;
-  margin: 0 0 6px;
-}
-.picker > button {
-  font-size: 12.5px;
-  padding: 5px 8px;
-}
 .chatScroll {
   flex: 1;
   min-height: 0;
@@ -141,7 +133,25 @@
 .noChats {
   margin: 8px 10px;
   font-size: 13px;
+  line-height: 1.45;
   color: var(--ui-text-3);
+}
+.resetFilter {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ui-brand-text);
+  cursor: pointer;
+}
+.resetFilter:hover {
+  text-decoration: underline;
+}
+.resetFilter:focus-visible {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 .foot {
   display: flex;

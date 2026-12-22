@@ -1,7 +1,7 @@
 /**
- * The app chrome: a sidebar on wide screens (New chat, Overview, GitHub, Schedules, your chats
- * grouped by repository, status or recency, then you, the sun/moon and Settings) and a bottom tab
- * bar on phones (Chats, Overview, GitHub, Schedules, Settings). A chat is full screen on a phone,
+ * The app chrome: a sidebar on wide screens (New chat, Overview, GitHub, Schedules, your sessions
+ * grouped by status, then you, the sun/moon and Settings) and a bottom tab bar on phones
+ * (Sessions, Overview, GitHub, Schedules, Settings). A chat is full screen on a phone,
  * so the tab bar hides there. Pages own their own scrolling, or sit in `ScrollPage`.
  */
 import { useMemo, type ReactNode } from "react";
@@ -14,10 +14,10 @@ import { useUser } from "../auth/auth";
 import { ROUTES } from "../lib/links";
 import { Count, Frog, Tip, Wordmark } from "../ui";
 import { ThemeToggle } from "../ui/ThemeToggle";
-import { groupChats, listedSessions } from "./chatList";
-import { useGrouping } from "./chatListPrefs";
+import { DEFAULT_FILTER, filteredSessions, groupChats, isDefaultFilter } from "./chatList";
+import { setFilter, useFilter } from "./chatListPrefs";
 import { ChatListProvider, useChatList } from "./ChatListData";
-import { ChatTree, GroupingPicker } from "./ChatTree";
+import { ChatTree, SessionsHeader } from "./ChatTree";
 import { useNeedsCount } from "./needsCount";
 import classes from "./Shell.module.css";
 
@@ -53,26 +53,32 @@ export function sectionOf(pathname: string): "overview" | "chat" | "chats" | "gi
   return null;
 }
 
-/** Your chats and the GitHub items', grouped as you chose; nothing until the list loads. */
+/** The sessions the filter keeps, grouped by status; nothing until the list loads. */
 function SidebarChats({ route }: { route: string }) {
-  const { sessions, facts, login, now } = useChatList();
-  const grouping = useGrouping();
+  const { sessions, facts, login } = useChatList();
+  const filter = useFilter();
   const groups = useMemo(
-    () => (sessions ? groupChats(listedSessions(sessions, login), grouping, facts, now) : []),
-    [sessions, login, grouping, facts, now],
+    () => (sessions ? groupChats(filteredSessions(sessions, filter, login), facts) : []),
+    [sessions, login, filter, facts],
   );
   if (!sessions) return <div className={classes.chats} />;
+  const filtered = !isDefaultFilter(filter);
   return (
     <div className={classes.chats}>
+      <SessionsHeader />
       {groups.length ? (
-        <>
-          <GroupingPicker fullWidth className={classes.picker} />
-          <div className={classes.chatScroll}>
-            <ChatTree groups={groups} label="Chats" selectedRoute={route} />
-          </div>
-        </>
+        <div className={classes.chatScroll}>
+          <ChatTree groups={groups} label="Sessions" selectedRoute={route} />
+        </div>
+      ) : filtered ? (
+        <p className={classes.noChats}>
+          No sessions match this filter.{" "}
+          <button type="button" className={classes.resetFilter} onClick={() => setFilter(DEFAULT_FILTER)}>
+            Show mine
+          </button>
+        </p>
       ) : (
-        <p className={classes.noChats}>Your chats show up here.</p>
+        <p className={classes.noChats}>Your sessions show up here.</p>
       )}
     </div>
   );
@@ -163,7 +169,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <nav className={classes.tabbar} aria-label="Primary">
           <NavLink to={ROUTES.chats} className={`${classes.tab} ${section === "chats" ? classes.on : ""}`}>
             <Frog size={22} />
-            <span>Chats</span>
+            <span>Sessions</span>
           </NavLink>
           <NavLink to={ROUTES.overview} className={`${classes.tab} ${section === "overview" ? classes.on : ""}`}>
             <IconHome size={22} stroke={1.7} />

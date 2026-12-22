@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionSummary } from "../api/types";
 import { itemToSessionId } from "../lib/sessionId";
-import { groupChats, listedSessions, rowStatus, type StatusFacts } from "./chatList";
+import { filteredSessions, groupChats, listedSessions, rowStatus, type SessionFilter, type StatusFacts } from "./chatList";
 
 const NOW = Date.parse("2026-12-21T15:00:00Z");
 const ago = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
@@ -32,21 +32,40 @@ describe("listedSessions", () => {
   });
 });
 
-describe("groupChats", () => {
-  const sessions = [
-    s("portal-sam-20261221-0123abcd", { last_activity: ago(1), last_status: "running" }),
-    s(PR, { last_activity: ago(30), last_status: "completed", target: "https://github.com/acme/widgets/pull/7" }),
-    s(itemToSessionId("acme/apps", "issue", 3), { last_activity: ago(200), last_status: "failed" }),
+describe("filteredSessions", () => {
+  const all = [
+    s("portal-sam-20261221-0123abcd"),
+    s("portal-dana-20261221-0123abcd"),
+    s(PR),
+    s("slack-T0-C0-1766330000-000100", { trigger_source: "slack:C0" }),
+    s("sched-daily-sync-20261221", { trigger_source: "scheduled:daily-sync" }),
   ];
-  const facts: StatusFacts = { needs: new Map(), inReview: new Set() };
-  const shape = (grouping: "repos" | "status" | "recent") =>
-    groupChats(sessions, grouping, facts, NOW).map((g) => [g.title, g.rows.length]);
-
   it.each([
-    ["repos", [["Chats", 1], ["acme-apps", 1], ["widgets", 1]]],
-    ["status", [["Needs you", 1], ["Working", 1], ["Done", 1]]],
-    ["recent", [["Today", 1], ["Yesterday", 1], ["Earlier", 1]]],
-  ] as const)("by %s", (grouping, expected) => {
-    expect(shape(grouping)).toEqual(expected);
+    [{ show: "mine", source: "all" }, ["portal-sam-20261221-0123abcd", PR]],
+    [{ show: "everyone", source: "portal" }, ["portal-sam-20261221-0123abcd", "portal-dana-20261221-0123abcd"]],
+    [{ show: "everyone", source: "github" }, [PR]],
+    [{ show: "everyone", source: "slack" }, ["slack-T0-C0-1766330000-000100"]],
+    [{ show: "everyone", source: "schedules" }, ["sched-daily-sync-20261221"]],
+  ] as [SessionFilter, string[]][])("%o", (filter, expected) => {
+    expect(filteredSessions(all, filter, "sam").map((x) => x.session_id)).toEqual(expected);
+  });
+});
+
+describe("groupChats", () => {
+  it("groups by status, newest first", () => {
+    const sessions = [
+      s("portal-sam-20261221-0123abcd", { last_activity: ago(1), last_status: "running" }),
+      s("done-old", { last_activity: ago(30), last_status: "completed" }),
+      s("done-new", { last_activity: ago(2), last_status: "completed" }),
+      s(itemToSessionId("acme/apps", "issue", 3), { last_activity: ago(200), last_status: "failed" }),
+      s("x", { last_activity: ago(5), last_status: "cancelled" }),
+    ];
+    const groups = groupChats(sessions, { needs: new Map(), inReview: new Set() });
+    expect(groups.map((g) => [g.title, g.rows.map((r) => r.session.session_id)])).toEqual([
+      ["Needs you", [itemToSessionId("acme/apps", "issue", 3)]],
+      ["Working", ["portal-sam-20261221-0123abcd"]],
+      ["Waiting", ["x"]],
+      ["Done", ["done-new", "done-old"]],
+    ]);
   });
 });
