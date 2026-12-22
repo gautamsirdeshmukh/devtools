@@ -1,36 +1,27 @@
 /**
- * Your chats (the phone's Chats tab): search, Mine or All, and one calm row per chat with its
- * title, a one-line preview, when it was last active and, when it isn't the default voice, the
- * personality's frog. The search box filters the list, searches past chats on the server, and
- * turns a pasted GitHub issue or PR link into a jump to that item's chat.
+ * Your chats (the phone's Chats tab): search, then the same grouped list as the sidebar (by
+ * repository, status or recency, each row with the personality's frog, a status line and a mark).
+ * The search box filters every chat, searches past chats on the server, and turns a pasted GitHub
+ * issue or PR link into a jump to that item's chat.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { IconArrowRight, IconEdit, IconSearch, IconX } from "@tabler/icons-react";
 import { Button as AriaButton, Input, SearchField } from "react-aria-components";
 import { useApi } from "../../api/ApiContext";
-import type { SessionSearchHit, SessionSummary } from "../../api/types";
-import { useUser } from "../../auth/auth";
+import type { SessionSearchHit } from "../../api/types";
 import { relTime } from "../../lib/format";
 import { ROUTES, sessionLink } from "../../lib/links";
 import { kindLabel, type ParsedItem } from "../../lib/sessionId";
 import { useAsync } from "../../lib/useAsync";
-import { Button, EmptyState, Frog, personality, Segmented, Spinner, StatusMark } from "../../ui";
-import {
-  defaultScope,
-  filterSessions,
-  itemTargets,
-  pageWindow,
-  primaryLabel,
-  searchQuery,
-  secondaryText,
-  SESSIONS_PAGE_SIZE,
-  viewingFor,
-  type SessionScope,
-} from "../strandly/filters";
-import type { SessionNavState } from "../strandly/navState";
-import { isPersonalityId } from "./personality";
 import { useIsPhone } from "../../lib/useIsPhone";
+import { groupChats, listedSessions } from "../../shell/chatList";
+import { useGrouping } from "../../shell/chatListPrefs";
+import { useChatList } from "../../shell/ChatListData";
+import { ChatTree, GroupingPicker } from "../../shell/ChatTree";
+import { Button, EmptyState, Frog, Spinner } from "../../ui";
+import { filterSessions, itemTargets, searchQuery, viewingFor } from "../strandly/filters";
+import type { SessionNavState } from "../strandly/navState";
 import classes from "./chats.module.css";
 
 const SEARCH_DEBOUNCE_MS = 350;
@@ -42,35 +33,6 @@ function useDebounced<T>(value: T, ms: number): T {
     return () => clearTimeout(t);
   }, [value, ms]);
   return settled;
-}
-
-const firstLine = (text: string | null | undefined) => (text ?? "").split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
-
-/** The row's preview: what Strandly said last, else the ask that started the chat. */
-export function previewOf(session: SessionSummary): string {
-  if (session.last_status === "failed" && session.error) return firstLine(session.error);
-  return firstLine(session.result_summary) || secondaryText(session);
-}
-
-function ChatRow({ session }: { session: SessionSummary }) {
-  const voice = isPersonalityId(session.personality) && session.personality !== "strandly" ? personality(session.personality) : null;
-  const status = session.last_status;
-  const preview = previewOf(session);
-  return (
-    <Link to={sessionLink(session.session_id)} className={classes.row}>
-      <span className={classes.rowMain}>
-        <span className={classes.rowTop}>
-          {voice ? <Frog color={voice.color} size={16} label={voice.name} /> : null}
-          <b className={classes.rowTitle}>{primaryLabel(session)}</b>
-          <span className={classes.rowEnd}>
-            {status === "running" ? <StatusMark status="running" label="Running" /> : status === "failed" ? <StatusMark status="failed" label="Last run failed" /> : null}
-            {session.last_activity ? <span className={classes.time}>{relTime(session.last_activity)}</span> : null}
-          </span>
-        </span>
-        {preview ? <span className={classes.rowPreview}>{preview}</span> : null}
-      </span>
-    </Link>
-  );
 }
 
 /** Past-chat search matches: title (else id), the matching line, and when it was last active. */
@@ -129,20 +91,17 @@ function JumpRow({ item, onOpen }: { item: ParsedItem; onOpen: () => void }) {
 export function ChatsPage() {
   const api = useApi();
   const navigate = useNavigate();
-  const login = useUser().login || null;
   const phone = useIsPhone();
-  const { data, loading, error, reload } = useAsync(() => api.listSessions(), []);
-
-  // Mine when we know who is looking; the user's own pick sticks, except Mine once the login is gone.
-  const [picked, setPicked] = useState<SessionScope | null>(null);
-  const scope = picked && (picked !== "mine" || login) ? picked : defaultScope(login);
+  const { sessions, error, facts, login, now, reload } = useChatList();
+  const grouping = useGrouping();
   const [query, setQuery] = useState("");
 
-  // Filter the whole fetched set, then render a window of it (GET /api/sessions has no cursor).
-  const sessions = useMemo(() => filterSessions(data ?? [], scope, query, login), [data, scope, query, login]);
-  const [shown, setShown] = useState(SESSIONS_PAGE_SIZE);
-  useEffect(() => setShown(SESSIONS_PAGE_SIZE), [scope, query, login, data]);
-  const visible = useMemo(() => pageWindow(sessions, shown), [sessions, shown]);
+  // Typed text searches every chat, the team's too; otherwise the list is the sidebar's.
+  const groups = useMemo(() => {
+    if (!sessions) return [];
+    const shown = query.trim() ? filterSessions(sessions, "all", query, login) : listedSessions(sessions, login);
+    return groupChats(shown, grouping, facts, now);
+  }, [sessions, query, login, grouping, facts, now]);
 
   const targets = useMemo(() => itemTargets(query), [query]);
   const debounced = useDebounced(query, SEARCH_DEBOUNCE_MS);
@@ -183,20 +142,9 @@ export function ChatsPage() {
               <IconX size={15} stroke={2} />
             </AriaButton>
           </SearchField>
-          {login ? (
-            <span className={classes.scope}>
-              <Segmented
-                label="Whose chats"
-                fullWidth={phone}
-                value={scope === "mine" ? "mine" : "all"}
-                onChange={(v) => setPicked(v)}
-                options={[
-                  { value: "mine", label: "Mine" },
-                  { value: "all", label: "All" },
-                ]}
-              />
-            </span>
-          ) : null}
+          <span className={classes.scope}>
+            <GroupingPicker fullWidth={phone} />
+          </span>
         </div>
 
         {targets.length > 0 ? (
@@ -209,11 +157,11 @@ export function ChatsPage() {
 
         {search ? <SearchResults found={found} /> : null}
 
-        {loading ? (
+        {!sessions && !error ? (
           <div className={classes.quiet}>
             <Spinner label="Loading chats" /> Loading chats…
           </div>
-        ) : error ? (
+        ) : !sessions ? (
           <EmptyState
             title="Couldn't load your chats"
             action={
@@ -224,7 +172,7 @@ export function ChatsPage() {
           >
             {error}
           </EmptyState>
-        ) : sessions.length === 0 ? (
+        ) : groups.length === 0 ? (
           search ? null : query || targets.length ? (
             <div className={classes.quiet}>
               {targets.length ? "No chat for that item yet. Open it above to start one." : "No chats match that search."}
@@ -232,7 +180,7 @@ export function ChatsPage() {
           ) : (
             <EmptyState
               icon={<Frog size={44} />}
-              title={scope === "mine" ? "No chats yet" : "Nothing here yet"}
+              title="No chats yet"
               action={
                 <Button variant="primary" onPress={() => navigate(ROUTES.chat)}>
                   New chat
@@ -243,20 +191,9 @@ export function ChatsPage() {
             </EmptyState>
           )
         ) : (
-          <section className={classes.section} aria-label={scope === "mine" ? "Your chats" : "All chats"}>
-            {search ? <h3 className={classes.sectionHead}>{scope === "mine" ? "Your chats" : "All chats"}</h3> : null}
-            <div className={classes.list}>
-              {visible.rows.map((s) => (
-                <ChatRow key={s.session_id} session={s} />
-              ))}
-            </div>
-            {visible.remaining > 0 ? (
-              <div className={classes.more}>
-                <Button variant="secondary" onPress={() => setShown((n) => n + SESSIONS_PAGE_SIZE)}>
-                  Show {visible.nextStep} more
-                </Button>
-              </div>
-            ) : null}
+          <section className={classes.section} aria-label="Your chats">
+            {search ? <h3 className={classes.sectionHead}>Your chats</h3> : null}
+            <ChatTree groups={groups} label="Chats" variant="page" />
           </section>
         )}
       </div>

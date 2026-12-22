@@ -1,24 +1,25 @@
 /**
- * The app chrome: a sidebar on wide screens (New chat, Overview, GitHub, Schedules, recent chats
- * and the link to all of them, you and Settings) and a bottom tab bar on phones (Chats, Overview, GitHub, Schedules, Settings).
- * A chat is full screen on a phone, so the tab bar hides there. Pages own their own scrolling, or sit in `ScrollPage`.
+ * The app chrome: a sidebar on wide screens (New chat, Overview, GitHub, Schedules, your chats
+ * grouped by repository, status or recency, then you, the sun/moon and Settings) and a bottom tab
+ * bar on phones (Chats, Overview, GitHub, Schedules, Settings). A chat is full screen on a phone,
+ * so the tab bar hides there. Pages own their own scrolling, or sit in `ScrollPage`.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { Link as AriaLink } from "react-aria-components";
-import { IconAlertTriangle, IconChevronRight, IconClockHour4, IconEdit, IconHome, IconInfoCircle, IconLogin, IconSettings } from "@tabler/icons-react";
-import { useApi, useDataSource, useFallback } from "../api/ApiContext";
-import type { SessionSummary } from "../api/types";
+import { IconAlertTriangle, IconClockHour4, IconEdit, IconHome, IconInfoCircle, IconLogin, IconSettings } from "@tabler/icons-react";
+import { useDataSource, useFallback } from "../api/ApiContext";
 import { useAuth } from "../auth/AuthContext";
 import { useUser } from "../auth/auth";
-import { isOwnedBy, primaryLabel, sortByActivity } from "../features/strandly/filters";
-import { ROUTES, sessionLink } from "../lib/links";
-import { Count, DEFAULT_PERSONALITY, Frog, Tip, Wordmark, personality } from "../ui";
+import { ROUTES } from "../lib/links";
+import { Count, Frog, Tip, Wordmark } from "../ui";
 import { ThemeToggle } from "../ui/ThemeToggle";
+import { groupChats, listedSessions } from "./chatList";
+import { useGrouping } from "./chatListPrefs";
+import { ChatListProvider, useChatList } from "./ChatListData";
+import { ChatTree, GroupingPicker } from "./ChatTree";
 import { useNeedsCount } from "./needsCount";
 import classes from "./Shell.module.css";
-
-const RECENT_LIMIT = 8;
 
 const DEMO_EXPLAINER = "No backend is connected. Chats, runs and schedules here are examples.";
 
@@ -52,27 +53,29 @@ export function sectionOf(pathname: string): "overview" | "chat" | "chats" | "gi
   return null;
 }
 
-/** Your recent chats for the sidebar: your sessions, newest activity first. */
-function useRecentChats(login: string): SessionSummary[] {
-  const api = useApi();
-  const location = useLocation();
-  const [rows, setRows] = useState<SessionSummary[]>([]);
-  useEffect(() => {
-    let live = true;
-    api
-      .listSessions(200)
-      .then((all) => {
-        if (!live) return;
-        const mine = login ? all.filter((s) => isOwnedBy(s.session_id, login)) : all;
-        setRows(sortByActivity(mine).slice(0, RECENT_LIMIT));
-      })
-      .catch(() => live && setRows([]));
-    return () => {
-      live = false;
-    };
-    // Refresh on navigation so a chat started a moment ago appears.
-  }, [api, login, location.pathname]);
-  return rows;
+/** Your chats and the GitHub items', grouped as you chose; nothing until the list loads. */
+function SidebarChats({ route }: { route: string }) {
+  const { sessions, facts, login, now } = useChatList();
+  const grouping = useGrouping();
+  const groups = useMemo(
+    () => (sessions ? groupChats(listedSessions(sessions, login), grouping, facts, now) : []),
+    [sessions, login, grouping, facts, now],
+  );
+  if (!sessions) return <div className={classes.chats} />;
+  return (
+    <div className={classes.chats}>
+      {groups.length ? (
+        <>
+          <GroupingPicker fullWidth className={classes.picker} />
+          <div className={classes.chatScroll}>
+            <ChatTree groups={groups} label="Chats" selectedRoute={route} />
+          </div>
+        </>
+      ) : (
+        <p className={classes.noChats}>Your chats show up here.</p>
+      )}
+    </div>
+  );
 }
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -83,11 +86,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const dataSource = useDataSource();
   const fallback = useFallback();
   const needs = useNeedsCount();
-  const recents = useRecentChats(user.login);
   // A live deployment that fell back to mock shows the misconfiguration alert instead.
   const demo = dataSource === "mock" && !fallback;
   const inChat = location.pathname.startsWith(`${ROUTES.chat}/`) || location.pathname === ROUTES.chat;
-  const activeChat = useMemo(() => decodeURIComponent(location.pathname.slice(ROUTES.chat.length + 1)), [location.pathname]);
 
   const nav = (to: string, key: typeof section, icon: ReactNode, label: string, extra?: ReactNode) => (
     <NavLink to={to} className={`${classes.nav} ${section === key ? classes.on : ""}`} aria-current={section === key ? "page" : undefined}>
@@ -98,111 +99,92 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div className={`${classes.app} ${inChat ? classes.inChat : ""}`}>
-      <nav className={classes.sidebar} aria-label="Primary">
-        <div className={classes.brandRow}>
-          <Link to={ROUTES.overview} className={classes.brand} aria-label="Strandly, Overview">
-            <Frog size={22} />
-            <Wordmark height={14} className={classes.wordmark} />
-          </Link>
-          {demo ? <DemoBadge /> : null}
-        </div>
-        <Link to={ROUTES.chat} className={classes.newChat}>
-          <IconEdit size={16} stroke={1.8} />
-          New chat
-        </Link>
-        {nav(ROUTES.overview, "overview", <IconHome size={18} stroke={1.7} />, "Overview", needs ? <Count n={needs} /> : null)}
-        {nav(ROUTES.pulls, "github", <GitHubMark />, "GitHub")}
-        {nav(ROUTES.schedules, "schedules", <IconClockHour4 size={18} stroke={1.7} />, "Schedules")}
-        {recents.length ? (
-          <Link to={ROUTES.chats} className={classes.sectionHead}>
-            Recent
-          </Link>
-        ) : null}
-        <div className={classes.recents}>
-          {recents.map((s) => (
-            <Link
-              key={s.session_id}
-              to={sessionLink(s.session_id)}
-              className={`${classes.recent} ${activeChat === s.session_id ? classes.on : ""}`}
-              title={primaryLabel(s)}
-            >
-              {s.personality && s.personality !== DEFAULT_PERSONALITY ? <Frog size={14} color={personality(s.personality).color} /> : null}
-              <span>{primaryLabel(s)}</span>
+    <ChatListProvider>
+      <div className={`${classes.app} ${inChat ? classes.inChat : ""}`}>
+        <nav className={classes.sidebar} aria-label="Primary">
+          <div className={classes.brandRow}>
+            <Link to={ROUTES.overview} className={classes.brand} aria-label="Strandly, Overview">
+              <Frog size={22} />
+              <Wordmark height={14} className={classes.wordmark} />
             </Link>
-          ))}
-          <Link to={ROUTES.chats} className={`${classes.recent} ${classes.allChats} ${section === "chats" ? classes.on : ""}`}>
-            <span>All chats</span>
-            <IconChevronRight size={14} stroke={1.8} aria-hidden />
+            {demo ? <DemoBadge /> : null}
+          </div>
+          <Link to={ROUTES.chat} className={classes.newChat}>
+            <IconEdit size={16} stroke={1.8} />
+            New chat
           </Link>
-        </div>
-        <div className={classes.foot}>
-          {authEnabled && !authenticated ? (
-            <button type="button" className={classes.signIn} onClick={login}>
-              <IconLogin size={16} /> Sign in
-            </button>
-          ) : (
-            <span className={classes.who}>
-              <span className={classes.avatar} aria-hidden>
-                {(user.name || user.login || "?").slice(0, 1).toUpperCase()}
+          {nav(ROUTES.overview, "overview", <IconHome size={18} stroke={1.7} />, "Overview", needs ? <Count n={needs} /> : null)}
+          {nav(ROUTES.pulls, "github", <GitHubMark />, "GitHub")}
+          {nav(ROUTES.schedules, "schedules", <IconClockHour4 size={18} stroke={1.7} />, "Schedules")}
+          <SidebarChats route={location.pathname} />
+          <div className={classes.foot}>
+            {authEnabled && !authenticated ? (
+              <button type="button" className={classes.signIn} onClick={login}>
+                <IconLogin size={16} /> Sign in
+              </button>
+            ) : (
+              <span className={classes.who}>
+                <span className={classes.avatar} aria-hidden>
+                  {(user.name || user.login || "?").slice(0, 1).toUpperCase()}
+                </span>
+                <span className={classes.whoText}>
+                  {user.login ? user.name || user.login : "Not connected"}
+                  <small>{user.login ? `@${user.login}` : "Add a GitHub token in Settings"}</small>
+                </span>
               </span>
-              <span className={classes.whoText}>
-                {user.login ? user.name || user.login : "Not connected"}
-                <small>{user.login ? `@${user.login}` : "Add a GitHub token in Settings"}</small>
-              </span>
-            </span>
-          )}
-          <span className={classes.footActions}>
-            <ThemeToggle />
-            <NavLink to={ROUTES.settings} className={classes.gear} aria-label="Settings">
-              <IconSettings size={18} stroke={1.7} />
-            </NavLink>
-          </span>
-        </div>
-      </nav>
-
-      <main className={classes.main}>
-        {dataSource === "mock" && fallback ? (
-          <div className={classes.alert} role="alert">
-            <IconAlertTriangle size={16} /> Misconfigured: the live backend was requested but no API base is configured, so
-            this page shows fake data.
-          </div>
-        ) : null}
-        {demo && !inChat ? (
-          <div className={classes.demoLine}>
-            <IconInfoCircle size={14} stroke={1.8} aria-hidden />
-            <span>
-              <b>Demo data.</b> Chats, runs and schedules are examples.
+            )}
+            <span className={classes.footActions}>
+              <ThemeToggle />
+              <NavLink to={ROUTES.settings} className={classes.gear} aria-label="Settings">
+                <IconSettings size={18} stroke={1.7} />
+              </NavLink>
             </span>
           </div>
-        ) : null}
-        {children}
-      </main>
+        </nav>
 
-      <nav className={classes.tabbar} aria-label="Primary">
-        <NavLink to={ROUTES.chats} className={`${classes.tab} ${section === "chats" ? classes.on : ""}`}>
-          <Frog size={22} />
-          <span>Chats</span>
-        </NavLink>
-        <NavLink to={ROUTES.overview} className={`${classes.tab} ${section === "overview" ? classes.on : ""}`}>
-          <IconHome size={22} stroke={1.7} />
-          <span>Overview</span>
-          {needs ? <span className={classes.tabCount}>{needs}</span> : null}
-        </NavLink>
-        <NavLink to={ROUTES.pulls} className={`${classes.tab} ${section === "github" ? classes.on : ""}`}>
-          <GitHubMark size={20} />
-          <span>GitHub</span>
-        </NavLink>
-        <NavLink to={ROUTES.schedules} className={`${classes.tab} ${section === "schedules" ? classes.on : ""}`}>
-          <IconClockHour4 size={22} stroke={1.7} />
-          <span>Schedules</span>
-        </NavLink>
-        <NavLink to={ROUTES.settings} className={`${classes.tab} ${section === "settings" ? classes.on : ""}`}>
-          <IconSettings size={22} stroke={1.7} />
-          <span>Settings</span>
-        </NavLink>
-      </nav>
-    </div>
+        <main className={classes.main}>
+          {dataSource === "mock" && fallback ? (
+            <div className={classes.alert} role="alert">
+              <IconAlertTriangle size={16} /> Misconfigured: the live backend was requested but no API base is configured, so this page
+              shows fake data.
+            </div>
+          ) : null}
+          {demo && !inChat ? (
+            <div className={classes.demoLine}>
+              <IconInfoCircle size={14} stroke={1.8} aria-hidden />
+              <span>
+                <b>Demo data.</b> Chats, runs and schedules are examples.
+              </span>
+            </div>
+          ) : null}
+          {children}
+        </main>
+
+        <nav className={classes.tabbar} aria-label="Primary">
+          <NavLink to={ROUTES.chats} className={`${classes.tab} ${section === "chats" ? classes.on : ""}`}>
+            <Frog size={22} />
+            <span>Chats</span>
+          </NavLink>
+          <NavLink to={ROUTES.overview} className={`${classes.tab} ${section === "overview" ? classes.on : ""}`}>
+            <IconHome size={22} stroke={1.7} />
+            <span>Overview</span>
+            {needs ? <span className={classes.tabCount}>{needs}</span> : null}
+          </NavLink>
+          <NavLink to={ROUTES.pulls} className={`${classes.tab} ${section === "github" ? classes.on : ""}`}>
+            <GitHubMark size={20} />
+            <span>GitHub</span>
+          </NavLink>
+          <NavLink to={ROUTES.schedules} className={`${classes.tab} ${section === "schedules" ? classes.on : ""}`}>
+            <IconClockHour4 size={22} stroke={1.7} />
+            <span>Schedules</span>
+          </NavLink>
+          <NavLink to={ROUTES.settings} className={`${classes.tab} ${section === "settings" ? classes.on : ""}`}>
+            <IconSettings size={22} stroke={1.7} />
+            <span>Settings</span>
+          </NavLink>
+        </nav>
+      </div>
+    </ChatListProvider>
   );
 }
 
