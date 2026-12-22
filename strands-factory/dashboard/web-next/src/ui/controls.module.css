@@ -475,12 +475,18 @@
     min-height: 44px;
   }
   .comboButton {
-    width: 40px;
-    height: 40px;
+    top: 0;
+    right: 0;
+    transform: none;
+    width: 44px;
+    height: 100%;
+    border-radius: 0 10px 10px 0;
   }
-  /* The whole 44 px row toggles the switch. */
+  /* A 44 px target, even for a switch with no visible label. */
   .switch {
     min-height: 44px;
+    min-width: 44px;
+    justify-content: center;
   }
   .overlay {
     place-items: end stretch;

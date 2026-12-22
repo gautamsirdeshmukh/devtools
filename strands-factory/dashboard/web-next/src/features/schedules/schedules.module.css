@@ -689,8 +689,8 @@
   }
   /* The last-run link is a thumb-sized target without moving the row's text. */
   .rowLast {
-    padding: 12px 0;
-    margin: -12px 0;
+    min-height: 44px;
+    margin: -13px 0;
   }
 
   .notice {
