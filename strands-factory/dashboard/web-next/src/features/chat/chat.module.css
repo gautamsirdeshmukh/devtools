@@ -40,28 +40,6 @@
 .right {
   right: 14px;
 }
-.headBtn {
-  width: 34px;
-  height: 34px;
-}
-.flash {
-  position: absolute;
-  top: 60px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 4;
-  padding: 8px 14px;
-  border-radius: 99px;
-  background: var(--ui-text);
-  color: var(--ui-bg);
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: var(--ui-shadow-pop);
-  white-space: nowrap;
-  max-width: calc(100% - 32px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .renameForm {
   display: flex;
   flex-direction: column;
@@ -83,9 +61,5 @@
   }
   .right {
     right: 6px;
-  }
-  .headBtn {
-    width: 44px;
-    height: 44px;
   }
 }

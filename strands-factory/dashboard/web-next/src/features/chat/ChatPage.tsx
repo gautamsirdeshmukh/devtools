@@ -2,8 +2,8 @@
  * One chat, full height: a quiet header (the title, the personality picker, a "more" menu), the
  * conversation, and a side panel for a linked PR or issue that opens only when asked and narrows
  * the conversation instead of covering it. Router state carries `viewing` (the GitHub item the
- * user came from; it rides each turn), `firstMessage` (sent once, then stripped from history so a
- * reload can't re-send it) and the personality a new chat started with.
+ * user came from; it rides each turn), `firstMessage` and its `attachments` (sent once, then
+ * stripped from history so a reload can't re-send them) and the personality a new chat started with.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -18,12 +18,12 @@ import { isPortalSession, sessionLabel } from "../../lib/sessionId";
 import { commitTitle, SESSION_TITLE_MAX_LEN } from "../../lib/sessionTitle";
 import { useBack } from "../../lib/useBack";
 import { Button, IconButton, Menu, Sheet, TextField, type PersonalityId } from "../../ui";
+import { showToast } from "../../ui/Toast";
 import { readNavState, type SessionNavState } from "../strandly/navState";
 import { itemPage, ItemPanel } from "./ItemCard";
 import { itemKey, type LinkedItem } from "./items";
 import { initialPersonality, isPersonalityId, latestRunPersonality, storedPersonality, storePersonality } from "./personality";
 import { PersonalityPicker } from "./PersonalityPicker";
-import { useFlash } from "./useFlash";
 import { useIsPhone } from "./useIsPhone";
 import classes from "./chat.module.css";
 
@@ -94,8 +94,9 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const [busy, setBusy] = useState(false);
   const chat = useRef<AgentChatHandle>(null);
   const titleEditor = useRef<SessionTitleHandle>(null);
-  const [flash, showFlash] = useFlash();
-  const { title, rename, runs } = useSessionTitle(sessionId, busy, showFlash);
+  const { title, rename, runs } = useSessionTitle(sessionId, busy, (message) =>
+    showToast({ id: "chat-rename", tone: "danger", message }),
+  );
 
   // Personality: the new chat's choice, else this browser's for the session, else (once the
   // session is read) its latest run's. A pick is saved for the session and marked in the chat.
@@ -123,7 +124,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
 
   // Strip `firstMessage` from the history entry: AgentChat sends it once; a reload must not repeat it.
   useEffect(() => {
-    if (initial.firstMessage) {
+    if (initial.firstMessage || initial.attachments) {
       const kept: SessionNavState | undefined = viewing ? { viewing } : undefined;
       navigate(location.pathname, { replace: true, state: kept });
     }
@@ -156,9 +157,9 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
-      showFlash("Link copied");
+      showToast({ id: "chat-link", message: "Link copied", timeout: 2600 });
     } catch {
-      showFlash("Couldn't copy the link. Copy it from the address bar instead.");
+      showToast({ id: "chat-link", tone: "warning", message: "Couldn't copy the link. Copy it from the address bar instead." });
     }
   };
   const onMore = (id: string) => {
@@ -176,7 +177,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
         <header className={classes.head}>
           <div className={classes.left}>
             {phone ? (
-              <IconButton label="Back to chats" onPress={goBack} className={classes.headBtn}>
+              <IconButton label="Back to chats" onPress={goBack}>
                 <IconChevronLeft size={22} stroke={1.8} />
               </IconButton>
             ) : (
@@ -189,7 +190,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
               label="Chat actions"
               placement="bottom end"
               trigger={
-                <IconButton label="More" className={classes.headBtn}>
+                <IconButton label="More">
                   <IconDots size={20} stroke={1.8} />
                 </IconButton>
               }
@@ -201,16 +202,12 @@ function ChatView({ sessionId }: { sessionId: string }) {
             />
           </div>
         </header>
-        {flash ? (
-          <div className={classes.flash} role="status">
-            {flash}
-          </div>
-        ) : null}
         <AgentChat
           ref={chat}
           sessionId={sessionId}
           layout="fill"
           initialMessage={initial.firstMessage}
+          initialAttachments={initial.attachments}
           onBusyChange={setBusy}
           invocationContext={{ surface: "maintainer-portal", view: "chat", viewing }}
           personality={persona}
