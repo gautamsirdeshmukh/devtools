@@ -273,6 +273,9 @@ export const MOCK_HISTORY: WorkProduct[] = [
   },
 ];
 
+/** The viewer's older chat that session search finds by a keyword (also in {@link mockConversations}). */
+const OLDER_CHAT = `portal-${VIEWER}-20260101-0123abcd`;
+
 // Session search matches (GET /api/sessions/search): a summary match, then a keyword match.
 export const MOCK_SESSION_SEARCH: SessionSearchHit[] = [
   {
@@ -282,8 +285,8 @@ export const MOCK_SESSION_SEARCH: SessionSearchHit[] = [
     snippet: "We reviewed the retry backoff fix: the backoff overflowed on the 10th attempt and Bedrock 429s hung the turn.",
   },
   {
-    session_id: "portal-example-maintainer-20260101-0123abcd",
-    title: null,
+    session_id: OLDER_CHAT,
+    title: "Bedrock retry loop after a throttle",
     last_activity: iso(2880),
     snippet: "…why does the Bedrock retry loop spin after a throttle?",
   },
@@ -456,6 +459,7 @@ export function mockConversations(): SessionSummary[] {
       last_status: "failed",
       runs: 3,
       error: "Sandbox out of disk during `cargo build --release`: No space left on device (os error 28).",
+      personality: "hype",
     }),
     row({
       session_id: `portal-${VIEWER}-20261221-b2c3d4e5`,
@@ -467,9 +471,22 @@ export function mockConversations(): SessionSummary[] {
     row({
       session_id: `portal-${VIEWER}-20261221-c3d4e5f6`,
       title: "Docs links broke on main",
+      description: "The docs link checker is red on main. Find the broken links and fix them.",
       last_activity: iso(50),
       last_status: "completed",
       result_summary: "Fixed 3 broken links in `docs/` and opened #2971.",
+      personality: "terse",
+    }),
+    row({
+      session_id: OLDER_CHAT,
+      title: "Bedrock retry loop after a throttle",
+      description: "Why does the Bedrock retry loop spin after a throttle?",
+      last_activity: iso(2880),
+      last_status: "completed",
+      runs: 2,
+      result_summary:
+        "The backoff resets to zero after the first 429, so every retry fires at once. Capping it and keeping the attempt count fixes it; #4212 does that.",
+      personality: "chill",
     }),
     row({
       session_id: "slack-T0EXAMPLE-C0EXAMPLE-1766330000-000100",

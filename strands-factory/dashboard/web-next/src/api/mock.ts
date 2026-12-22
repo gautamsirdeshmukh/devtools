@@ -5,6 +5,7 @@
  */
 import type { WorkProduct } from "../types/workProduct";
 import type {
+  ChatAttachment,
   ChatEvent,
   ChatLaunch,
   ChatMessage,
@@ -118,6 +119,10 @@ function mockChatEvents(message: string): ChatEvent[] {
 /** One live (or replayed) mock chat run. */
 interface MockChatTask {
   sessionId: string;
+  /** What the user sent and when: `loadSession` replays it, so a chat started here reopens with its turns. */
+  message: string;
+  attachments?: ChatAttachment[];
+  startedAt: string;
   events: ChatEvent[];
   /** High-water mark of the cursor a poll has been answered with — past the end means fully drained. */
   served: number;
@@ -231,6 +236,15 @@ function conversationTranscript(s: SessionSummary): ChatMessage[] {
       ...(s.error ? { failed: true } : {}),
     },
   ];
+}
+
+/** A scheduled run's transcript: the job's prompt, then its reply once the run has had time to finish. */
+function scheduledTranscript(sessionId: string, prompt: string, startedAt: string): ChatMessage[] {
+  const at = Date.parse(startedAt);
+  const ask: ChatMessage = { role: "user", text: prompt, blocks: [{ kind: "text", text: prompt }], timestamp: startedAt, historyId: `${sessionId}#0` };
+  if (Date.now() - at < MOCK_RUN_MS) return [ask];
+  const reply = "Done. This was a mock run.";
+  return [ask, { role: "agent", text: reply, blocks: [{ kind: "text", text: reply }], timestamp: new Date(at + MOCK_RUN_MS).toISOString(), historyId: `${sessionId}#1` }];
 }
 
 // --- A bulky agent run -----------------------------------------------------------------------------
@@ -680,10 +694,11 @@ export class MockApi implements PortalApi {
     this.cancelRunning(sessionId);
     const taskId = "mock-chat-" + Math.random().toString(36).slice(2, 8);
     const events = mockChatEvents(message);
-    this.chatTasks.set(taskId, { sessionId, events, served: 0, reply: streamedText(events) });
+    const startedAt = new Date().toISOString();
+    this.chatTasks.set(taskId, { sessionId, message, attachments: opts.attachments, startedAt, events, served: 0, reply: streamedText(events) });
     const run: SessionRun = {
       taskId,
-      startedAt: new Date().toISOString(),
+      startedAt,
       status: "running",
       model: opts.model ?? MOCK_DEFAULT_MODEL,
       effort: opts.effort ?? (opts.model ? "auto" : "medium"),
@@ -751,21 +766,69 @@ export class MockApi implements PortalApi {
     return false;
   }
 
+  /**
+   * The turns sent on this page to `sessionId`, oldest first: each ask, then its reply once the run
+   * has streamed to the end. A run still streaming is the session's active task, so a reopened
+   * chat attaches to it like a live one.
+   */
+  private launchedTurns(sessionId: string): { messages: ChatMessage[]; activeTaskId?: string } {
+    const messages: ChatMessage[] = [];
+    let activeTaskId: string | undefined;
+    for (const [taskId, task] of this.chatTasks) {
+      if (task.sessionId !== sessionId) continue;
+      const ask = task.message;
+      messages.push({
+        role: "user",
+        text: ask,
+        blocks: [{ kind: "text", text: ask }],
+        timestamp: task.startedAt,
+        historyId: `${taskId}#ask`,
+        ...(task.attachments?.length ? { attachments: task.attachments } : {}),
+      });
+      if (task.served < task.events.length) activeTaskId = taskId;
+      else if (task.reply)
+        messages.push({ role: "agent", text: task.reply, blocks: [{ kind: "text", text: task.reply }], timestamp: task.startedAt, historyId: `${taskId}#reply` });
+    }
+    return { messages, activeTaskId };
+  }
+
   async loadSession(sessionId: string, query?: SessionHistoryQuery): Promise<SessionSnapshot> {
     await delay(80);
     // A session the fixtures know (one with work products) carries a long canned transcript so the
-    // chat's history paging is exercised with no backend; anything else is a fresh conversation.
-    // Honors `limit`/`before` exactly like the live route: newest page first, opaque cursor for the
+    // chat's history paging is exercised with no backend; a fixture conversation has its short
+    // one; anything else starts empty. Turns sent on this page follow either. Honors
+    // `limit`/`before` exactly like the live route: newest page first, opaque cursor for the
     // page before it, null at the beginning, 409-equivalent on a cursor that no longer parses.
     const conversation = mockConversations().find((s) => s.session_id === sessionId);
-    const all = this.all().some((w) => w.session_id === sessionId)
-      ? mockTranscript(sessionId)
-      : conversation
-        ? conversationTranscript(conversation)
-        : [];
+    const scheduled = this.schedules.find((j) => j.last_run?.session_id === sessionId && j.last_run.status === "dispatched");
+    const launched = this.launchedTurns(sessionId);
+    const all = [
+      ...(this.all().some((w) => w.session_id === sessionId)
+        ? mockTranscript(sessionId)
+        : conversation
+          ? conversationTranscript(conversation)
+          : scheduled?.last_run
+            ? scheduledTranscript(sessionId, scheduled.prompt, scheduled.last_run.time)
+            : []),
+      ...launched.messages,
+    ];
     const title = this.titles.has(sessionId) ? (this.titles.get(sessionId) ?? null) : (conversation?.title ?? null);
-    const runs = [...(this.chatRuns.get(sessionId) ?? [])];
-    if (!query) return { messages: all, nextCursor: null, title, runs };
+    // A fixture conversation's own run (with its voice) comes first, like the ledger's older rows.
+    const fixtureRun: SessionRun[] = conversation
+      ? [
+          {
+            taskId: `${sessionId}-fixture`,
+            startedAt: conversation.last_activity ?? undefined,
+            status: conversation.last_status ?? undefined,
+            model: MOCK_DEFAULT_MODEL,
+            effort: "medium",
+            ...(conversation.personality ? { personality: conversation.personality } : {}),
+          },
+        ]
+      : [];
+    const runs = [...fixtureRun, ...(this.chatRuns.get(sessionId) ?? [])];
+    const active = launched.activeTaskId ? { activeTaskId: launched.activeTaskId } : {};
+    if (!query) return { messages: all, nextCursor: null, title, runs, ...active };
     const limit = Math.max(1, Math.min(query.limit ?? 50, 200));
     let end = all.length;
     if (query.before !== undefined) {
@@ -781,6 +844,7 @@ export class MockApi implements PortalApi {
       historyBoundary: null,
       title,
       runs,
+      ...active,
     };
   }
 
@@ -819,10 +883,16 @@ export class MockApi implements PortalApi {
     for (const [sessionId, startedAt] of launched) {
       const prev = bySession.get(sessionId);
       const running = Date.now() - Date.parse(startedAt) < MOCK_RUN_MS;
+      const asks = [...this.chatTasks.values()].filter((t) => t.sessionId === sessionId).map((t) => t.message);
+      const ownRuns = this.chatRuns.get(sessionId) ?? [];
+      const voice = ownRuns[ownRuns.length - 1]?.personality;
       bySession.set(sessionId, {
         session_id: sessionId,
         tokens_total: 0,
         ...prev,
+        description: prev?.description ?? asks[0] ?? null,
+        latest_prompt: asks[asks.length - 1] ?? prev?.latest_prompt ?? null,
+        ...(this.chatRuns.has(sessionId) ? { personality: voice ?? null } : {}),
         runs: (prev?.runs ?? 0) + 1,
         last_activity: running ? startedAt : new Date(Date.parse(startedAt) + MOCK_RUN_MS).toISOString(),
         last_status: running ? "running" : "completed",
