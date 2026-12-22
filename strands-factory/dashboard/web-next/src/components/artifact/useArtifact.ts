@@ -12,7 +12,6 @@ export interface ArtifactState {
   viewing: TaskArtifact | null;
   /** The picked version's number; null is the newest. */
   version: number | null;
-  error: boolean;
   select(version: number | null): void;
   refresh(): void;
 }
@@ -26,20 +25,15 @@ export function useArtifact(sessionId: string, busy: boolean, nudge = 0): Artifa
   const [artifact, setArtifact] = useState<TaskArtifact | null | undefined>(undefined);
   const [viewing, setViewing] = useState<TaskArtifact | null>(null);
   const [version, setVersion] = useState<number | null>(null);
-  const [error, setError] = useState(false);
   const live = useRef(true);
 
   const refresh = useCallback(async () => {
     try {
       const next = await api.getArtifact(sessionId);
-      if (!live.current) return;
-      setArtifact(next);
-      setError(false);
+      if (live.current) setArtifact(next);
     } catch {
-      // Keep what is shown; flag only a first read that failed.
-      if (live.current) setError((was) => was || artifact === undefined);
+      // Keep what is shown (the plain chat when nothing loaded yet); the next read retries.
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, sessionId]);
 
   useEffect(() => {
@@ -68,5 +62,5 @@ export function useArtifact(sessionId: string, busy: boolean, nudge = 0): Artifa
     [api, sessionId],
   );
 
-  return { artifact, viewing, version, error, select, refresh: () => void refresh() };
+  return { artifact, viewing, version, select, refresh: () => void refresh() };
 }
