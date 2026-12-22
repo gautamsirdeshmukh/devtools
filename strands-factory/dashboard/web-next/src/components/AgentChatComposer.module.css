@@ -36,7 +36,7 @@
   outline: none;
   background: transparent;
   color: var(--ui-text);
-  font: 400 15px/1.5 var(--ui-font);
+  font: 400 var(--ui-chat-size, 15px) / 1.5 var(--ui-font);
   padding: 2px 0 10px;
   overflow-y: hidden;
 }
@@ -140,8 +140,9 @@
     padding: 12px 10px 8px 16px;
     border-radius: 26px;
   }
+  /* At least 16 px, so iOS doesn't zoom into the field. */
   .field {
-    font-size: 16px;
+    font-size: max(16px, var(--ui-chat-size, 15px));
   }
   .icon,
   .stop,

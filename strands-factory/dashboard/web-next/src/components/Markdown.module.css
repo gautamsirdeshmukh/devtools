@@ -49,10 +49,10 @@
   background: var(--ui-surface);
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-m);
-  line-height: 1.5;
+  line-height: var(--ui-code-leading, 1.5);
 }
 .body pre code {
-  font-size: 0.82em;
+  font-size: var(--ui-code-size, 0.82em);
   background: transparent;
   padding: 0;
   border-radius: 0;

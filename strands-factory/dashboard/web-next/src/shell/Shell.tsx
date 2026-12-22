@@ -14,7 +14,6 @@ import { useUser } from "../auth/auth";
 import { isOwnedBy, primaryLabel, sortByActivity } from "../features/strandly/filters";
 import { ROUTES, sessionLink } from "../lib/links";
 import { Count, DEFAULT_PERSONALITY, Frog, Tip, Wordmark, personality } from "../ui";
-import { useThemeColorSync } from "../features/settings/themeColor";
 import { ThemeToggle } from "../ui/ThemeToggle";
 import { useNeedsCount } from "./needsCount";
 import classes from "./Shell.module.css";
@@ -77,7 +76,6 @@ function useRecentChats(login: string): SessionSummary[] {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  useThemeColorSync();
   const location = useLocation();
   const section = sectionOf(location.pathname);
   const user = useUser();

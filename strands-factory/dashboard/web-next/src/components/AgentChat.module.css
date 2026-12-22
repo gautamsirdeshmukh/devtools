@@ -180,14 +180,14 @@
   color: var(--ui-out-fg);
   padding: 10px 16px;
   border-radius: 22px 22px 8px 22px;
-  font-size: 15px;
+  font-size: var(--ui-chat-size, 15px);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   min-width: 0;
 }
 .panel .bubble {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-chat-scale, 1));
   padding: 8px 14px;
 }
 .agent {
@@ -203,11 +203,11 @@
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  --md-size: 15px;
-  --md-leading: 1.65;
+  --md-size: var(--ui-chat-size, 15px);
+  --md-leading: var(--ui-chat-leading, 1.65);
 }
 .panel .agentBody {
-  --md-size: 14px;
+  --md-size: calc(14px * var(--ui-chat-scale, 1));
   --md-leading: 1.6;
 }
 .text {
@@ -297,7 +297,7 @@
   border-radius: 8px;
   background: transparent;
   color: var(--ui-text-3);
-  font: 400 12.5px/1.45 var(--ui-mono);
+  font: 400 var(--ui-code-size, 12.5px) / var(--ui-code-leading, 1.45) var(--ui-mono);
   text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -509,15 +509,15 @@
     max-width: 84%;
   }
   .bubble {
-    font-size: 16px;
+    font-size: calc(var(--ui-chat-size, 15px) + 1px);
   }
   .agent {
     grid-template-columns: 22px minmax(0, 1fr);
     gap: 10px;
   }
   .agentBody {
-    --md-size: 16px;
-    --md-leading: 1.55;
+    --md-size: calc(var(--ui-chat-size, 15px) + 1px);
+    --md-leading: calc(var(--ui-chat-leading, 1.65) - 0.1);
   }
   .toolRow {
     min-height: 40px;
