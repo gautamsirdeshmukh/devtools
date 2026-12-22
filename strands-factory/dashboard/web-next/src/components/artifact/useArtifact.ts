@@ -17,10 +17,10 @@ export interface ArtifactState {
 }
 
 /**
- * A session's artifact: read on mount, every ARTIFACT_POLL_MS while a turn runs, when `nudge`
- * changes (the transcript shows an update) and once when the turn ends.
+ * A session's artifact: read on mount, every ARTIFACT_POLL_MS while a turn runs (which catches the
+ * agent's updates) and once when the turn ends.
  */
-export function useArtifact(sessionId: string, busy: boolean, nudge = 0): ArtifactState {
+export function useArtifact(sessionId: string, busy: boolean): ArtifactState {
   const api = useApi();
   const [artifact, setArtifact] = useState<TaskArtifact | null | undefined>(undefined);
   const [viewing, setViewing] = useState<TaskArtifact | null>(null);
@@ -47,7 +47,7 @@ export function useArtifact(sessionId: string, busy: boolean, nudge = 0): Artifa
     if (!busy) return;
     const timer = setInterval(() => void refresh(), ARTIFACT_POLL_MS);
     return () => clearInterval(timer);
-  }, [busy, nudge, refresh]);
+  }, [busy, refresh]);
 
   const select = useCallback(
     (next: number | null) => {
