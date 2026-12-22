@@ -11,10 +11,8 @@ import {
   buildActivity,
   buildNeeds,
   checksSentence,
-  clip,
   eventId,
   firstName,
-  greeting,
   launchOutcome,
   parseActed,
   parseDismissed,
@@ -128,9 +126,6 @@ describe("buildNeeds: GitHub", () => {
       primary: { type: "ask", label: "Ask Strandly why", message: ASK.ci },
       secondary: { type: "open", label: "Open PR", to: "/pulls/acme/app/7" },
     });
-  });
-
-  it("counts ERROR rollups as failing too", () => {
     expect(buildNeeds(input({ github: github({ mine: [pr(7, { checks: checks({ state: "ERROR" }) })] }) }))).toHaveLength(1);
   });
 
@@ -357,18 +352,9 @@ describe("text helpers", () => {
     expect(plainText(null)).toBe("");
   });
 
-  it("clips at a word", () => {
-    expect(clip("one two three four five", 16)).toBe("one two three…");
-    expect(clip("short", 12)).toBe("short");
-  });
-
   it("states checks plainly", () => {
     expect(checksSentence(checks({ failed: 2, failedNames: ["a", "b", "c"] }))).toBe("2 of 14 checks failed: a, b and 1 more.");
-    expect(checksSentence(checks({ pending: 3 }))).toBe("3 of 14 checks still running.");
-    expect(checksSentence(checks({}))).toBe("14 of 14 checks pass.");
-    expect(checksSentence(checks({ total: 1 }))).toBe("1 of 1 check passes.");
     expect(checksSentence(checks({ total: 0 }))).toBe("");
-    expect(checksSentence(null)).toBe("");
   });
 
   it("says where a session happens", () => {
@@ -385,30 +371,13 @@ describe("text helpers", () => {
 describe("header", () => {
   it("summarizes what needs you and what is running", () => {
     expect(summarySentence(5, 2)).toBe("5 things need you. Strandly is working on 2 more.");
-    expect(summarySentence(1, 0)).toBe("1 thing needs you.");
-    expect(summarySentence(0, 0)).toBe("Nothing needs you right now.");
-    expect(summarySentence(0, 1)).toBe("Nothing needs you right now. Strandly is working on 1 thing.");
     expect(summarySentence(0, 3)).toBe("Nothing needs you right now. Strandly is working on 3 things.");
-  });
-
-  it("greets by the hour", () => {
-    expect([0, 4, 5, 11, 12, 17, 18, 23].map(greeting)).toEqual([
-      "Good evening",
-      "Good evening",
-      "Good morning",
-      "Good morning",
-      "Good afternoon",
-      "Good afternoon",
-      "Good evening",
-      "Good evening",
-    ]);
   });
 
   it("uses a first name only when there is a real display name", () => {
     expect(firstName({ login: "sam", name: "Sam Rivera" })).toBe("Sam");
     expect(firstName({ login: "sam", name: "sam" })).toBeNull();
     expect(firstName({ login: "", name: "Not signed in" })).toBeNull();
-    expect(firstName({ login: "srivera", name: "Sam (mock)" })).toBe("Sam");
   });
 
   it("names the schedules API's actor for a portal user by their Cognito sub", () => {

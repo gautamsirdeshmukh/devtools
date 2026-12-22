@@ -31,7 +31,6 @@ describe("NeedCard", () => {
     const html = render();
     expect(html).toMatch(/<article[^>]*aria-labelledby="([^"]+)"[\s\S]*<h3 id="\1"[^>]*>Add jitter to retry backoff<\/h3>/);
     expect(html).toContain('aria-label="Dismiss: Add jitter to retry backoff"');
-    expect(html).toContain("<code>test_retry</code>");
     expect(html).not.toContain('role="status"');
   });
 

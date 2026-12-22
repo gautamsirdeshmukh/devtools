@@ -1,0 +1,281 @@
+/* The Overview's filter chips and the rows of one reason (see ReasonChips.tsx, ReasonList.tsx). */
+
+/* Chips: one row; sideways scroll with a fade at the edge that has more */
+.rail {
+  position: relative;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 3px;
+  margin: -3px -3px 23px;
+}
+.rail::-webkit-scrollbar {
+  display: none;
+}
+.rail[data-fade="end"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+}
+.rail[data-fade="start"] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent);
+}
+.rail[data-fade="both"] {
+  mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent);
+}
+.chips {
+  display: flex;
+  gap: 6px;
+  width: max-content;
+}
+.chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 13px;
+  border: 0;
+  border-radius: 99px;
+  background: transparent;
+  font: 600 13px/1.2 var(--ui-font);
+  color: var(--ui-text-2);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.chip[data-hovered] {
+  background: var(--ui-hover);
+}
+.chip[data-selected] {
+  padding-left: 10px;
+  background: var(--ui-tint-strong);
+  color: var(--ui-text);
+}
+.chip[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 1px;
+}
+.check {
+  flex: none;
+  color: var(--ui-brand-text);
+}
+.count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-text-3);
+  font-variant-numeric: tabular-nums;
+}
+.chip[data-selected] .count {
+  color: var(--ui-text-2);
+}
+
+/* Rows: the stretched title link opens the item; Ask Strandly sits above it */
+.item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px;
+  padding: 14px 14px 14px 18px;
+}
+.item + .item {
+  border-top: 1px solid var(--ui-line);
+}
+li.item:hover {
+  background: var(--ui-hover);
+}
+.kind {
+  display: inline-flex;
+  margin-top: 1px;
+  color: var(--ui-text-3);
+}
+.body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: 620 14.5px/1.35 var(--ui-font);
+  color: var(--ui-text);
+  text-decoration: none;
+  outline: none;
+}
+.title:hover {
+  text-decoration: none;
+}
+.title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.title:focus-visible::after {
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 2px var(--ui-brand);
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 5px;
+  font-size: 12.5px;
+  color: var(--ui-text-3);
+}
+.meta > * {
+  min-width: 0;
+}
+.ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* A list of running checks stays still. */
+.ci {
+  display: inline-flex;
+}
+.ci svg {
+  animation: none;
+}
+.by {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ui-text-2);
+  white-space: nowrap;
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.5;
+  color: var(--ui-text-2);
+  background: var(--ui-hover);
+  white-space: nowrap;
+}
+li.item:hover .tag {
+  background: var(--ui-line);
+}
+.metaTime {
+  display: none;
+  white-space: nowrap;
+}
+.end {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.time {
+  font-size: 12px;
+  color: var(--ui-text-3);
+  white-space: nowrap;
+}
+.ask {
+  margin-right: -4px;
+}
+.ask[data-hovered] {
+  color: var(--ui-text);
+}
+/* With a mouse, Ask Strandly takes the time's place on the row pointed at or focused; touch always shows it. */
+@media (hover: hover) and (pointer: fine) {
+  .end {
+    display: grid;
+    justify-items: end;
+  }
+  .end > * {
+    grid-area: 1 / 1;
+  }
+  .ask {
+    margin: -6px -6px 0 0;
+    opacity: 0;
+  }
+  .item:hover .ask,
+  .item:focus-within .ask {
+    opacity: 1;
+  }
+  .item:hover .time,
+  .item:focus-within .time {
+    opacity: 0;
+  }
+}
+
+@media (max-width: 767.98px) {
+  /* The rail runs edge to edge, so chips scroll out from under the screen's edge. */
+  .rail {
+    margin: -3px -16px 19px;
+    padding: 3px 0;
+  }
+  .chips {
+    padding-inline: 16px;
+  }
+  .rail[data-fade="end"] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  }
+  .rail[data-fade="start"] {
+    mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
+  }
+  .rail[data-fade="both"] {
+    mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+  }
+  .chip {
+    min-height: 44px;
+    padding: 10px 15px;
+    font-size: 14px;
+  }
+  .chip[data-selected] {
+    padding-left: 12px;
+  }
+  .count {
+    font-size: 13px;
+  }
+  .item {
+    gap: 11px;
+    padding: 14px 10px 14px 14px;
+  }
+  .title {
+    font-size: 15.5px;
+  }
+  .meta {
+    font-size: 13px;
+  }
+  .metaTime {
+    display: inline;
+  }
+  .end {
+    align-self: center;
+  }
+  .time {
+    display: none;
+  }
+  .ask {
+    width: 44px;
+    padding: 0;
+    margin: 0;
+    border-radius: 50%;
+    background: var(--ui-tint);
+  }
+  .ask[data-pressed] {
+    background: var(--ui-tint-strong);
+  }
+  .askText {
+    display: none;
+  }
+  .more {
+    min-height: 44px;
+    align-items: center;
+    margin-top: 4px;
+  }
+}

@@ -38,7 +38,7 @@ import { OVERVIEW_QUERY, overviewVariables, parseOverview, type OverviewGitHubFa
 const DISMISSED_KEY = "strandly.overview.dismissed";
 const ACTED_KEY = "strandly.overview.acted";
 const API_POLL_MS = 30_000;
-const GITHUB_POLL_MS = 2 * 60_000;
+export const GITHUB_POLL_MS = 2 * 60_000;
 /** A launched run shows in the session list a moment later. */
 const AFTER_ACTION_MS = 1_500;
 
@@ -71,10 +71,10 @@ function writeStored(key: string, value: unknown): void {
   }
 }
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Re-run `fn` every `ms` while the tab is visible, and once when it becomes visible again. */
-function useVisiblePoll(fn: () => void, ms: number): void {
+export function useVisiblePoll(fn: () => void, ms: number): void {
   const latest = useRef(fn);
   useEffect(() => {
     latest.current = fn;
