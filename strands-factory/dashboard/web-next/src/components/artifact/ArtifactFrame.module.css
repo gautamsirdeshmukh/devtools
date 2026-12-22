@@ -39,12 +39,13 @@
   font: 650 14px/1 var(--ui-font);
   cursor: pointer;
 }
-.versionBtn:hover,
+.versionBtn[data-hovered],
+.versionBtn[data-pressed],
 .versionBtn[aria-expanded="true"] {
   background: var(--ui-hover);
   color: var(--ui-text);
 }
-.versionBtn:focus-visible {
+.versionBtn[data-focus-visible] {
   outline: 2px solid var(--ui-brand);
   outline-offset: 2px;
 }

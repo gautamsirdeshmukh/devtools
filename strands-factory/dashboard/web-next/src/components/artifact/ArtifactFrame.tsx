@@ -4,6 +4,7 @@
  * portal's own: each only sends its message to the task's session.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Button as AriaButton } from "react-aria-components";
 import { IconAlertTriangle, IconArrowBackUp, IconChevronDown, IconMaximize, IconX } from "@tabler/icons-react";
 import type { ArtifactAction, ArtifactPage, ArtifactVersion } from "../../api/types";
 import { relTimeAgo } from "../../lib/format";
@@ -106,10 +107,10 @@ export function ArtifactFrame({ page, versions, isLatest, onSelectVersion, onAct
           label="Versions of this artifact"
           width={340}
           trigger={
-            <button type="button" className={classes.versionBtn}>
+            <AriaButton className={classes.versionBtn} aria-label={`Artifact version ${page.version}, show versions`}>
               Artifact <span className={classes.dot}>·</span> v{page.version}
               <IconChevronDown size={14} stroke={1.8} aria-hidden />
-            </button>
+            </AriaButton>
           }
           items={menuItems}
           onAction={(id) => onSelectVersion(Number(id) === newest ? null : Number(id))}
