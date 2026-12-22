@@ -17,8 +17,18 @@ export interface ApiInit {
   fallback: boolean;
 }
 
-/** Build (once) the PortalApi implementation the config selects. */
-export async function initApi(): Promise<ApiInit> {
+let pending: Promise<ApiInit> | null = null;
+
+/** Build (once) the PortalApi implementation the config selects. Concurrent callers share one build. */
+export function initApi(): Promise<ApiInit> {
+  pending ??= build().catch((e: unknown) => {
+    pending = null;
+    throw e;
+  });
+  return pending;
+}
+
+async function build(): Promise<ApiInit> {
   if (instance) return { api: instance, dataSource, fallback };
   const cfg = await loadConfig();
   dataSource = cfg.dataSource;

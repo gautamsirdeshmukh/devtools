@@ -590,14 +590,16 @@ export function mockNextRuns(expression: string, now: number, count = 5, timezon
     for (let i = 0; i < count; i++) out.push(new Date(start + (first + i) * step).toISOString());
     return out;
   }
-  if ((p.preset === "daily" || p.preset === "weekly") && p.time) {
+  if ((p.preset === "daily" || p.preset === "weekdays" || p.preset === "weekly") && p.time) {
     const [h, m] = p.time.split(":").map(Number);
     const days = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
     const d = new Date(wallTime(now, timezone));
     d.setUTCHours(h, m, 0, 0);
     while (out.length < count) {
       const t = instantForWall(d.getTime(), timezone);
-      if (t !== null && t > now && (p.preset === "daily" || days[d.getUTCDay()] === p.weekday)) out.push(new Date(t).toISOString());
+      const day = days[d.getUTCDay()];
+      const runs = p.preset === "daily" || (p.preset === "weekdays" ? day !== "SAT" && day !== "SUN" : day === p.weekday);
+      if (t !== null && t > now && runs) out.push(new Date(t).toISOString());
       d.setUTCDate(d.getUTCDate() + 1);
     }
   }
