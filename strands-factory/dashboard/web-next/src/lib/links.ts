@@ -5,7 +5,7 @@
  *
  *   /                                   Overview (home)
  *   /chat · /chat/:sessionId            a new chat · a session's chat
- *   /chats                              your chats (the phone's Chats tab)
+ *   /chats                              your tasks (the phone's Tasks tab)
  *   /issues  · /issues/:owner/:repo/:n  issues list · issue detail
  *   /pulls   · /pulls/:owner/:repo/:n   PRs list · PR detail (conversation + files)
  *   /schedules · /schedules/:id         scheduled jobs · one job (runs, revisions)
