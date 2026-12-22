@@ -520,7 +520,13 @@ class DashboardStack(Stack):
         )
 
         # Authorized routes (maintainer JWT required): the portal's and strandly-mcp's surface.
-        for path in ("/api/sessions", "/api/sessions/{id}", "/api/workproducts", "/api/chat"):
+        for path in (
+            "/api/sessions",
+            "/api/sessions/{id}",
+            "/api/sessions/{id}/artifact",
+            "/api/workproducts",
+            "/api/chat",
+        ):
             http_api.add_routes(
                 path=path,
                 methods=[apigw.HttpMethod.GET],

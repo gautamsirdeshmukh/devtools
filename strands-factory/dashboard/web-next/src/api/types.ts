@@ -268,6 +268,57 @@ export interface SessionSummary {
   trigger_source?: string | null;
   /** The latest run's preset personality; null for the default voice. */
   personality?: string | null;
+  /** The session's task artifact, newest version (read for the newest 20 sessions); null without one. */
+  artifact?: ArtifactSummary | null;
+}
+
+// --- Task artifacts (GET /api/sessions/{id}/artifact, tools/artifact.py) ------------------------
+
+/** Steps done out of the plan's total, as the agent last reported them. */
+export interface ArtifactProgress {
+  done: number;
+  total: number;
+}
+
+/** A session's newest artifact version as GET /api/sessions lists it. */
+export interface ArtifactSummary {
+  version: number;
+  title: string;
+  summary: string;
+  updated_at: string | null;
+  /** What the agent is doing now; absent when it finished or waits on the person. */
+  step?: string;
+  progress?: ArtifactProgress;
+}
+
+/** One stored version of a task artifact (no page). */
+export interface ArtifactVersion {
+  version: number;
+  title: string;
+  summary: string;
+  created_at: string | null;
+  bytes: number;
+  step?: string;
+  progress?: ArtifactProgress;
+}
+
+/** A button the artifact declares. Pressing it only sends `message` to the artifact's own session. */
+export interface ArtifactAction {
+  id: string;
+  label: string;
+  message: string;
+}
+
+/** One version with its page: untrusted HTML that is sanitized and sandboxed before it renders. */
+export interface ArtifactPage extends ArtifactVersion {
+  html: string;
+  actions: ArtifactAction[];
+}
+
+/** A session's artifact: every version (newest first) and the page asked for (the newest by default). */
+export interface TaskArtifact {
+  versions: ArtifactVersion[];
+  latest: ArtifactPage;
 }
 
 /** One GET /api/sessions/search match (strandly.ops.session_search): best first. */
@@ -506,6 +557,11 @@ export interface PortalApi {
    * the title the server stored (normalized, or null when cleared); rejects with ApiError otherwise.
    */
   renameSession(sessionId: string, title: string): Promise<string | null>;
+  /**
+   * The session's task artifact (GET /api/sessions/{id}/artifact[?version=N]): its versions and the
+   * newest page, or version N's. Null when the session has none (404); other failures reject.
+   */
+  getArtifact(sessionId: string, version?: number): Promise<TaskArtifact | null>;
 
   // Scheduled jobs. Writes take the `version` the view last read and reject with ApiError 409
   // (`code: "conflict"`) when the job changed meanwhile; 400 (`code: "invalid"`) carries the reason.

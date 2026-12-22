@@ -14,6 +14,8 @@
  * component in `views.tsx`, and register it in TOOL_VIEWS below. See README "Tool views".
  */
 import { createElement, type ComponentType, type ReactElement } from "react";
+import { parseArtifactCall, previewArtifact } from "./artifact";
+import { ArtifactDetail } from "./ArtifactDetail";
 import { parseEditCall, parseReadCall, parseWriteCall, previewEdit, previewRead, previewWrite } from "./files";
 import { parseShellCall, previewShell } from "./shell";
 import { EditDetail, ReadDetail, ShellDetail, WriteDetail } from "./views";
@@ -57,6 +59,7 @@ const TOOL_VIEWS: Readonly<Record<string, Binder>> = {
   read: defineToolView({ parse: parseReadCall, preview: previewRead, Detail: ReadDetail }),
   write: defineToolView({ parse: parseWriteCall, preview: previewWrite, Detail: WriteDetail }),
   edit: defineToolView({ parse: parseEditCall, preview: previewEdit, Detail: EditDetail }),
+  update_artifact: defineToolView({ parse: parseArtifactCall, preview: previewArtifact, Detail: ArtifactDetail }),
 };
 
 /** The view for this call, or null for the generic row (no view for the tool, or input it can't read). */

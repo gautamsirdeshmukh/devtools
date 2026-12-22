@@ -92,3 +92,23 @@
   font-size: 12px;
   color: var(--ui-text-3);
 }
+
+/* The update_artifact row's detail: the version's title, summary and number. */
+.artifactCard {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 6px;
+  padding: 10px 14px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-l);
+  background: var(--ui-surface);
+  font-size: 14px;
+}
+.artifactCard span {
+  color: var(--ui-text-2);
+}
+.artifactCard small {
+  color: var(--ui-text-3);
+  font-size: 12.5px;
+}

@@ -7,6 +7,12 @@ Routes (behind an API Gateway HTTP API with a Cognito JWT authorizer):
                                events, else the session store's snapshot, else the ledger-derived
                                one (prompt + result per turn). Both session routes carry the
                                session's ``title`` (``null`` when it has none)
+    GET  /api/sessions/{id}/artifact[?version=N]  the session's task artifact: ``{versions:
+                               [{version, title, summary, created_at, bytes, step?, progress?}],
+                               latest: {...the same, html, actions}}``, newest first; ``version``
+                               returns that version as ``latest``. 404 when it has none.
+                               ``GET /api/sessions`` adds ``artifact: {version, title, summary,
+                               updated_at, step?, progress?} | null`` (newest 20 sessions only)
     GET  /api/sessions/search?q=&limit=  past sessions matching ``q`` (``strandly.ops.session_search``:
                                Memory session summaries, then a keyword match over recent runs):
                                ``{sessions: [{session_id, title, last_activity, snippet}]}``. A
@@ -74,6 +80,7 @@ import threading
 import time
 import uuid
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -88,6 +95,10 @@ from strandly.core.constants import (
 from strandly.core.personalities import PERSONALITY_KEY, personality_of
 from strandly.core.session_ids import (
     actor_marker_key,
+    artifact_actions,
+    artifact_manifest_key,
+    artifact_progress,
+    artifact_version_key,
     clean_session_title,
     memory_session_id,
     snapshot_key,
@@ -203,6 +214,9 @@ MEMORY_MAX_EVENTS = 10_000
 _TRANSCRIPT_OFFLOAD_RESOLVE_MAX = 50
 _TRANSCRIPT_SEQ = re.compile(r"^\d{1,32}-\d{1,16}$")
 
+# GET /api/sessions reads the artifact manifest of only this many newest sessions, in parallel.
+ARTIFACT_LIST_SESSIONS = 20
+ARTIFACT_LIST_WORKERS = 8
 SESSIONS_WINDOW = 200  # how many recent rows to group into sessions / scan for a transcript
 SEARCH_WINDOW = 300  # recent rows a search keyword-matches: the portal searches as the user types
 SESSION_MESSAGES_DEFAULT_LIMIT = 50
@@ -762,6 +776,25 @@ class SessionStoreReader:
         body: bytes = resp["Body"].read()
         return body
 
+    def artifact_manifest(self, session_id: str) -> dict[str, Any] | None:
+        """The session's artifact manifest (``{latest, versions}``), or ``None`` when it has none.
+
+        Bytes that are not a manifest raise ``ValueError``.
+        """
+        raw = self._get(artifact_manifest_key(session_id))
+        if raw is None:
+            return None
+        doc = json.loads(raw)
+        versions = doc.get("versions") if isinstance(doc, dict) else None
+        if not isinstance(versions, list):
+            raise ValueError("not an artifact manifest")
+        return {"versions": [v for v in versions if isinstance(v, dict) and _artifact_version(v)]}
+
+    def artifact_html(self, session_id: str, version: int) -> str | None:
+        """One stored version's HTML, or ``None`` when it is missing."""
+        raw = self._get(artifact_version_key(session_id, version))
+        return None if raw is None else raw.decode("utf-8", errors="replace")
+
     def _actor(self, session_id: str) -> str:
         """The actor the session's transcript events are under (``team`` without a marker)."""
         raw = self._get(actor_marker_key(session_id))
@@ -1050,6 +1083,98 @@ def _fit_response(detail: dict[str, Any]) -> None:
         clipped += new_size != sizes[i]
     if clipped:
         logger.info("transcript response over budget: clipped tool blocks in %d messages", clipped)
+
+
+def _artifact_version(entry: dict[str, Any]) -> int | None:
+    version = entry.get("version")
+    return version if isinstance(version, int) and not isinstance(version, bool) and version > 0 else None
+
+
+def _artifact_meta(entry: dict[str, Any]) -> dict[str, Any]:
+    """One manifest entry as the API lists it (no HTML, no actions); bad progress is dropped."""
+    meta: dict[str, Any] = {
+        "version": entry["version"],
+        "title": str(entry.get("title") or ""),
+        "summary": str(entry.get("summary") or ""),
+        "created_at": entry.get("created_at"),
+        "bytes": int(entry.get("bytes") or 0),
+    }
+    if isinstance(entry.get("step"), str) and entry["step"]:
+        meta["step"] = entry["step"]
+    try:
+        progress = artifact_progress(entry.get("progress"))
+    except ValueError:
+        progress = None
+    if progress is not None:
+        meta["progress"] = progress
+    return meta
+
+
+def _session_artifact(
+    event: dict[str, Any], memory: SessionStoreReader | None, sid: str
+) -> tuple[int, dict[str, Any]]:
+    """``GET /api/sessions/{id}/artifact[?version=N]``: the versions and one version's page.
+
+    Without ``version`` the page is the newest. Any signed-in user may read it, like the session's
+    transcript; actions that fail validation are dropped, never passed on.
+    """
+    missing = (404, {"error": "artifact not found", "session_id": sid})
+    if memory is None:
+        return missing
+    raw_version = (event.get("queryStringParameters") or {}).get("version")
+    wanted: int | None = None
+    if raw_version is not None:
+        if not str(raw_version).isdigit() or int(raw_version) < 1:
+            return 400, {"error": "version must be a positive integer"}
+        wanted = int(raw_version)
+    try:
+        manifest = memory.artifact_manifest(sid)
+        versions = manifest["versions"] if manifest else []
+        entry = next((v for v in versions if wanted is None or v["version"] == wanted), None)
+        html = memory.artifact_html(sid, entry["version"]) if entry else None
+    except Exception:  # noqa: BLE001 - an unreadable artifact shows nothing, never a partial page
+        logger.exception("artifact read failed (session_id=%s)", sid)
+        return 502, {"error": "the artifact could not be read", "session_id": sid}
+    if entry is None or html is None:
+        return missing
+    try:
+        actions = artifact_actions(entry.get("actions"))
+    except ValueError:
+        logger.warning("artifact actions dropped (session_id=%s version=%s)", sid, entry["version"])
+        actions = []
+    logger.info("artifact read (session_id=%s version=%s)", sid, entry["version"])
+    return 200, {
+        "versions": [_artifact_meta(v) for v in versions],
+        "latest": {**_artifact_meta(entry), "html": html, "actions": actions},
+    }
+
+
+def _attach_artifacts(sessions: list[dict[str, Any]], memory: SessionStoreReader | None) -> None:
+    """Set each session's ``artifact`` summary; only the newest sessions are read (one GET each)."""
+    for s in sessions:
+        s["artifact"] = None
+    if memory is None:
+        return
+
+    def read(session: dict[str, Any]) -> None:
+        try:
+            manifest = memory.artifact_manifest(session["session_id"])
+        except Exception:  # noqa: BLE001 - artifacts are decoration; the list must still load
+            logger.warning("artifact manifest read failed (session_id=%s)", session["session_id"],
+                           exc_info=True)
+            return
+        if manifest and manifest["versions"]:
+            newest = _artifact_meta(manifest["versions"][0])
+            session["artifact"] = {
+                "version": newest["version"],
+                "title": newest["title"],
+                "summary": newest["summary"],
+                "updated_at": newest["created_at"],
+                **{k: newest[k] for k in ("step", "progress") if k in newest},
+            }
+
+    with ThreadPoolExecutor(max_workers=ARTIFACT_LIST_WORKERS) as pool:
+        list(pool.map(read, sessions[:ARTIFACT_LIST_SESSIONS]))
 
 
 def _sessions(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1690,6 +1815,14 @@ def route(
 
     is_sessions = segments == ["api", "sessions"]
     is_session_detail = len(segments) == 3 and segments[:2] == ["api", "sessions"]
+    is_artifact = len(segments) == 4 and segments[:2] == ["api", "sessions"] and segments[3] == "artifact"
+    if is_artifact:
+        if method != "GET":
+            return 405, {"error": "method not allowed"}
+        sid = _canonical_session_id((event.get("pathParameters") or {}).get("id"))
+        if not sid:
+            return 404, {"error": "artifact not found", "session_id": sid}
+        return _session_artifact(event, memory, sid)
     if not (is_sessions or is_session_detail):
         return not_found
 
@@ -1707,6 +1840,7 @@ def route(
         known = _read_titles(titles, [s["session_id"] for s in sessions])
         for s in sessions:
             s["title"] = known.get(s["session_id"])
+        _attach_artifacts(sessions, memory)
         return 200, {"sessions": sessions}
 
     sid = _canonical_session_id((event.get("pathParameters") or {}).get("id"))

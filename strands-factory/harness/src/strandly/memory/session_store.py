@@ -22,6 +22,7 @@ from strandly.core.constants import (
     SESSION_STORE_MAX_ATTEMPTS,
     SESSION_STORE_SESSION_PREFIX,
 )
+from strandly.core.session_ids import SESSION_STORE_ARTIFACT_DIR
 from strandly.ops import metrics
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,9 @@ class SessionStorageError(RuntimeError):
 
 
 def _is_session_key(key: str) -> bool:
-    return key.lstrip("/").startswith(_SESSION_KEY_PREFIX)
+    """A snapshot-side key, the one the snapshot size and latency metrics measure (no artifacts)."""
+    stripped = key.lstrip("/")
+    return stripped.startswith(_SESSION_KEY_PREFIX) and f"/{SESSION_STORE_ARTIFACT_DIR}/" not in stripped
 
 
 def aws_error_code(error: BaseException) -> str:

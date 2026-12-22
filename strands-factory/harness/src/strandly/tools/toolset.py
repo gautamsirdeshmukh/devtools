@@ -4,7 +4,7 @@ The harness provides ``shell``, ``read``, ``write``, ``edit``, ``web_fetch``,
 ``programmatic_tool_caller`` and, where the model supports it, ``web_search``. This module adds
 ``subagent`` (depth 0 only), ``use_github`` (a GitHub token), ``use_slack`` (a Slack token and a
 Slack-triggered run, or the enabled home channel), ``schedule``, ``notify_team`` and ``set_session_title`` (depth 0, unscoped, when their backends are
-configured), ``sessions`` (any depth with a run ledger; send/cancel at depth 0, unscoped, with the
+configured), ``update_artifact`` (depth 0, unscoped, for a named session), ``sessions`` (any depth with a run ledger; send/cancel at depth 0, unscoped, with the
 schedules service), and the MCP tool providers. ``allowed_tools`` narrows the set for a scoped subagent
 (``constants.SUBAGENT_SCOPABLE_TOOLS``); the read-only lookups (MCP, ``web_search``) stay available.
 """
@@ -168,6 +168,14 @@ def build_tools(
             from strandly.tools.session_title import ledger_table_factory, make_session_title_tool
 
             tools.append(make_session_title_tool(ctx, ledger_table_factory(config)))
+
+        # Task artifacts: the top agent of a named session, stored in its session store. The store
+        # is built on first use, so the agent build itself does no storage work.
+        if ctx.session_id or ctx.session_key:
+            from strandly.memory.session_store import build_storage
+            from strandly.tools.artifact import make_artifact_tool
+
+            tools.append(make_artifact_tool(ctx, partial(build_storage, config)))
 
     # Sessions: any agent wherever the run ledger exists; a subagent's reads only (no invoker).
     if config.run_ledger_enabled and allowed("sessions"):
