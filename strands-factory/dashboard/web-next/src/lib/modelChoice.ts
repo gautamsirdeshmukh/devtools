@@ -1,9 +1,10 @@
 /**
- * The chat model a user chose: free text, persisted per browser (localStorage) and sent with each turn.
+ * The chat model and effort a user chose, persisted per browser (localStorage) and sent with each
+ * turn. The model is free text; the effort is one of the slider's stops.
  *
- * The portal checks nothing beyond trimming: the runtime hands the strings to the harness model
- * resolution, and the chat shows its refusal (dashboard/api handler.py `_chat_model`). The
- * suggestions are examples, not a list of what is allowed.
+ * The portal checks nothing else: the runtime hands the strings to the harness model resolution,
+ * and the chat shows its refusal (dashboard/api handler.py `_chat_model`). The model suggestions
+ * are examples, not a list of what is allowed.
  */
 
 const STORAGE_KEY = "strandly.chatModel";
@@ -26,8 +27,46 @@ export const MODEL_SUGGESTIONS = [
   "bedrock/global.anthropic.claude-haiku-5-5",
 ];
 
-/** Harness effort levels to suggest; empty runs the model's default effort. */
-export const EFFORT_SUGGESTIONS = ["low", "medium", "high", "xhigh", "max", "auto"];
+/** The effort slider's stops, lowest first. `""` sends no effort: the model's own default. */
+export const EFFORT_STOPS = [
+  { effort: "", name: "Default" },
+  { effort: "low", name: "Low" },
+  { effort: "medium", name: "Medium" },
+  { effort: "high", name: "High" },
+  { effort: "xhigh", name: "Extra high" },
+  { effort: "max", name: "Max" },
+] as const;
+
+// Other spellings, and the harness levels the slider has no stop for, mapped to the nearest stop.
+// `auto` is the harness default, so it reads as Default; the levels below Low read as Low.
+const EFFORT_ALIASES: Record<string, string> = {
+  auto: "",
+  default: "",
+  off: "low",
+  none: "low",
+  minimal: "low",
+  xlow: "low",
+  extralow: "low",
+  med: "medium",
+  extrahigh: "xhigh",
+  veryhigh: "xhigh",
+  maximum: "max",
+};
+
+/** The stop index for an effort: its own stop, the nearest one for another level, else Default (0). */
+export function effortStop(effort: string): number {
+  const key = effort.trim().toLowerCase().replace(/[^a-z]/g, "");
+  const known = EFFORT_STOPS.findIndex((s) => s.effort === key);
+  if (known >= 0) return known;
+  const alias = EFFORT_ALIASES[key];
+  return alias === undefined ? 0 : EFFORT_STOPS.findIndex((s) => s.effort === alias);
+}
+
+/** The effort a stop sends; out-of-range or fractional indexes clamp to the nearest stop. */
+export function effortAtStop(index: number): string {
+  const i = Math.min(EFFORT_STOPS.length - 1, Math.max(0, Math.round(Number.isFinite(index) ? index : 0)));
+  return EFFORT_STOPS[i].effort;
+}
 
 /** The saved selection, or the default when nothing (or nothing readable) is saved. */
 export function loadModelSelection(): ModelSelection {
@@ -41,7 +80,7 @@ export function loadModelSelection(): ModelSelection {
   const { model, effort } = raw as { model?: unknown; effort?: unknown };
   return {
     model: typeof model === "string" ? model.trim() : "",
-    effort: typeof effort === "string" ? effort.trim() : "",
+    effort: typeof effort === "string" ? effortAtStop(effortStop(effort)) : "",
   };
 }
 

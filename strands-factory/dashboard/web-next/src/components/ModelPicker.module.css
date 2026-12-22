@@ -1,4 +1,4 @@
-/* The model chip and its panel (a native popover in the top layer). See ModelPicker.tsx. */
+/* The model chip and its panel (a popover on wide screens, the shared bottom sheet on phones). */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -14,12 +14,19 @@
   color: var(--ui-text-2);
   cursor: pointer;
   white-space: nowrap;
+  outline: none;
 }
-.chip:hover {
+.chip[data-hovered],
+.chip[data-pressed],
+.chip[aria-expanded="true"] {
   background: var(--ui-hover);
   color: var(--ui-text);
 }
-.chip:disabled {
+.chip[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 2px;
+}
+.chip[data-disabled] {
   opacity: 0.5;
   cursor: default;
 }
@@ -33,33 +40,31 @@
   text-overflow: ellipsis;
 }
 
-.panel {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  width: min(320px, calc(100vw - 16px));
-  max-height: calc(100dvh - 32px);
+.popover {
+  width: 340px;
   overflow: auto;
-  padding: 8px;
   background: var(--ui-raised);
   color: var(--ui-text);
   border: 1px solid var(--ui-line);
   border-radius: 18px;
   box-shadow: var(--ui-shadow-pop);
-  font-family: var(--ui-font);
   outline: none;
 }
-.panel::backdrop {
-  background: transparent;
+.dialog {
+  outline: none;
+  padding: 8px 6px 6px;
 }
-.grab {
-  display: none;
+.panel {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--ui-font);
+  color: var(--ui-text);
 }
 .section {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 6px 4px 8px;
+  padding: 4px 4px 10px;
 }
 .section + .section {
   border-top: 1px solid var(--ui-line);
@@ -69,71 +74,85 @@
   font-size: 12px;
   font-weight: 650;
   color: var(--ui-text-3);
-  padding: 0 6px;
+  padding: 0 8px;
 }
-.field {
+
+/* Model */
+.search {
   display: flex;
-}
-.input {
-  flex: 1;
-  min-width: 0;
-  font: 400 13px var(--ui-mono);
-  color: var(--ui-text);
-  background: var(--ui-surface);
-  border: 1px solid var(--ui-line-strong);
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin: 2px 2px 4px;
+  padding: 0 10px;
   border-radius: 10px;
-  padding: 7px 10px;
-  outline: none;
-}
-.input::placeholder {
-  font-family: var(--ui-font);
+  background: var(--ui-hover);
   color: var(--ui-text-3);
 }
-.input[data-focused] {
-  border-color: var(--ui-brand);
-  box-shadow: 0 0 0 3px var(--ui-brand-line);
+.search:has([data-focus-visible]) {
+  box-shadow: 0 0 0 2px var(--ui-brand-line);
+}
+.search svg {
+  flex: none;
+}
+.searchInput {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font: 400 13.5px var(--ui-font);
+  color: var(--ui-text);
+  outline: none;
+  padding: 0;
+}
+.searchInput::placeholder {
+  color: var(--ui-text-3);
+}
+.searchInput::-webkit-search-cancel-button {
+  appearance: none;
 }
 .options {
   display: flex;
   flex-direction: column;
+  gap: 1px;
   outline: none;
 }
 .option {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 8px;
+  min-height: 36px;
+  padding: 0 10px;
   border-radius: 10px;
   cursor: pointer;
   outline: none;
+  color: var(--ui-text);
 }
 .option[data-hovered],
-.option[data-focus-visible] {
+.option[data-focused] {
   background: var(--ui-hover);
 }
 .option[data-focus-visible] {
   outline: 2px solid var(--ui-brand);
   outline-offset: -2px;
 }
-.optionText {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+.optionName {
   flex: 1;
-}
-.optionText b {
-  font-size: 13.5px;
-  font-weight: 620;
-}
-.optionText small {
-  font-size: 11.5px;
-  color: var(--ui-text-3);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 450;
 }
-.mono {
-  font-family: var(--ui-mono);
+.option[data-selected] .optionName {
+  font-weight: 600;
+}
+.optionDetail {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--ui-text-3);
+  white-space: nowrap;
 }
 .check {
   flex: none;
@@ -143,39 +162,104 @@
 .option[data-selected] .check {
   visibility: visible;
 }
-.efforts {
+
+/* Effort. The track is inset so each stop's centered name fits inside the panel. */
+.slider {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 2px 2px 0;
+  flex-direction: column;
+  gap: 2px;
 }
-.effort {
-  border: 1px solid var(--ui-line-strong);
-  background: var(--ui-surface);
-  color: var(--ui-text-2);
-  font: 600 12.5px var(--ui-font);
-  padding: 5px 11px;
-  border-radius: 99px;
-  cursor: pointer;
-  outline: none;
+.sliderHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-right: 8px;
 }
-.effort[data-hovered] {
-  background: var(--ui-hover);
-}
-.effort[data-selected] {
-  background: var(--ui-tint-strong);
-  border-color: var(--ui-brand-line);
+.output {
+  font-size: 13px;
+  font-weight: 650;
   color: var(--ui-brand-text);
 }
-.effort[data-focus-visible] {
+.track {
+  --rail-y: 16px;
+  position: relative;
+  height: 44px;
+  margin: 0 26px;
+  cursor: pointer;
+  touch-action: none;
+}
+.rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--rail-y) - 2px);
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ui-line-strong);
+  overflow: hidden;
+}
+.fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ui-brand);
+}
+.stop {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+.tick {
+  width: 6px;
+  height: 6px;
+  margin-top: calc(var(--rail-y) - 3px);
+  border-radius: 50%;
+  background: var(--ui-line-strong);
+}
+.stop[data-passed] .tick {
+  background: var(--ui-brand);
+}
+.stopName {
+  margin-top: auto;
+  font-size: 11.5px;
+  line-height: 1;
+  color: var(--ui-text-3);
+  white-space: nowrap;
+}
+.stop[data-current] .stopName {
+  color: var(--ui-text);
+  font-weight: 620;
+}
+/* React Aria centers the thumb on its point (translate -50%, -50%). */
+.thumb {
+  top: var(--rail-y);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ui-raised);
+  border: 2px solid var(--ui-brand);
+  box-shadow: var(--ui-shadow);
+  box-sizing: border-box;
+  transition: scale 120ms ease;
+}
+.thumb[data-dragging] {
+  scale: 1.12;
+}
+.thumb[data-focus-visible] {
   outline: 2px solid var(--ui-brand);
   outline-offset: 2px;
 }
+
+/* Footer */
 .foot {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 6px 4px;
+  gap: 12px;
+  padding: 10px 12px 6px;
   border-top: 1px solid var(--ui-line);
 }
 .footText {
@@ -195,51 +279,78 @@
 }
 .done {
   flex: none;
+  height: 44px;
+  padding: 0 20px;
   border: 0;
-  border-radius: 9px;
-  padding: 7px 14px;
-  background: var(--ui-brand-strong);
-  color: var(--ui-on-brand);
-  font: 600 13px var(--ui-font);
+  border-radius: 12px;
+  background: var(--ui-hover);
+  color: var(--ui-text);
+  font: 600 15px var(--ui-font);
   cursor: pointer;
+  outline: none;
+}
+.done[data-pressed] {
+  background: var(--ui-line-strong);
+}
+.done[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 2px;
 }
 
 @media (max-width: 767.98px) {
   .chip {
     height: 44px;
   }
-  .panel {
-    inset: auto 0 0 0;
-    width: 100%;
-    max-width: none;
-    max-height: 85dvh;
-    border-radius: 28px 28px 0 0;
-    border-bottom: 0;
-    padding: 8px 12px calc(16px + var(--safe-bottom, 0px));
+  .section {
+    padding: 4px 0 12px;
   }
-  .panel::backdrop {
-    background: rgba(8, 14, 10, 0.32);
+  .head {
+    font-size: 13px;
+    padding: 0 4px;
   }
-  .grab {
-    display: block;
-    width: 38px;
-    height: 5px;
-    border-radius: 3px;
-    background: var(--ui-line-strong);
-    margin: 2px auto 8px;
+  .search {
+    height: 44px;
+    margin: 2px 0 6px;
+    padding: 0 12px;
+    border-radius: 12px;
+  }
+  .searchInput {
+    font-size: 16px;
   }
   .option {
     min-height: 48px;
+    padding: 0 12px;
+    border-radius: 12px;
   }
-  .effort {
-    padding: 9px 14px;
-    font-size: 13.5px;
-  }
-  .input {
+  .optionName {
     font-size: 16px;
-    padding: 10px 12px;
   }
-  .done {
-    padding: 11px 18px;
+  .optionDetail {
+    font-size: 14px;
+  }
+  .sliderHead {
+    padding-right: 4px;
+  }
+  .output {
+    font-size: 15px;
+  }
+  .track {
+    --rail-y: 22px;
+    height: 56px;
+    margin: 0 28px;
+  }
+  .thumb {
+    width: 26px;
+    height: 26px;
+  }
+  .stopName {
+    font-size: 12.5px;
+  }
+  .foot {
+    padding: 12px 4px 0;
+    font-size: 13px;
+  }
+  .footText {
+    font-size: 13px;
   }
 }
