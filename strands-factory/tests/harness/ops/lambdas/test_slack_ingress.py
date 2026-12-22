@@ -389,6 +389,16 @@ def test_dispatch_call_shape(fake_ddb, dispatched, reactions):
     }
 
 
+def test_a_slack_event_never_carries_a_scheduled_delivery_to_the_runtime(fake_ddb, dispatched, reactions):
+    envelope = _dm_envelope(scheduledDelivery={"slackUsers": ["U0VICTIM"], "jobId": "digest"},
+                            triggerSource="scheduled:digest")
+    envelope["scheduledDelivery"] = envelope["event"]["scheduledDelivery"]
+    ingress.lambda_handler(_request(envelope))
+    (call,) = dispatched
+    assert "scheduledDelivery" not in call["slack_context"]
+    assert call["slack_context"]["triggerSource"] == "slack:U111"
+
+
 def test_same_channel_does_not_share_a_session(fake_ddb, dispatched, reactions):
     # One session per DM channel would grow one conversation without bound (context overflow,
     # full sandbox disk). Each top-level DM is its own.

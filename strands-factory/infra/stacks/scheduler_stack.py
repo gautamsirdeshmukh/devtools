@@ -4,6 +4,8 @@ The schedules table, the jobs EventBridge Scheduler group and the invoker Lambda
 (``strandly.ops.lambdas.scheduled.invoker``). The harness creates and deletes one schedule per job
 (``strandly.ops.schedules``); each fires the invoker, which dispatches the agent runtime.
 
+A ``slack_dm`` job's run reads its recipients from the people directory (DataStack-owned, by name).
+
 A check job's schedule fires the same invoker, which runs the check in the check-runner Lambda
 (``strandly.ops.lambdas.check_runner.handler``, Monty, a logs-only role) and wakes the job's
 conversation when it fires. Every job schedule sends a fire it could not deliver to the schedules
@@ -26,8 +28,10 @@ from constructs import Construct
 from .common import (
     CHECK_RUNNER_TIMEOUT_S,
     JOBS_RECONCILE_SCHEDULE,
+    PEOPLE_COGNITO_GSI,
     SINGLE_INVOKE_LAMBDA_TIMEOUT_S,
     Naming,
+    dynamodb_table_arn,
 )
 from .monty_layer import MONTY_BIN, monty_layer_dir
 
@@ -120,6 +124,7 @@ class SchedulerStack(Stack):
             "STRANDLY_CHECK_RUNNER_ARN": runner.function_arn,
             "STRANDLY_WATCHES_TABLE": naming.watches_table,
             "STRANDLY_METRICS_NAMESPACE": naming.metrics_namespace,
+            "STRANDLY_PEOPLE_TABLE": naming.people_table,
         }
         if secret_arn:
             env_vars["STRANDLY_SECRETS_ARN"] = secret_arn
@@ -190,6 +195,19 @@ class SchedulerStack(Stack):
                 actions=["iam:PassRole"],
                 resources=[jobs_role.role_arn],
                 conditions={"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}},
+            )
+        )
+        # Slack DM jobs: each run reads its recipients' rows and the ones that name who scheduled
+        # and edited it (GetItem, and the by_cognito Query for a portal user). No Scan, no write.
+        people_arn = dynamodb_table_arn(naming.people_table, region=self.region, account=self.account)
+        invoker.add_to_role_policy(
+            iam.PolicyStatement(sid="PeopleRecipients", actions=["dynamodb:GetItem"], resources=[people_arn])
+        )
+        invoker.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="PeopleByCognito",
+                actions=["dynamodb:Query"],
+                resources=[f"{people_arn}/index/{PEOPLE_COGNITO_GSI}"],
             )
         )
         invoker.grant_invoke(jobs_role)

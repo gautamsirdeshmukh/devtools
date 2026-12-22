@@ -665,7 +665,8 @@ class DashboardStack(Stack):
         names, else the shared direct-invoke actor (see the handler). It writes through the harness ``ScheduleService``:
         read/write on the schedules table, create/update/delete/get schedules in the jobs group,
         pass only the jobs scheduler role (to Scheduler), invoke the one runtime (run now), read the
-        run ledger (past runs). The JWT subject and issuer are the stable actor identity.
+        run ledger (past runs), and read the people directory for Slack DM recipients. The JWT
+        subject and issuer are the stable actor identity.
 
         Packaged from ``src/`` like people-admin (``ops/`` is stdlib+boto3), with a layer carrying
         the pinned SDK and ``tzdata`` (job timezones resolve with ``zoneinfo``).
@@ -727,6 +728,22 @@ class DashboardStack(Stack):
                 resources=[f"{people_arn}/index/{PEOPLE_GITHUB_GSI}"],
             )
         )
+        # Slack DM jobs: GetItem checks each recipient a write names, Scan lists who a job may name,
+        # and the by_cognito Query finds the caller's own row (``you``, unsubscribe). No write.
+        fn.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="PeopleRecipients",
+                actions=["dynamodb:GetItem", "dynamodb:Scan"],
+                resources=[people_arn],
+            )
+        )
+        fn.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="PeopleByCognito",
+                actions=["dynamodb:Query"],
+                resources=[f"{people_arn}/index/{PEOPLE_COGNITO_GSI}"],
+            )
+        )
         fn.add_to_role_policy(
             iam.PolicyStatement(
                 sid="JobSchedules",
@@ -768,7 +785,7 @@ class DashboardStack(Stack):
             ("/api/schedules/{id}/runs", (apigw.HttpMethod.GET,)),
             *(
                 (f"/api/schedules/{{id}}/{action}", (apigw.HttpMethod.POST,))
-                for action in ("pause", "resume", "run", "revert")
+                for action in ("pause", "resume", "run", "revert", "unsubscribe")
             ),
         )
         for path, methods in routes:

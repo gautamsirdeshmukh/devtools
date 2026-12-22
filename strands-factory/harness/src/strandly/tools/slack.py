@@ -286,7 +286,7 @@ NOTIFY_TOOL_NAME = "notify_team"
 NOTIFY_DETAILS_MAX = 3500
 
 
-def _post(settings: SlackSettings, payload: dict[str, Any]) -> tuple[str | None, str]:
+def post_message(settings: SlackSettings, payload: dict[str, Any]) -> tuple[str | None, str]:
     """``chat.postMessage``; the posted ``ts`` or ``None`` and an error text. Never raises."""
     try:
         response = _slack_api("chat.postMessage", payload, settings.bot_token)
@@ -383,7 +383,7 @@ def make_notify_team(
         if follow_up:
             if not is_slack_ts(follow_up):
                 return _result("error", f"thread_ts {follow_up!r} is not a Slack message ts.")
-            ts, error = _post(settings, {
+            ts, error = post_message(settings, {
                 "channel": home_channel, "thread_ts": follow_up, "text": f"*{heading}*\n{body}",
                 "unfurl_links": False,
             })
@@ -392,11 +392,11 @@ def make_notify_team(
             record_link(current, follow_up, heading, body, new=False)
             logger.info("notify_team: follow-up posted (thread_ts=%s)", follow_up)
             return _result("success", f"Posted in the existing thread thread_ts={follow_up}.")
-        root, error = _post(settings, {"channel": home_channel, "text": heading, "unfurl_links": False})
+        root, error = post_message(settings, {"channel": home_channel, "text": heading, "unfurl_links": False})
         if root is None:
             return _result("error", error)
         record_link(current, root, heading, body, new=True)
-        reply, error = _post(settings, {
+        reply, error = post_message(settings, {
             "channel": home_channel, "thread_ts": root, "text": body, "unfurl_links": False,
         })
         logger.info("notify_team: posted (thread_ts=%s details=%s)", root, "ok" if reply else "failed")

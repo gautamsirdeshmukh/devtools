@@ -76,7 +76,7 @@ class Env:
             sleep=self.sleeps.append,
         )
 
-    def _launch(self, job, config, *, now, trigger_source):
+    def _launch(self, job, config, *, now, trigger_source, delivery=None):
         self.launches.append(
             {"id": job.id, "prompt": job.run_prompt(), "trigger": trigger_source,
              "session": job.session_id(now), "job": job}

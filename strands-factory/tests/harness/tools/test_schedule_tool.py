@@ -88,7 +88,7 @@ class Env:
             sleep=lambda _s: None,
         )
 
-    def _launch(self, job, config, *, now, trigger_source):
+    def _launch(self, job, config, *, now, trigger_source, delivery=None):
         self.launches.append((job.id, trigger_source))
         self.launched.append(job)
         return RunOutcome("dispatched", job.session_id(now), task_id="t1")
@@ -770,7 +770,7 @@ def test_actual_runtime_transport_lost_ack_is_maybe_dispatched(env, monkeypatch,
 def test_tool_preserves_launch_acceptance_when_last_run_write_fails(env, monkeypatch, caplog, outcome_status):
     env.call(PORTAL, action="create", name="x", prompt="p", when="rate(1 day)")
     sent = []
-    def launch(job, config, *, now, trigger_source):
+    def launch(job, config, *, now, trigger_source, delivery=None):
         sent.append(job.id)
         return RunOutcome(outcome_status, job.session_id(now))
     def record(*a, **kw):

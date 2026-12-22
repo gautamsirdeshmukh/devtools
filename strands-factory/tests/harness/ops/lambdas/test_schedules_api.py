@@ -68,7 +68,7 @@ class Env:
         self.runs: handler.RunsReader | None = None
         self.people: people.PeopleDirectory | None = None
 
-    def _launch(self, job, config, *, now, trigger_source):
+    def _launch(self, job, config, *, now, trigger_source, delivery=None):
         self.launches.append(
             {"id": job.id, "trigger": trigger_source, "slack": dispatch.notify_context(job, HOME_CONFIG)}
         )
@@ -534,7 +534,7 @@ def test_lambda_handler_serializes_and_hides_internal_errors(env, monkeypatch):
 def test_run_now_launches_with_timeouts_inside_the_api_budget(monkeypatch):
     seen: list[tuple[int, int]] = []
 
-    def fake_launch(job, config, *, now, trigger_source):
+    def fake_launch(job, config, *, now, trigger_source, delivery=None):
         seen.append((runtime_client.INVOKE_CONNECT_TIMEOUT_S, runtime_client.INVOKE_READ_TIMEOUT_S))
         raise RuntimeError("boom")
 

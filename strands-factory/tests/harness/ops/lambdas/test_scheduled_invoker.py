@@ -187,7 +187,7 @@ class Env:
             launcher=self._launch,
         )
 
-    def _launch(self, job, config, *, now, trigger_source):
+    def _launch(self, job, config, *, now, trigger_source, delivery=None):
         self.launched.append((job.id, trigger_source))
         return RunOutcome("dispatched", job.session_id(now))
 

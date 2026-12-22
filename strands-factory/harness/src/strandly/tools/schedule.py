@@ -310,9 +310,11 @@ def expression_for(when: str, tz: str) -> str:
 
 def home_only(requester: Requester, home_channel: str | None) -> Requester:
     """The requester with a Slack destination only in the enabled home channel: a Slack DM, or a
-    scheduled run whose job holds any other Slack target, has none."""
+    scheduled run whose job holds any other Slack target or sends Slack DMs, has none."""
     target = requester.notify
-    if target is None or target.kind != "slack" or (home_channel and target.channel == home_channel):
+    if target is None or target.kind == "github" or (
+        target.kind == "slack" and home_channel and target.channel == home_channel
+    ):
         return requester
     return replace(requester, notify=None)
 
@@ -394,6 +396,8 @@ def _where(target: NotifyTarget | None, home_channel: str | None = None) -> str:
         if not home_channel or target.channel != home_channel:
             return nowhere + f"; Slack {target.channel} is not the home channel"
         return f"the home channel {target.channel}" + (f" thread {target.thread_ts}" if target.thread_ts else "")
+    if target.kind == "slack_dm":
+        return f"a Slack DM of the run's final reply to each of {', '.join(target.people)}"
     return str(target.url)
 
 

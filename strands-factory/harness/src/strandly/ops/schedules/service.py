@@ -24,7 +24,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from strandly.ops.schedules import checks, dispatch, expressions
+from strandly.ops.people import PeopleDirectory, is_person_id
+from strandly.ops.schedules import checks, dispatch, expressions, recipients
 from strandly.ops.schedules.dispatch import RunOutcome
 from strandly.ops.schedules.model import (
     CHECK_ID_PREFIX,
@@ -224,9 +225,11 @@ def limits_for(actor: Actor) -> Limits:
 
 
 def notify_target(value: NotifyTarget | Mapping[str, Any] | None) -> NotifyTarget | None:
-    """Parse and check a notify target (a Slack channel/thread or a GitHub issue/PR/discussion).
+    """Parse and check a notify target (a Slack channel/thread, a GitHub issue/PR/discussion, or
+    ``slack_dm`` people-directory ids).
 
-    A Slack DM is refused: a scheduled job never posts to one.
+    A Slack DM channel is refused: a scheduled job never posts to one. A ``slack_dm`` target names
+    people, and the platform posts to each (:mod:`~strandly.ops.schedules.recipients`).
     """
     if value is None or value == {}:
         return None
@@ -245,7 +248,18 @@ def notify_target(value: NotifyTarget | Mapping[str, Any] | None) -> NotifyTarge
         if not _GITHUB_URL_RE.match(target.url or ""):
             raise ValidationError(f"bad GitHub issue/PR/discussion URL {target.url!r}")
         return NotifyTarget("github", url=target.url)
-    raise ValidationError(f"notify kind must be slack or github, not {target.kind!r}")
+    if target.kind == recipients.KIND:
+        people = target.people
+        if (
+            not 1 <= len(people) <= recipients.MAX_RECIPIENTS
+            or len(set(people)) != len(people)
+            or not all(is_person_id(p) for p in people)
+        ):
+            raise ValidationError(
+                f"a Slack DM job names 1 to {recipients.MAX_RECIPIENTS} distinct people-directory ids"
+            )
+        return NotifyTarget(recipients.KIND, people=people)
+    raise ValidationError(f"notify kind must be slack, slack_dm or github, not {target.kind!r}")
 
 
 SLACK_DM_REFUSED = (
@@ -256,6 +270,10 @@ SLACK_NOTIFY_REFUSED = (
     "a job posts to Slack only in the home channel: ask Strandly from the home-channel thread it "
     "should post in, or clear notify (results then go to the home channel when it is on)"
 )
+SLACK_DM_PORTAL_ONLY = (
+    "only the portal's Schedules page chooses who a job sends Slack DMs to and edits a job that "
+    "does; pause, resume, run or delete it, or clear its notify"
+)
 
 
 def resolve_notify(
@@ -263,20 +281,30 @@ def resolve_notify(
     *,
     keep: Iterable[NotifyTarget | None] = (),
     slack_from: NotifyTarget | None = None,
+    check_recipients: Callable[[tuple[str, ...]], None] | None = None,
 ) -> NotifyTarget | None:
     """A job's new notify target, refused when its caller may not set it.
 
-    Never a Slack DM (:func:`notify_target`). Another Slack target is accepted unchanged (one of
-    ``keep``, the job's current target) or from the home-channel conversation the caller speaks in
-    (``slack_from``, which only the agent's ``schedule`` tool passes): that channel's root or the
-    caller's own thread, never another thread. The dashboard API passes
+    Never a Slack DM channel (:func:`notify_target`). Another Slack target is accepted unchanged
+    (one of ``keep``, the job's current target) or from the home-channel conversation the caller
+    speaks in (``slack_from``, which only the agent's ``schedule`` tool passes): that channel's root
+    or the caller's own thread, never another thread. The dashboard API passes
     none: it may keep or clear a Slack target, never set one. Each run checks the target again
     (:func:`dispatch.notify_context`) and posts to Slack only in the enabled home channel.
+
+    A ``slack_dm`` target is kept unchanged, and set only by a caller with ``check_recipients``
+    (the dashboard surface), which raises unless the directory admits them all. Each run checks the
+    recipients again (:func:`recipients.resolve`).
     """
     target = notify_target(value)
-    if target is None or target.kind != "slack":
+    if target is None or target.kind == "github":
         return target
     if any(kept == target for kept in keep):
+        return target
+    if target.kind == recipients.KIND:
+        if check_recipients is None:
+            raise ValidationError(SLACK_DM_PORTAL_ONLY)
+        check_recipients(target.people)
         return target
     if (
         slack_from is not None
@@ -372,6 +400,7 @@ class ScheduleService:
         max_active: int = DEFAULT_MAX_ACTIVE,
         run_check: checks.RunCheck | None = None,
         send: checks.Send = dispatch.send,
+        people: PeopleDirectory | None = None,
     ) -> None:
         self.store = store
         self.timer = timer
@@ -385,6 +414,7 @@ class ScheduleService:
         self._via: dict[str, str] | None = None
         self._run_check = run_check
         self._send = send
+        self._people = people
 
     @classmethod
     def from_settings(cls, settings: ScheduleSettings, **kwargs: Any) -> ScheduleService:
@@ -423,6 +453,18 @@ class ScheduleService:
 
     def _scheduled_run(self) -> bool:
         return self._via is not None and self._via.get("kind") in ("scheduled-run", "message-run")
+
+    def _recipients_check(self, actor: Actor) -> Callable[[tuple[str, ...]], None] | None:
+        """How a write by ``actor`` checks new Slack DM recipients; ``None``: it may not set any."""
+        if actor.surface != SURFACE_DASHBOARD:
+            return None
+
+        def check(people: tuple[str, ...]) -> None:
+            reason = recipients.refusal(self._people, people)
+            if reason:
+                raise ValidationError(reason)
+
+        return check
 
     # --- reads ------------------------------------------------------------------------------
 
@@ -581,7 +623,9 @@ class ScheduleService:
             prompt=spec.prompt,
             skill=spec.skill or None,
             session_mode=spec.session_mode,
-            notify=resolve_notify(spec.notify, slack_from=slack_from),
+            notify=resolve_notify(
+                spec.notify, slack_from=slack_from, check_recipients=self._recipients_check(actor)
+            ),
             status=STATUS_ACTIVE if spec.enabled else STATUS_PAUSED,
             starts_at=spec.starts_at or None,
             created_by=actor,
@@ -715,10 +759,18 @@ class ScheduleService:
     ) -> Job:
         """Change editable fields (``None`` clears ``skill`` / ``notify`` / ``starts_at`` /
         ``expires_at``; an agent's recurring job always keeps an expiry). A Slack ``notify``
-        follows :func:`resolve_notify`."""
+        follows :func:`resolve_notify`. Off the dashboard surface, an edit of a job that sends
+        Slack DMs must replace its ``notify``: what reaches a person's DM is set in the portal."""
         job = self.get(job_id)
         _cancel_only(job)
         self._check_can_modify(job, actor)
+        if (
+            actor.surface != SURFACE_DASHBOARD
+            and job.notify is not None
+            and job.notify.kind == recipients.KIND
+            and ("notify" not in changes or notify_target(changes["notify"]) == job.notify)
+        ):
+            raise ValidationError(SLACK_DM_PORTAL_ONLY)
         return self._update(
             job, changes, actor, expected_version, "update", slack_from=slack_from
         )
@@ -734,7 +786,7 @@ class ScheduleService:
         clear_window: bool = False,
         slack_from: NotifyTarget | None = None,
     ) -> Job:
-        new, new_start, moved = self._prepare_update(job, changes, slack_from=slack_from)
+        new, new_start, moved = self._prepare_update(job, changes, actor, slack_from=slack_from)
         return self._edit(
             job,
             new,
@@ -747,7 +799,8 @@ class ScheduleService:
         )
 
     def _prepare_update(
-        self, job: Job, changes: Mapping[str, Any], *, slack_from: NotifyTarget | None = None,
+        self, job: Job, changes: Mapping[str, Any], actor: Actor, *,
+        slack_from: NotifyTarget | None = None,
     ) -> tuple[Job, bool, bool]:
         unknown = set(changes) - _EDITABLE
         if unknown:
@@ -757,7 +810,10 @@ class ScheduleService:
             # A stored DM target is never kept: any write clears it.
             values.setdefault("notify", None)
         if "notify" in values:
-            values["notify"] = resolve_notify(values["notify"], keep=(job.notify,), slack_from=slack_from)
+            values["notify"] = resolve_notify(
+                values["notify"], keep=(job.notify,), slack_from=slack_from,
+                check_recipients=self._recipients_check(actor),
+            )
         if "expression" in values:
             try:
                 values["kind"] = expressions.parse(str(values["expression"])).kind
@@ -782,7 +838,7 @@ class ScheduleService:
         _cancel_only(job)
         self._check_can_modify(job, actor)
         try:
-            new, new_start, _ = self._prepare_update(job, changes)
+            new, new_start, _ = self._prepare_update(job, changes, actor)
             if new.status in (STATUS_ACTIVE, STATUS_PAUSED):
                 new = new.with_changes(expires_at=self._expiry(new.kind, new.expires_at, self._clock()))
             self._check(new, actor, check_quota=False, new_start=new_start)
@@ -808,6 +864,25 @@ class ScheduleService:
             raise ValidationError(f"job {job_id!r} is {job.status}")
         new = job.with_changes(status=STATUS_PAUSED)
         return self._edit(job, new, "pause", actor, expected_version, check_quota=False, validate=False)
+
+    def unsubscribe(
+        self, job_id: str, person_id: str, actor: Actor, *, expected_version: int | None = None
+    ) -> Job:
+        """Stop the job's Slack DMs to ``person_id``; when the last recipient leaves, ``notify``
+        clears. Like :meth:`pause` it never validates the definition, so anyone can always leave."""
+        job = self.get(job_id)
+        _cancel_only(job)
+        self._check_can_modify(job, actor)
+        self._check_version(job, expected_version)
+        target = job.notify
+        if target is None or target.kind != recipients.KIND or person_id not in target.people:
+            raise ValidationError(f"{person_id!r} gets no Slack DMs from job {job_id!r}")
+        left = tuple(p for p in target.people if p != person_id)
+        new = job.with_changes(notify=NotifyTarget(recipients.KIND, people=left) if left else None)
+        logger.info("schedules: %s unsubscribes %s from job %r", actor.actor, person_id, job.id)
+        return self._edit(
+            job, new, "unsubscribe", actor, expected_version, check_quota=False, validate=False
+        )
 
     def resume(
         self,
@@ -1033,6 +1108,25 @@ class ScheduleService:
             self._config = Config.load()
         return self._config
 
+    def delivery(self, job: Job) -> recipients.Delivery | None:
+        """Who ``job``'s run sends its final reply to as Slack DMs, resolved from the people
+        directory now; ``None`` when it sends none."""
+        if job.notify is None or job.notify.kind != recipients.KIND:
+            return None
+        try:
+            editor = recipients.last_editor(self.store.revisions(job.id))
+        except Exception:  # noqa: BLE001 — the footer only loses its "edited by"
+            logger.warning("schedules: reading job %r revisions failed; no editor credited", job.id, exc_info=True)
+            editor = None
+        return recipients.resolve(self._people, job, editor)
+
+    def _launch_run(self, job: Job, now: datetime, trigger_source: str) -> RunOutcome:
+        """Launch one run of ``job``; a launcher that starts it resolves its DM delivery."""
+        return self._launcher(
+            job, self._config_or_load(), now=now, trigger_source=trigger_source,
+            delivery=lambda: self.delivery(job),
+        )
+
     def run_now(self, job_id: str, actor: Actor) -> RunOutcome:
         """Launch the job immediately (any status), the same way a schedule fire does. The agent
         surface may run one job at most once per ``run_now_gap_seconds``."""
@@ -1055,10 +1149,7 @@ class ScheduleService:
                 f"job {job_id!r} was run by hand less than {gap // 60} minutes ago"
             )
         logger.info("schedules: run_now %r by %s via %s", job.id, actor.actor, self._via)
-        outcome = self._launcher(
-            job, self._config_or_load(), now=now,
-            trigger_source=f"scheduled:{job.id}:manual",
-        )
+        outcome = self._launch_run(job, now, f"scheduled:{job.id}:manual")
         try:
             self.store.record_run(
                 job.id, LastRun(iso(now), outcome.status, outcome.session_id, trigger="manual")
@@ -1073,10 +1164,7 @@ class ScheduleService:
         guards and records)."""
         job = self.get(job_id)
         _cancel_only(job)
-        return self._launcher(
-            job, self._config_or_load(), now=self._clock(),
-            trigger_source=f"scheduled:{job.id}:manual",
-        )
+        return self._launch_run(job, self._clock(), f"scheduled:{job.id}:manual")
 
     def fire(
         self,
@@ -1133,12 +1221,7 @@ class ScheduleService:
         if not self.store.claim(job.id, window=job.window_for(when), last_run=claim):
             logger.info("schedules: job %r already fired in this window; skipped", job.id)
             return "duplicate"
-        outcome = self._launcher(
-            job,
-            self._config_or_load(),
-            now=now,
-            trigger_source=f"scheduled:{job.id}" + (":late" if late else ""),
-        )
+        outcome = self._launch_run(job, now, f"scheduled:{job.id}" + (":late" if late else ""))
         trigger = "late" if late else "schedule"
         self.store.record_run(
             job.id, LastRun(iso(now), outcome.status, outcome.session_id, trigger=trigger)
