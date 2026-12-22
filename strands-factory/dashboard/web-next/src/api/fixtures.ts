@@ -33,6 +33,16 @@ const VIEWER = "example-maintainer";
 const DEPENDENCY_REPORT_ID = "weekly-dependency-report";
 const DEPENDENCY_REPORT_SESSION = `sched-${DEPENDENCY_REPORT_ID}-${day(180)}`;
 
+/** Minutes since the parity job's latest 2 PM UTC launch, and that run's session. */
+const PARITY_RUN_AGO = (() => {
+  const now = new Date();
+  const at = new Date(now);
+  at.setUTCHours(14, 0, 0, 0);
+  if (at > now) at.setUTCDate(at.getUTCDate() - 1);
+  return Math.round((now.getTime() - at.getTime()) / 60_000);
+})();
+const PARITY_SESSION = `sched-daily-parity-sync-${day(PARITY_RUN_AGO)}`;
+
 const REVIEW_1: WorkProduct = {
   work_product_id: "wp_review_0001",
   session_id: "gh-strands-agents-harness-sdk-e0b64059-pr-4212",
@@ -343,9 +353,9 @@ export function mockSchedules(): Schedule[] {
       created_at: iso(60 * 24 * 20),
       updated_at: iso(60 * 24 * 2),
       last_run: {
-        time: iso(60 * 20),
+        time: iso(PARITY_RUN_AGO),
         status: "dispatched",
-        session_id: `sched-daily-parity-sync-${new Date(Date.now() - 20 * 3_600_000).toISOString().slice(0, 10).replace(/-/g, "")}`,
+        session_id: PARITY_SESSION,
         trigger: "schedule",
       },
     },
@@ -526,6 +536,16 @@ export function mockConversations(): SessionSummary[] {
       last_activity: iso(65),
       last_status: "completed",
       result_summary: "Reviewed: 2 suggestions, 1 question.",
+    }),
+    row({
+      session_id: PARITY_SESSION,
+      title: "daily-parity-sync",
+      last_activity: iso(Math.max(PARITY_RUN_AGO - 9, 0)),
+      last_status: "completed",
+      runs: 1,
+      trigger_source: "scheduled:daily-parity-sync",
+      result_summary:
+        "Checked 7 harness-sdk PRs merged yesterday. 5 already match the TypeScript SDK; opened #612 and #613 for the other 2.",
     }),
     row({
       session_id: DEPENDENCY_REPORT_SESSION,
