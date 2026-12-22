@@ -34,14 +34,14 @@ const DEPENDENCY_REPORT_ID = "weekly-dependency-report";
 const DEPENDENCY_REPORT_SESSION = `sched-${DEPENDENCY_REPORT_ID}-${day(180)}`;
 
 /** Minutes since the parity job's latest 2 PM UTC launch, and that run's session. */
-const PARITY_RUN_AGO = (() => {
+export const PARITY_RUN_AGO = (() => {
   const now = new Date();
   const at = new Date(now);
   at.setUTCHours(14, 0, 0, 0);
   if (at > now) at.setUTCDate(at.getUTCDate() - 1);
-  return Math.round((now.getTime() - at.getTime()) / 60_000);
+  return Math.floor((now.getTime() - at.getTime()) / 60_000);
 })();
-const PARITY_SESSION = `sched-daily-parity-sync-${day(PARITY_RUN_AGO)}`;
+export const PARITY_SESSION = `sched-daily-parity-sync-${day(PARITY_RUN_AGO)}`;
 
 const REVIEW_1: WorkProduct = {
   work_product_id: "wp_review_0001",
@@ -545,7 +545,7 @@ export function mockConversations(): SessionSummary[] {
       runs: 1,
       trigger_source: "scheduled:daily-parity-sync",
       result_summary:
-        "Checked 7 harness-sdk PRs merged yesterday. 5 already match the TypeScript SDK; opened #612 and #613 for the other 2.",
+        "Checked 7 harness-sdk PRs merged yesterday. 3 already match the TypeScript SDK and 2 change no code; opened #612 and #613 for the other 2.",
     }),
     row({
       session_id: DEPENDENCY_REPORT_SESSION,

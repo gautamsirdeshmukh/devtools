@@ -179,6 +179,13 @@
   .versionBtn {
     min-height: 44px;
   }
+  /* The version menu already lists each summary; a phone's bar keeps the version and the time. */
+  .bar > .summary {
+    display: none;
+  }
+  .updated {
+    margin-left: auto;
+  }
   .actions {
     padding: 10px 12px;
   }

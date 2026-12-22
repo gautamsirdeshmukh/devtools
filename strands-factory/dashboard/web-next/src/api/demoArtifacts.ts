@@ -1,9 +1,9 @@
 /**
  * Demo task artifacts for the mock API: the Rust port's progress report and the stream fix's review
- * summary, several versions each, written the way the agent's `update_artifact` tool writes them
+ * summary (several versions each) and the parity job's latest report, written the way the agent's `update_artifact` tool writes them
  * (static HTML and CSS that use the theme variables the portal injects).
  */
-import { DEMO_CHATS } from "./fixtures";
+import { DEMO_CHATS, PARITY_RUN_AGO, PARITY_SESSION } from "./fixtures";
 import type { ArtifactAction, ArtifactPage, ArtifactProgress, TaskArtifact } from "./types";
 import { itemToSessionId } from "../lib/sessionId";
 
@@ -134,6 +134,27 @@ function streamPage(rebased: boolean): string {
 <h2>Checks<span>14 of 14 pass</span></h2><div class="checks">${checks.map((c, i) => `<div class="ck">${CHECK}<span>${c}</span><span class="t">${times[i]}</span></div>`).join("")}</div></div>`;
 }
 
+function parityPage(): string {
+  const rows: [string, string, string][] = [
+    ["#4231", "Cap retry backoff at 20 s", "Matches"],
+    ["#4229", "Keep tool results in the final message", "Opened #612"],
+    ["#4228", "Docs: session manager examples", "No code"],
+    ["#4226", "Pass the region to the Bedrock client", "Matches"],
+    ["#4225", "Stream stop reason on cancel", "Opened #613"],
+    ["#4223", "Test: flaky retry timing", "No code"],
+    ["#4220", "Rename the OTEL span attributes", "Matches"],
+  ];
+  const cell = (status: string) =>
+    status.startsWith("Opened") ? `<span class="ok">${status}</span>` : status === "Matches" ? status : `<span class="mut">${status}</span>`;
+  return `${STYLE}<div class="a"><div class="eb">daily-parity-sync · harness-sdk → sdk-typescript</div>
+<h1>Parity report</h1><p class="sub">PRs merged to harness-sdk yesterday, checked against the TypeScript SDK.</p>
+<div class="stats"><div class="st"><b>7</b><span>PRs merged</span></div><div class="st"><b>3</b><span>Already match</span></div><div class="st"><b>2</b><span>Ported, PRs open</span></div></div>
+<h2>PRs<span>2 need a port, 2 have no code change</span></h2>
+<table><thead><tr><th>PR</th><th>Change</th><th>TypeScript SDK</th></tr></thead><tbody>${rows
+    .map(([n, t, st]) => `<tr><td><code>${n}</code></td><td>${t}</td><td>${cell(st)}</td></tr>`)
+    .join("")}</tbody></table></div>`;
+}
+
 interface DemoVersion {
   summary: string;
   minutesAgo: number;
@@ -184,7 +205,13 @@ const STREAM: DemoVersion[] = [
   { summary: "Rebased on main, checks re-ran", minutesAgo: 12, html: () => streamPage(true), progress: { done: 6, total: 6 }, actions: STREAM_ACTIONS },
 ];
 
+const PARITY: DemoVersion[] = [
+  { summary: "Checking 7 PRs", minutesAgo: PARITY_RUN_AGO - 2, html: parityPage, progress: { done: 3, total: 7 } },
+  { summary: "7 PRs checked, 2 ported", minutesAgo: Math.max(PARITY_RUN_AGO - 9, 0), html: parityPage, progress: { done: 7, total: 7 } },
+];
+
 const TITLES: Record<string, string> = {
+  [PARITY_SESSION]: "Parity report",
   [DEMO_CHATS.evalRunner]: "Port the eval runner to Rust",
   [STREAM_FIX_SESSION]: "Fix dropped final delta in stream handler",
 };
@@ -193,6 +220,7 @@ const TITLES: Record<string, string> = {
 function demoVersions(sessionId: string, retrying: boolean): DemoVersion[] | null {
   if (sessionId === DEMO_CHATS.evalRunner) return retrying ? [...RUST, RUST_RETRYING] : RUST;
   if (sessionId === STREAM_FIX_SESSION) return STREAM;
+  if (sessionId === PARITY_SESSION) return PARITY;
   return null;
 }
 

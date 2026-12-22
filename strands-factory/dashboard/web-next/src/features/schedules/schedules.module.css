@@ -1107,3 +1107,10 @@
     grid-template-columns: 96px minmax(0, 1fr);
   }
 }
+
+/* A run's artifact: tall enough to read, without pushing the timeline off screen. */
+.artifactSlot {
+  display: flex;
+  height: min(72vh, 680px);
+  min-height: 420px;
+}

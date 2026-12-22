@@ -49,7 +49,8 @@ export interface ArtifactFrameProps {
   /** True when `page` is the newest version (only then do its buttons show). */
   isLatest: boolean;
   onSelectVersion(version: number | null): void;
-  onAction(action: ArtifactAction): void;
+  /** Sends a button's message to the task's session; without it the page shows no buttons. */
+  onAction?(action: ArtifactAction): void;
   /** A turn is running: the buttons wait for it (they never interrupt). */
   busy: boolean;
   /** Phones: no frame chrome and no full-screen button (the page already fills the screen). */
@@ -135,7 +136,7 @@ export function ArtifactFrame({ page, versions, isLatest, onSelectVersion, onAct
             Back to latest
           </Button>
         </div>
-      ) : page.actions.length > 0 ? (
+      ) : onAction && page.actions.length > 0 ? (
         <div className={classes.actions} role="group" aria-label="Next steps">
           {page.actions.map((a, i) => (
             <Button key={a.id} size="sm" variant={i === 0 ? "primary" : "secondary"} isDisabled={busy} onPress={() => onAction(a)}>

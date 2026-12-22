@@ -25,6 +25,8 @@ import {
 } from "@tabler/icons-react";
 import { useApi } from "../../api/ApiContext";
 import type { Schedule, ScheduleDetail, ScheduleRevision, ScheduleRun, ScheduleRuns, SessionSummary } from "../../api/types";
+import { ArtifactFrame } from "../../components/artifact/ArtifactFrame";
+import { useArtifact } from "../../components/artifact/useArtifact";
 import { Markdown } from "../../components/Markdown";
 import { relTimeAgo } from "../../lib/format";
 import { ROUTES, scheduleLink, sessionLink } from "../../lib/links";
@@ -331,6 +333,19 @@ function latestCaption(run: ScheduleRun, tz: string): string {
  * The latest run: what it produced. A session's artifact goes in this frame once sessions carry
  * one; until then it shows the run's result summary, or its error.
  */
+/** The run's task artifact when it has one (its buttons live in the run's chat), else `fallback`. */
+function RunArtifact({ sessionId, running, fallback }: { sessionId: string; running: boolean; fallback: ReactNode }) {
+  const art = useArtifact(sessionId, running);
+  const task = art.artifact;
+  if (!task) return <div className={classes.frame}>{fallback}</div>;
+  const shown = art.version !== null && art.viewing ? art.viewing.latest : task.latest;
+  return (
+    <div className={classes.artifactSlot}>
+      <ArtifactFrame page={shown} versions={task.versions} isLatest={shown.version === task.latest.version} onSelectVersion={art.select} busy={running} />
+    </div>
+  );
+}
+
 function LatestRun({
   job,
   runs,
@@ -357,41 +372,51 @@ function LatestRun({
           </Button>
         ) : null}
       </div>
-      <div className={classes.frame}>
-        {loading && !runs ? (
-          <SkeletonRows rows={3} label="Loading the latest run" />
-        ) : error && !runs ? (
-          <p className={classes.frameEmpty}>Couldn't load runs: {apiErrorMessage(error)}</p>
-        ) : !run ? (
-          <div className={classes.frameEmpty}>
-            <b>{job.next_runs[0] ? `It first runs ${relFutureWords(job.next_runs[0])}` : "It hasn't run yet"}</b>
-            <span>What it produces shows here after its first run. Run now to see it sooner.</span>
+      {run ? (
+        <RunArtifact key={run.session_id} sessionId={run.session_id} running={run.status === "running"} fallback={<RunSummary job={job} run={run} session={session} />} />
+      ) : (
+        <div className={classes.frame}>
+          {loading && !runs ? (
+            <SkeletonRows rows={3} label="Loading the latest run" />
+          ) : error && !runs ? (
+            <p className={classes.frameEmpty}>Couldn't load runs: {apiErrorMessage(error)}</p>
+          ) : (
+            <div className={classes.frameEmpty}>
+              <b>{job.next_runs[0] ? `It first runs ${relFutureWords(job.next_runs[0])}` : "It hasn't run yet"}</b>
+              <span>What it produces shows here after its first run. Run now to see it sooner.</span>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The latest run's outcome and summary, for a run without an artifact. */
+function RunSummary({ job, run, session }: { job: Schedule; run: ScheduleRun; session: SessionSummary | undefined }) {
+  const tz = job.timezone;
+  return (
+    <>
+      <div className={classes.frameBar}>
+        <StatusMark status={runTone(run)} label={runWord(run.status)} />
+        <span className={classes.frameLabel}>{runWord(run.status)}</span>
+        <span className={classes.frameMeta}>{runMoment(run.started_at, tz)}</span>
+      </div>
+      <div className={classes.frameBody}>
+        {runDot(run.status) === "failed" ? (
+          <p className={classes.frameError}>{run.error ?? session?.error ?? "The run failed without a recorded reason."}</p>
+        ) : null}
+        {session?.result_summary && session.session_id === run.session_id ? (
+          <div className={classes.frameText}>
+            <Markdown text={session.result_summary} />
           </div>
-        ) : (
-          <>
-            <div className={classes.frameBar}>
-              <StatusMark status={runTone(run)} label={runWord(run.status)} />
-              <span className={classes.frameLabel}>{runWord(run.status)}</span>
-              <span className={classes.frameMeta}>{runMoment(run.started_at, tz)}</span>
-            </div>
-            <div className={classes.frameBody}>
-              {runDot(run.status) === "failed" ? (
-                <p className={classes.frameError}>{run.error ?? session?.error ?? "The run failed without a recorded reason."}</p>
-              ) : null}
-              {session?.result_summary && session.session_id === run.session_id ? (
-                <div className={classes.frameText}>
-                  <Markdown text={session.result_summary} />
-                </div>
-              ) : runDot(run.status) === "failed" ? null : (
-                <p className={classes.frameQuiet}>
-                  {run.status === "running" ? "Strandly is still working on this run." : "This run left no summary. Its chat has everything Strandly did."}
-                </p>
-              )}
-            </div>
-          </>
+        ) : runDot(run.status) === "failed" ? null : (
+          <p className={classes.frameQuiet}>
+            {run.status === "running" ? "Strandly is still working on this run." : "This run left no summary. Its chat has everything Strandly did."}
+          </p>
         )}
       </div>
-    </section>
+    </>
   );
 }
 
