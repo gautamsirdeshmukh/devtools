@@ -125,9 +125,12 @@
   color: var(--ui-text-2);
   text-decoration: none;
 }
-.allChats {
+.recent.allChats {
   color: var(--ui-text-3);
-  font-weight: 550;
+  font-weight: 600;
+}
+.recent.allChats:hover {
+  color: var(--ui-text-2);
 }
 .allChats svg {
   flex: none;

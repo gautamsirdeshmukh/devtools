@@ -334,9 +334,6 @@
   padding-inline: 8px;
   white-space: nowrap;
 }
-:global([data-color-scheme="dark"]) .fullSeg [data-selected] {
-  background: color-mix(in oklab, var(--ui-raised), var(--ui-text) 10%);
-}
 .sheetNote {
   margin: -6px 0 0;
   font-size: 12.5px;
