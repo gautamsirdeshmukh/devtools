@@ -301,6 +301,18 @@ A run the 8-hour limit would cut off continues on its own. The limit counts from
 - **Limits.** A check runs every 1 minute to 24 hours (default 5 minutes). It lasts up to 14 days (default 3) and wakes the conversation up to 50 times (default 10). A conversation can hold 10 active check jobs and the deployment 200; they don't count against the 100 agent jobs. Three failed checks in a row end the job and wake the conversation with the error; an expired job wakes it once to say so, and its schedule deletes itself a day later.
 - **What you can do with one.** It is armed and then runs to its end: it can't be paused, edited, or run now. Cancel it by deleting it, from the agent or the Schedules page. The schedules kill switch (`STRANDLY_SCHEDULES_ENABLED`) stops check jobs too.
 
+## Work across sessions
+
+The agent's `sessions` tool lists the team's recent sessions, searches them, and reads one (an id or a GitHub issue, PR, or discussion URL): its latest run's status and result and its last messages. Any run can do that, including a subagent's, and every session is readable from every run.
+
+Search answers "when did we do X?". It matches the query against each session's summary in AgentCore Memory by meaning, then against the ids, titles, prompts, and results of the latest runs by keyword (1,000 for the agent, 300 for the portal and MCP), and returns each session's title, last activity, and a matching line. The portal's Chats search and MCP `session(query=…)` run the same search. Summaries exist only for conversations after the summary strategy was deployed, so older sessions are found by keyword only. Search on MCP needs the dashboard login, not `mcp --agentcore`.
+
+The same tool lets the agent message a session through the scheduled invoker, fire and forget. With no session named it starts a new `spawn-<name>-<random>` session with its own runtime session and sandbox, for parallel work; with a session named, the message joins that session's conversation, so a started session can answer the one that messaged it. The run sees the sender's session id on the first line of its prompt, and the prompt says where to post a result; otherwise it stays in the session. If the session is busy the message is refused, unless the agent interrupts, which supersedes the running turn as a new chat message does. The agent can also cancel a session's run and its background tasks, like the portal's Stop. Any session can be messaged, interrupted, or cancelled, including a person's live portal or Slack conversation.
+
+A run a message starts acts as the team, like a scheduled run, with the same limits: it never runs a job now, and team memory, not the person's, applies even in a Slack DM session. Because it acts as the team, only a run that can change schedules can send or cancel. A run a message starts in a Slack DM session sees that DM's history and can post to the home channel when it is on, never to the DM.
+
+Three limits bound how far messages spread. A chain of messages stops after 10 hops. Every message counts toward the other two, whether it starts a new session or goes to an existing one. One turn sends at most 5 messages. And the runs that messages start from one turn share a budget of 20: each message takes half of what is left, and its run spends one of that half and draws its own messages on the rest, so at most 20 runs descend from a turn. A run at the hop limit can still save a once job: its scheduled run starts again at hop 0 with a fresh budget, so only schedule pacing bounds that path. The scheduled jobs kill switch (`STRANDLY_SCHEDULES_ENABLED`) stops new messages; cancel still works.
+
 ## Who can do what
 
 | Action | Portal and CLI | Slack | GitHub | GitHub Actions | Scheduled or message-started run |
