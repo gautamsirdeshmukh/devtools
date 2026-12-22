@@ -4,9 +4,9 @@
  * the one sentence that says what a job does. A run's outcome is always its ledger row's status;
  * `last_run.status` only says whether the launch happened.
  */
-import type { NotifyTarget, Schedule, ScheduleRun } from "../../api/types";
+import type { NotifyTarget, Schedule, ScheduleRecipient, ScheduleRun } from "../../api/types";
 import { relTimeAgo } from "../../lib/format";
-import { durationText, isSlackDm, presetFor, zoneLabel, type Tone, type Weekday } from "./schedule";
+import { durationText, isSlackDm, listWords, personNames, presetFor, zoneLabel, type Tone, type Weekday } from "./schedule";
 
 /** How many past runs a card's strip shows. */
 export const STRIP_RUNS = 14;
@@ -192,12 +192,14 @@ function threadRef(url: string): string | null {
 }
 
 /**
- * Where the results go, as the sentence's last clause ("comment on **harness-sdk #12**"), or
- * nothing when they stay in the run's chat. A stored Slack DM is never honored, so it says nothing.
+ * Where the results go, as the sentence's last clause ("comment on **harness-sdk #12**", "DMs
+ * **Sam and Priya**"), or nothing when they stay in the run's chat. A stored Slack DM channel is
+ * never honored, so it says nothing.
  */
-function destinationParts(notify: NotifyTarget | null | undefined, verb: "base" | "s"): SentencePart[] {
+function destinationParts(notify: NotifyTarget | null | undefined, verb: "base" | "s", recipients: ScheduleRecipient[]): SentencePart[] {
   const s = verb === "s" ? "s" : "";
   if (notify?.kind === "github") return [{ text: ` and comment${s} on ` }, { text: threadRef(notify.url ?? "") ?? "a GitHub thread", strong: true }];
+  if (notify?.kind === "slack_dm") return [{ text: ` and DM${s} ` }, { text: listWords(personNames(notify.people ?? [], recipients)), strong: true }];
   if (notify?.kind === "slack" && !isSlackDm(notify))
     return [{ text: ` and post${s} in ` }, { text: notify.thread_ts ? "its home-channel thread" : "the home channel", strong: true }];
   return [];
@@ -207,11 +209,12 @@ function destinationParts(notify: NotifyTarget | null | undefined, verb: "base" 
  * What the job does in one sentence, from its schedule, skill, prompt and destination, and nothing
  * else: "Every day at **2 PM UTC**, Strandly runs **parity-sync** in **harness-sdk**." A job
  * without a skill says its prompt's first clause ("Strandly will look for …"), or quotes it when
- * it does not open with a known verb. `when: false` leaves the schedule out (it is not valid yet).
+ * it does not open with a known verb. `when: false` leaves the schedule out (it is not valid yet);
+ * `recipients` names the people a DM job notifies.
  */
 export function jobSentence(
   job: Pick<Schedule, "expression" | "timezone" | "prompt" | "skill"> & { notify?: NotifyTarget | null },
-  { when = true }: { when?: boolean } = {},
+  { when = true, recipients = [] }: { when?: boolean; recipients?: ScheduleRecipient[] } = {},
 ): SentencePart[] {
   const parts: SentencePart[] = [];
   if (when) {
@@ -224,12 +227,12 @@ export function jobSentence(
   if (job.skill) {
     parts.push({ text: "runs " }, { text: job.skill, strong: true });
     if (repo) parts.push({ text: " in " }, { text: repo, strong: true });
-    parts.push(...destinationParts(job.notify, "s"), { text: "." });
+    parts.push(...destinationParts(job.notify, "s", recipients), { text: "." });
     return parts;
   }
   const first = firstClause(job.prompt);
   const [word, ...rest] = first.split(" ");
-  const dest = destinationParts(job.notify, VERBS.has(word?.toLowerCase() ?? "") ? "base" : "s");
+  const dest = destinationParts(job.notify, VERBS.has(word?.toLowerCase() ?? "") ? "base" : "s", recipients);
   if (!first) parts.push({ text: "runs your prompt" }, ...dest, { text: "." });
   else if (VERBS.has(word.toLowerCase())) parts.push({ text: `will ${[word.toLowerCase(), ...rest].join(" ")}` }, ...dest, { text: "." });
   else if (dest.length) parts.push({ text: `works on “${first}”` }, ...dest, { text: "." });

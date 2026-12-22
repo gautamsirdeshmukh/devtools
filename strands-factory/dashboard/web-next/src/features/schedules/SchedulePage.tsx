@@ -24,7 +24,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useApi } from "../../api/ApiContext";
-import type { Schedule, ScheduleDetail, ScheduleRevision, ScheduleRun, ScheduleRuns, SessionSummary } from "../../api/types";
+import type { Schedule, ScheduleDetail, ScheduleList, ScheduleRecipient, ScheduleRevision, ScheduleRun, ScheduleRuns, SessionSummary } from "../../api/types";
 import { ArtifactFrame } from "../../components/artifact/ArtifactFrame";
 import { useArtifact } from "../../components/artifact/useArtifact";
 import { Markdown } from "../../components/Markdown";
@@ -60,10 +60,11 @@ import {
 import { saveEdit } from "./draft";
 import { jobSentence, runDot, runLine, runMoment, runWord, zoneWords, type RunDot } from "./runs";
 import { NEW_SCHEDULE } from "./SchedulesPage";
-import { ScheduleForm } from "./ScheduleForm";
+import { ScheduleForm, type LatestResult } from "./ScheduleForm";
 import classes from "./schedules.module.css";
 
 const HISTORY_PREVIEW = 5;
+const NO_RECIPIENTS: ScheduleRecipient[] = [];
 const LONG_PROMPT_CHARS = 600;
 const LONG_PROMPT_LINES = 10;
 const UPCOMING = 3;
@@ -83,7 +84,7 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
 }
 
 /** The Details disclosure's rows: how it is scheduled and by whom. */
-function jobFacts(job: Schedule): [string, ReactNode][] {
+function jobFacts(job: Schedule, recipients: ScheduleRecipient[]): [string, ReactNode][] {
   const github = job.notify?.kind === "github" && job.notify.url ? job.notify.url : null;
   const rows: [string, ReactNode][] = [
     [
@@ -98,10 +99,10 @@ function jobFacts(job: Schedule): [string, ReactNode][] {
       "Posts to",
       github ? (
         <a key="n" href={github} target="_blank" rel="noreferrer" className={classes.inlineLink}>
-          {notifyText(job.notify)}
+          {notifyText(job.notify, recipients)}
         </a>
       ) : (
-        notifyText(job.notify)
+        notifyText(job.notify, recipients)
       ),
     ],
     ["Conversation", SESSION_MODE_LABELS[job.session_mode] ?? job.session_mode],
@@ -216,10 +217,10 @@ function deletedName(detail: ScheduleDetail): string | null {
 }
 
 /** The job in one sentence, its facts in bold. */
-function Sentence({ job }: { job: Schedule }) {
+function Sentence({ job, recipients }: { job: Schedule; recipients: ScheduleRecipient[] }) {
   return (
     <p className={classes.sentence}>
-      {jobSentence(job).map((part, i) => (part.strong ? <b key={i}>{part.text}</b> : <span key={i}>{part.text}</span>))}
+      {jobSentence(job, { recipients }).map((part, i) => (part.strong ? <b key={i}>{part.text}</b> : <span key={i}>{part.text}</span>))}
     </p>
   );
 }
@@ -442,12 +443,17 @@ function launchAlert(job: Schedule): { status: "failed" | "needs"; title: string
 
 function EditSchedule({
   detail,
+  meta,
+  latest,
   notice,
   onHistory,
   onSaved,
   reload,
 }: {
   detail: ScheduleDetail & { job: Schedule };
+  /** The schedule list's form data (skills, modes, limits, recipients). */
+  meta: { data: ScheduleList | null; error: string | null; reload: () => void };
+  latest?: LatestResult;
   /** A message about what just happened here (a revert from the history). */
   notice: ReactNode;
   onHistory: () => void;
@@ -457,21 +463,9 @@ function EditSchedule({
   const api = useApi();
   const job = detail.job;
   const back = useBack(scheduleLink(job.id));
-  const meta = useAsync(() => api.listSchedules(), []);
+  const backLink = <BackLink to={scheduleLink(job.id)}>{job.name}</BackLink>;
   return (
-    <div className={`${classes.page} ${classes.pageJob}`}>
-      <BackLink to={scheduleLink(job.id)}>{job.name}</BackLink>
-      <PageHeader
-        title={`Edit ${job.name}`}
-        actions={
-          detail.revisions.length > 1 ? (
-            <Button variant="ghost" onPress={onHistory} aria-label="Revert to an earlier version" icon={<IconHistory size={16} stroke={1.8} />}>
-              <span className={classes.wideOnly}>Revert to an earlier version</span>
-            </Button>
-          ) : null
-        }
-      />
-      {notice}
+    <div className={`${classes.page} ${classes.pageForm}`}>
       {meta.data ? (
         <ScheduleForm
           key={job.version}
@@ -479,7 +473,16 @@ function EditSchedule({
           skills={meta.data.skills}
           sessionModes={meta.data.session_modes}
           limits={meta.data.limits}
+          recipients={meta.data.recipients ?? []}
           job={job}
+          latest={latest}
+          back={backLink}
+          titleActions={
+            <Button variant="ghost" size="sm" onPress={onHistory} icon={<IconHistory size={16} stroke={1.8} />}>
+              History
+            </Button>
+          }
+          notice={notice}
           submitLabel="Save changes"
           onCancel={back}
           onReload={reload}
@@ -488,12 +491,18 @@ function EditSchedule({
             onSaved({ tone: "done", title: updated ? "Changes saved" : "Nothing changed" }, updated);
           }}
         />
-      ) : meta.error ? (
-        <Notice tone="failed" title="Couldn't load the form" action={<Button variant="secondary" onPress={meta.reload}>Try again</Button>}>
-          {apiErrorMessage(meta.error)}
-        </Notice>
       ) : (
-        <SkeletonRows rows={4} label="Loading the form" />
+        <>
+          {backLink}
+          {notice}
+          {meta.error ? (
+            <Notice tone="failed" title="Couldn't load the form" action={<Button variant="secondary" onPress={meta.reload}>Try again</Button>}>
+              {apiErrorMessage(meta.error)}
+            </Notice>
+          ) : (
+            <SkeletonRows rows={4} label="Loading the form" />
+          )}
+        </>
       )}
     </div>
   );
@@ -516,6 +525,10 @@ export function SchedulePage() {
   const session = sessions.data?.find((s) => s.session_id === latestSession);
   const [flash, setFlash] = useFlash();
   const editing = params.has("edit");
+  // The form's options and the people a DM job names come from the schedule list, read only when needed.
+  const needsList = editing || data?.job?.notify?.kind === "slack_dm";
+  const meta = useAsync(() => (needsList ? api.listSchedules() : Promise.resolve(null)), [needsList]);
+  const recipients = meta.data?.recipients ?? NO_RECIPIENTS;
   // A message about the job page does not follow into the edit form.
   useEffect(() => {
     if (editing) setFlash(null);
@@ -533,7 +546,7 @@ export function SchedulePage() {
 
   const job = newestJob(data?.job ?? null, written);
   const enabled = wanted && job && wanted.version === job.version ? wanted.on : (job?.enabled ?? false);
-  const facts = useMemo(() => (job && !job.check ? jobFacts(job) : []), [job]);
+  const facts = useMemo(() => (job && !job.check ? jobFacts(job, recipients) : []), [job, recipients]);
 
   const act = async (label: string, fn: () => Promise<void>): Promise<boolean> => {
     if (actionPending.current) return false;
@@ -600,6 +613,7 @@ export function SchedulePage() {
   if (!data) return null;
 
   const sync = job ? syncHint(job) : null;
+  const latestRun = runs.data?.runs[0];
   const alert = job && !job.check ? launchAlert(job) : null;
 
   const runNow = () =>
@@ -715,6 +729,8 @@ export function SchedulePage() {
       <>
         <EditSchedule
           detail={{ ...data, job }}
+          meta={meta}
+          latest={latestRun ? { text: session?.result_summary ?? null, at: latestRun.ended_at ?? session?.last_activity ?? latestRun.started_at } : undefined}
           reload={reload}
           notice={flashNotice}
           onHistory={() => setHistoryOpen(true)}
@@ -837,7 +853,7 @@ export function SchedulePage() {
         <div className={`${classes.jobActions} ${classes.wideActions}`}>{actions}</div>
         {menu}
       </header>
-      <Sentence job={job} />
+      <Sentence job={job} recipients={recipients} />
       <div className={`${classes.jobActions} ${classes.phoneActions}`}>{actions}</div>
       {notices}
       <div className={classes.jobCols}>

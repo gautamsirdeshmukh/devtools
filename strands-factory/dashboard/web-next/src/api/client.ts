@@ -308,6 +308,10 @@ export class LiveApi implements PortalApi {
     });
   }
 
+  unsubscribeSchedule(id: string): Promise<Schedule> {
+    return this.scheduleAction(id, "unsubscribe");
+  }
+
   previewSchedule(spec: ScheduleSpec & { id?: string }): Promise<SchedulePreview> {
     return this.req<SchedulePreview>(`/api/schedules/preview`, { method: "POST", body: JSON.stringify(spec) });
   }

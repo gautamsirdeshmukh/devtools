@@ -36,6 +36,7 @@ import {
   MOCK_HISTORY,
   MOCK_MODEL_PROVIDERS,
   MOCK_PORTAL_ACTOR,
+  MOCK_SCHEDULE_RECIPIENTS,
   MOCK_SCHEDULE_SKILLS,
   MOCK_SESSION_SEARCH,
   MOCK_WORK_PRODUCTS,
@@ -606,8 +607,20 @@ export function mockNextRuns(expression: string, now: number, count = 5, timezon
   return out;
 }
 
-/** Like the server: never a Slack DM; the portal may keep or clear a job's Slack target, never set one. */
+/** The most people one DM job may notify. */
+const MAX_DM_PEOPLE = 10;
+
+/**
+ * Like the server: a DM job names 1 to 10 known people; never a Slack DM channel; the portal may
+ * keep or clear a job's Slack target, never set one.
+ */
 function mockNotifyErrors(notify: NotifyTarget | null | undefined, original?: Schedule): string[] {
+  if (notify?.kind === "slack_dm") {
+    const people = notify.people ?? [];
+    if (people.length < 1 || people.length > MAX_DM_PEOPLE) return [`notify.people must name 1 to ${MAX_DM_PEOPLE} people`];
+    const unknown = people.find((id) => !MOCK_SCHEDULE_RECIPIENTS.some((r) => r.person_id === id));
+    return unknown ? [`notify.people: no person '${unknown}' with a Slack account`] : [];
+  }
   if (notify?.kind !== "slack") return [];
   if ((notify.channel ?? "").startsWith("D")) return ["a scheduled job never posts to a Slack DM"];
   const kept = original?.notify;
@@ -1002,6 +1015,7 @@ export class MockApi implements PortalApi {
       skills: [...MOCK_SCHEDULE_SKILLS],
       session_modes: ["daily", "single", "per-run"],
       limits: { min_interval_minutes: 60, max_prompt_chars: 20000 },
+      recipients: clone(MOCK_SCHEDULE_RECIPIENTS),
       now: new Date().toISOString(),
     };
   }
@@ -1114,6 +1128,16 @@ export class MockApi implements PortalApi {
       throw scheduleError("DELETE", `/api/schedules/${id}`, 409, "conflict", `job '${id}' changed; reload and retry`);
     this.schedules = this.schedules.filter((j) => j.id !== id);
     this.scheduleRevisions.get(id)?.unshift({ rev: job.version + 1, action: "delete", actor: MOCK_ACTOR, at: new Date().toISOString(), snapshot: snapshotOf(job) });
+  }
+
+  async unsubscribeSchedule(id: string): Promise<Schedule> {
+    await delay(80);
+    const job = this.findSchedule(id, "POST", `/api/schedules/${id}/unsubscribe`);
+    const you = MOCK_SCHEDULE_RECIPIENTS.find((r) => r.you)?.person_id;
+    const people = job.notify?.kind === "slack_dm" ? (job.notify.people ?? []) : [];
+    if (!you || !people.includes(you)) return this.withRuns(job);
+    const rest = people.filter((p) => p !== you);
+    return this.writeSchedule(job, { notify: rest.length ? { kind: "slack_dm", people: rest } : null }, "unsubscribe");
   }
 
   async previewSchedule(spec: ScheduleSpec & { id?: string }): Promise<SchedulePreview> {

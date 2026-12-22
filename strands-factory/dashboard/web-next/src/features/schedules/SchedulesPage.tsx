@@ -13,6 +13,7 @@ import { ROUTES, scheduleLink } from "../../lib/links";
 import { useBack } from "../../lib/useBack";
 import { useAsync } from "../../lib/useAsync";
 import { Button, EmptyState, Frog, PageHeader, StatusPill } from "../../ui";
+import { defaultDestination } from "./draft";
 import { BackLink, Notice, RowSwitch, Section, SkeletonRows, useFlash, type Flash } from "./parts";
 import {
   apiErrorMessage,
@@ -171,12 +172,14 @@ function NewSchedule({ list, error, reload }: { list: ScheduleList | null; error
   const [params] = useSearchParams();
   const from = params.get("from");
   const source = list?.jobs.find((j) => j.id === from) ?? null;
-  // A copy starts from the job's definition under a new name, switched on.
-  const initial = useMemo(() => (source ? { ...formFromJob(source), name: `${source.name} copy` } : defaultForm()), [source]);
+  // A copy starts from the job's definition under a new name, switched on; a new job DMs the viewer.
+  const initial = useMemo(
+    () => (source ? { ...formFromJob(source), name: `${source.name} copy` } : { ...defaultForm(), ...defaultDestination(list?.recipients ?? []) }),
+    [source, list],
+  );
+  const backLink = <BackLink to={ROUTES.schedules}>Schedules</BackLink>;
   return (
-    <div className={`${classes.page} ${classes.pageJob}`}>
-      <BackLink to={ROUTES.schedules}>Schedules</BackLink>
-      <PageHeader title={source ? `Copy of ${source.name}` : "New schedule"} />
+    <div className={`${classes.page} ${classes.pageForm}`}>
       {list ? (
         <ScheduleForm
           key={source?.id ?? "new"}
@@ -184,6 +187,8 @@ function NewSchedule({ list, error, reload }: { list: ScheduleList | null; error
           skills={list.skills}
           sessionModes={list.session_modes}
           limits={list.limits}
+          recipients={list.recipients ?? []}
+          back={backLink}
           submitLabel="Create schedule"
           onCancel={back}
           onSubmit={async (form) => {
@@ -196,10 +201,11 @@ function NewSchedule({ list, error, reload }: { list: ScheduleList | null; error
             navigate(scheduleLink(job.id), { replace: true, state: { flash } });
           }}
         />
-      ) : error ? (
-        <LoadError error={error} onRetry={reload} />
       ) : (
-        <SkeletonRows rows={4} label="Loading the form" />
+        <>
+          {backLink}
+          {error ? <LoadError error={error} onRetry={reload} /> : <SkeletonRows rows={4} label="Loading the form" />}
+        </>
       )}
     </div>
   );

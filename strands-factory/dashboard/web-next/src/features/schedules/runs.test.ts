@@ -125,6 +125,13 @@ describe("schedule words and sentence", () => {
     const home = job({ notify: { kind: "slack", channel: "C0HOME", thread_ts: "1.2" } });
     expect(text(jobSentence(home))).toBe("Every day at 2 PM UTC, Strandly runs parity-sync in harness-sdk and posts in its home-channel thread.");
     expect(text(jobSentence(job({ notify: { kind: "slack", channel: "D0ALICE" } })))).toBe("Every day at 2 PM UTC, Strandly runs parity-sync in harness-sdk.");
+    const dm = { kind: "slack_dm" as const, people: ["p1", "p2"] };
+    const team = [
+      { person_id: "p1", name: "Sam Rivera", you: true },
+      { person_id: "p2", name: "Priya Nair", you: false },
+    ];
+    expect(text(jobSentence(job({ notify: dm }), { recipients: team }))).toBe("Every day at 2 PM UTC, Strandly runs parity-sync in harness-sdk and DMs Sam and Priya.");
+    expect(text(jobSentence(job({ notify: dm })))).toBe("Every day at 2 PM UTC, Strandly runs parity-sync in harness-sdk and DMs 2 people.");
   });
 });
 
