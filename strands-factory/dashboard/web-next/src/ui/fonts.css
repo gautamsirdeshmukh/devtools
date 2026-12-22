@@ -1,0 +1,76 @@
+/* The bundled font choices (ui/fonts.ts). Lato and Maple Mono are under the SIL Open Font License
+   (OFL.txt beside each); the files are the original fonts rewrapped as WOFF, tables unchanged, as
+   the OFL allows without renaming. A browser fetches a face only once text uses it, and an
+   installed copy comes first. */
+
+@font-face {
+  font-family: "Lato";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: local("Lato Regular"), local("Lato-Regular"), url("./fonts/Lato/Lato-Regular.woff") format("woff");
+}
+@font-face {
+  font-family: "Lato";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: local("Lato Italic"), local("Lato-Italic"), url("./fonts/Lato/Lato-Italic.woff") format("woff");
+}
+@font-face {
+  font-family: "Lato";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: local("Lato Medium"), local("Lato-Medium"), url("./fonts/Lato/Lato-Medium.woff") format("woff");
+}
+@font-face {
+  font-family: "Lato";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: local("Lato Semibold"), local("Lato-Semibold"), url("./fonts/Lato/Lato-SemiBold.woff") format("woff");
+}
+@font-face {
+  font-family: "Lato";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: local("Lato Bold"), local("Lato-Bold"), url("./fonts/Lato/Lato-Bold.woff") format("woff");
+}
+
+@font-face {
+  font-family: "Maple Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: local("Maple Mono Regular"), local("MapleMono-Regular"), url("./fonts/MapleMono/MapleMono-Regular.woff") format("woff");
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: local("Maple Mono Italic"), local("MapleMono-Italic"), url("./fonts/MapleMono/MapleMono-Italic.woff") format("woff");
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: local("Maple Mono Medium"), local("MapleMono-Medium"), url("./fonts/MapleMono/MapleMono-Medium.woff") format("woff");
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: local("Maple Mono SemiBold"), local("MapleMono-SemiBold"), url("./fonts/MapleMono/MapleMono-SemiBold.woff") format("woff");
+}
+@font-face {
+  font-family: "Maple Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: local("Maple Mono Bold"), local("MapleMono-Bold"), url("./fonts/MapleMono/MapleMono-Bold.woff") format("woff");
+}

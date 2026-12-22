@@ -15,6 +15,7 @@ import { isOwnedBy, primaryLabel, sortByActivity } from "../features/strandly/fi
 import { ROUTES, sessionLink } from "../lib/links";
 import { Count, DEFAULT_PERSONALITY, Frog, Tip, Wordmark, personality } from "../ui";
 import { useThemeColorSync } from "../features/settings/themeColor";
+import { ThemeToggle } from "../ui/ThemeToggle";
 import { useNeedsCount } from "./needsCount";
 import classes from "./Shell.module.css";
 
@@ -153,9 +154,12 @@ export function Shell({ children }: { children: ReactNode }) {
               </span>
             </span>
           )}
-          <NavLink to={ROUTES.settings} className={classes.gear} aria-label="Settings">
-            <IconSettings size={18} stroke={1.7} />
-          </NavLink>
+          <span className={classes.footActions}>
+            <ThemeToggle />
+            <NavLink to={ROUTES.settings} className={classes.gear} aria-label="Settings">
+              <IconSettings size={18} stroke={1.7} />
+            </NavLink>
+          </span>
         </div>
       </nav>
 
