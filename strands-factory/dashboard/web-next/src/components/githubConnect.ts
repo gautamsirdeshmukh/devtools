@@ -13,11 +13,6 @@ export type TokenKind = "fine-grained" | "classic" | "oauth" | "app" | "unknown"
 const TOKEN_NAME = "Strandly portal";
 const EXPIRES_IN_DAYS = 90;
 const FINE_GRAINED_NEW = "https://github.com/settings/personal-access-tokens/new";
-const CLASSIC_NEW = "https://github.com/settings/tokens/new";
-
-/** GitHub's own names for the permissions, as its token form shows them. */
-const READ_REPO = ["Actions", "Commit statuses", "Contents", "Issues", "Metadata", "Pull requests"];
-const WRITE_REPO = ["Actions", "Contents", "Issues", "Pull requests"];
 
 export function tokenKind(raw: string): TokenKind {
   const t = raw.trim();
@@ -54,15 +49,6 @@ export function checkProblem(message: string): string {
   return text ? `GitHub said: ${text}.` : "GitHub couldn't check this token. Paste it again.";
 }
 
-/** The permissions a token for `access` asks for, grouped by level, in GitHub's words. */
-export function tokenPermissions(access: TokenAccess, withOrg: boolean): { level: string; names: string[] }[] {
-  const members = withOrg ? ["Members (organization)"] : [];
-  if (access === "read") return [{ level: "Read-only", names: [...READ_REPO, ...members] }];
-  return [
-    { level: "Read and write", names: WRITE_REPO },
-    { level: "Read-only", names: [...READ_REPO.filter((n) => !WRITE_REPO.includes(n)), ...members] },
-  ];
-}
 
 /**
  * GitHub's new fine-grained token page, prefilled through its documented URL parameters: name,
@@ -88,11 +74,6 @@ export function fineGrainedTokenUrl({ access, owner, origin }: { access: TokenAc
   return `${FINE_GRAINED_NEW}?${params.toString()}`;
 }
 
-/** The classic token page with its scopes ticked: `read:org` to read, plus `repo` to act. */
-export function classicTokenUrl(access: TokenAccess): string {
-  const scopes = access === "write" ? "repo,read:org" : "read:org";
-  return `${CLASSIC_NEW}?${new URLSearchParams({ description: TOKEN_NAME, scopes }).toString()}`;
-}
 
 /** What this browser remembers about its saved token: never the token itself. */
 export interface TokenInfo {

@@ -798,7 +798,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
     let launch;
     setLaunching(true);
     try {
-      // Identity + the user's standing "Strandly context" (Settings) ride every turn: merge them
+      // Identity + the user's Personalization text (Settings) ride every turn: merge them
       // into whatever ambient context the surrounding view supplied — or carry them alone.
       const userContext = getUserContext();
       const base: InvocationContext = { surface: "maintainer-portal", ...invocationContext };

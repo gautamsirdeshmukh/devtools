@@ -259,7 +259,7 @@ export function IssuesPage() {
         end={noAccess || badToken ? null : <RefreshButton onPress={() => load(true)} busy={refreshing} isDisabled={busy} />}
       />
       {badToken ? (
-        <NoTokenState title="GitHub didn't accept your token" message={tokenProblem(tokenError ?? "")} action="Update your GitHub token" />
+        <NoTokenState title="GitHub didn't accept your token" message={tokenProblem(tokenError ?? "")} />
       ) : noAccess ? (
         <NoTokenState message="Add a GitHub token to search and triage the open issues in your orgs." />
       ) : (

@@ -449,7 +449,7 @@ export function PullPage() {
   const badToken = !!tokenError && !viewer && !validating;
 
   let content;
-  if (badToken) content = <NoTokenState title="GitHub didn't accept your token" message={tokenProblem(tokenError ?? "")} action="Update your GitHub token" />;
+  if (badToken) content = <NoTokenState title="GitHub didn't accept your token" message={tokenProblem(tokenError ?? "")} />;
   else if (noAccess) content = <NoTokenState message="Add a GitHub token to read and review pull requests." />;
   else if (!validRoute)
     content = <ListMessage icon={<IconAlertCircle size={26} stroke={1.6} />} title="This isn't a pull request we can open" />;

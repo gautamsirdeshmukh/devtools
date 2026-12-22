@@ -85,7 +85,7 @@ export interface InvocationContext {
    */
   user?: { login: string; name?: string };
   /**
-   * The user's standing "Strandly context" from Settings — free text about who they are / how they
+   * The user's Personalization text from Settings — free text about who they are / how they
    * want answers (see lib/userContext). Rendered by the runtime inside the same labeled ambient
    * block; clamped client-side to USER_CONTEXT_MAX_CHARS.
    */

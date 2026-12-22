@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TokenCheck } from "../github/types";
-import { checkToken, classicTokenUrl, fineGrainedTokenUrl, tokenKind } from "./githubConnect";
+import { checkToken, fineGrainedTokenUrl, tokenKind } from "./githubConnect";
 
 const FINE = `github_pat_${"A".repeat(22)}_${"b".repeat(59)}`;
 const CLASSIC = `ghp_${"c".repeat(36)}`;
@@ -32,8 +32,6 @@ describe("connecting GitHub", () => {
     expect(write.searchParams.has("target_name")).toBe(false);
     expect(write.searchParams.has("members")).toBe(false);
 
-    expect(new URL(classicTokenUrl("read")).searchParams.get("scopes")).toBe("read:org");
-    expect(new URL(classicTokenUrl("write")).searchParams.get("scopes")).toBe("repo,read:org");
   });
 
   it("tells the kinds of pasted value apart", () => {
