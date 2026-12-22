@@ -31,6 +31,16 @@ body {
   }
 }
 
+/* Reduced motion: state changes (switches, chevrons, panels) land at once. Components keep
+   their own rules for animations such as spinners. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+
 /* Links without underline until hover — fewer lines. */
 a {
   text-decoration: none;
@@ -49,8 +59,8 @@ a:hover {
   white-space: nowrap;
 }
 
-/* Syntax highlighting — highlight.js `hljs-*` scopes, GitHub's light/dark palette picked per Mantine
-   color scheme. Global on purpose: the classes are emitted by rehype-highlight (Markdown code blocks)
+/* Syntax highlighting — highlight.js `hljs-*` scopes, GitHub's light/dark palette picked by `light-dark()`
+   from the page's `color-scheme`. Global on purpose: the classes are emitted by rehype-highlight (Markdown code blocks)
    and by the PR diff tokenizer (features/pulls/highlight.ts), neither of which goes through a CSS
    Module. Light comments use Primer's darker muted gray: GitHub's #6e7781 is tuned for a white
    background and falls under 4.5:1 on gray-0. */
