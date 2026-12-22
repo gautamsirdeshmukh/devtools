@@ -1,41 +1,77 @@
 /**
- * The create / edit form for a scheduled job, with a live preview of the next 5 runs (the server
- * validates the spec exactly as a save would, so its errors show before submitting).
+ * The create / edit form for a scheduled job, on one page: what Strandly should do, when, where
+ * results go and, behind More options, the rest. A preview card says the job in one sentence and
+ * lists its next runs; the server checks the draft exactly as a save would, so its errors show on
+ * the fields before submitting. On phones the card folds into a bar above the save button.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Button as AriaButton, Disclosure, DisclosurePanel } from "react-aria-components";
-import { IconChevronRight } from "@tabler/icons-react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Button as AriaButton,
+  Disclosure,
+  DisclosurePanel,
+  Input,
+  Label,
+  Text,
+  TextArea,
+  TextField as AriaTextField,
+} from "react-aria-components";
+import {
+  IconAlertCircle,
+  IconBrandGithub,
+  IconCheck,
+  IconChevronRight,
+  IconChevronUp,
+  IconClock,
+  IconHash,
+  IconInfoCircle,
+  IconLink,
+  IconMessage,
+  IconX,
+} from "@tabler/icons-react";
 import { useApi } from "../../api/ApiContext";
-import type { ScheduleLimits, SchedulePreview, ScheduleStatus, SessionMode } from "../../api/types";
-import { Button, Segmented, Select, StatusMark, Switch, TextField } from "../../ui";
-import { DayPicker, ZoneField } from "./fields";
+import type { Schedule, ScheduleLimits, SchedulePreview, SessionMode } from "../../api/types";
+import { relTimeAgo } from "../../lib/format";
+import { Button, Segmented, Select, TextField } from "../../ui";
+import { ChoiceCards, ChoiceChips, DayPicker, PillSelect, StartOff, timeOptions, ZoneLink, type CardOption } from "./fields";
+import { CONVERSATION_WORDS, editChanges, errorField, named, nameFromPrompt, runRows, sentenceCase, type ChangeRow, type ErrorField } from "./draft";
 import { Notice } from "./parts";
+import { jobSentence, scheduleWords, zoneWords, type SentencePart } from "./runs";
 import {
   apiErrorMessage,
   browserTimezone,
-  formatInZone,
+  changesFromForm,
   formErrors,
-  githubRef,
   isConflict,
-  SESSION_MODE_LABELS,
+  notifyFor,
   previewFromForm,
-  timezoneOptions,
   zoneLabel,
   type NotifyKind,
   type ScheduleForm as Form,
 } from "./schedule";
-import classes from "./schedules.module.css";
+import classes from "./form.module.css";
 
 const PREVIEW_DEBOUNCE_MS = 400;
+/** The prompt's length shows once it passes this share of the limit. */
+const COUNTER_FROM = 0.8;
 
-type When = "once" | "daily" | "weekly" | "hours" | "custom";
+type When = "once" | "daily" | "weekdays" | "weekly" | "hours" | "custom";
 const WHEN_OPTIONS: { value: When; label: string }[] = [
   { value: "once", label: "Once" },
-  { value: "daily", label: "Daily" },
+  { value: "daily", label: "Every day" },
+  { value: "weekdays", label: "Weekdays" },
   { value: "weekly", label: "Weekly" },
-  { value: "hours", label: "Hourly" },
+  { value: "hours", label: "Every N hours" },
   { value: "custom", label: "Custom" },
 ];
+const HOURS = ["1", "2", "3", "4", "6", "8", "12"];
+const MODE_ORDER: SessionMode[] = ["daily", "per-run", "single"];
+const MODE_HELP: Record<string, string> = {
+  daily: "Runs on the same day continue one conversation.",
+  "per-run": "Every run starts a new conversation.",
+  single: "Every run continues the same conversation.",
+};
+const MORE_FIELDS: ErrorField[] = ["name", "skill", "sessionMode", "endDate"];
+const WHEN_FIELDS = ["onceDate", "onceTime", "time", "everyHours", "custom"] as const;
 
 /** The minimum interval in words: "hour", "2 hours", "90 minutes". */
 function intervalText(minutes: number): string {
@@ -43,11 +79,11 @@ function intervalText(minutes: number): string {
   return minutes % 60 === 0 ? `${minutes / 60} hours` : `${minutes} minutes`;
 }
 
-/** Where results go, as the end of "Each run acts as the team and posts to …". */
-function postsTo(form: Form): string {
-  if (form.notifyKind === "github") return githubRef(form.notifyUrl) ?? "a GitHub thread";
-  if (form.notifyKind === "slack") return "its Slack target, while that is the home channel";
-  return "the team's home channel, when it has one";
+/** What the server said about the draft; `unreachable` holds why the check itself failed. */
+interface Check {
+  result: SchedulePreview | null;
+  checking: boolean;
+  unreachable: string | null;
 }
 
 export function ScheduleForm({
@@ -55,8 +91,7 @@ export function ScheduleForm({
   skills,
   sessionModes,
   limits,
-  jobId,
-  status,
+  job,
   submitLabel,
   onSubmit,
   onCancel,
@@ -66,9 +101,8 @@ export function ScheduleForm({
   skills: string[];
   sessionModes: SessionMode[];
   limits?: ScheduleLimits;
-  /** Set when editing: the preview keeps that job's phase. */
-  jobId?: string;
-  status?: ScheduleStatus;
+  /** Set when editing: the preview keeps that job's phase, and the form shows what changed. */
+  job?: Schedule;
   submitLabel: string;
   onSubmit: (form: Form) => Promise<void>;
   onCancel: () => void;
@@ -76,40 +110,35 @@ export function ScheduleForm({
   onReload?: () => void;
 }) {
   const api = useApi();
+  const id = useId();
   const [form, setForm] = useState<Form>(initial);
-  const [showErrors, setShowErrors] = useState(false);
+  const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [serverError, setServerError] = useState<{ message: string; conflict: boolean } | null>(null);
-  const [preview, setPreview] = useState<SchedulePreview | null>(null);
-  const [previewing, setPreviewing] = useState(false);
+  const [saveError, setSaveError] = useState<{ message: string; conflict: boolean } | null>(null);
+  const [check, setCheck] = useState<Check>({ result: null, checking: false, unreachable: null });
   const [moreOpen, setMoreOpen] = useState(false);
+  const [dockOpen, setDockOpen] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
 
-  const errors = useMemo(() => formErrors(form, limits), [form, limits]);
-  const shown = (key: keyof Form) => (showErrors ? errors[key] : undefined);
-  const zones = useMemo(() => timezoneOptions(form.timezone), [form.timezone]);
-  const localZone = browserTimezone();
+  const draft = useMemo(() => named(form), [form]);
   const when: When = form.kind === "once" ? "once" : form.preset;
-  const setWhen = (w: When) =>
-    setForm((f) => (w === "once" ? { ...f, kind: "once" } : { ...f, kind: "recurring", preset: w }));
+  const setWhen = (w: When) => setForm((f) => (w === "once" ? { ...f, kind: "once" } : { ...f, kind: "recurring", preset: w }));
 
-  // The preview is about WHEN: placeholder name/prompt keep "fill these in" out of its errors.
-  const spec = previewFromForm(form, jobId);
+  const spec = previewFromForm(draft, job?.id);
   const previewKey = JSON.stringify(spec);
   useEffect(() => {
-    setPreviewing(Boolean(spec.expression));
     if (!spec.expression) {
-      setPreview(null);
+      setCheck({ result: null, checking: false, unreachable: null });
       return;
     }
+    setCheck((c) => ({ ...c, checking: true }));
     let live = true;
     const timer = setTimeout(() => {
       api
-        .previewSchedule({ ...JSON.parse(previewKey) })
-        .then((p) => live && setPreview(p))
-        .catch((e) => live && setPreview({ ok: false, errors: [apiErrorMessage(e)], kind: null, next_runs: [] }))
-        .finally(() => live && setPreviewing(false));
+        .previewSchedule(JSON.parse(previewKey))
+        .then((result) => live && setCheck({ result, checking: false, unreachable: null }))
+        .catch((e) => live && setCheck({ result: null, checking: false, unreachable: apiErrorMessage(e) }));
     }, PREVIEW_DEBOUNCE_MS);
     return () => {
       live = false;
@@ -118,9 +147,30 @@ export function ScheduleForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, previewKey]);
 
+  // What the form is missing shows after a save attempt; what the server said shows on its field at once.
+  const missing = useMemo(() => (tried ? formErrors(form, limits) : {}), [tried, form, limits]);
+  const serverErrors = useMemo(() => {
+    const out = new Map<ErrorField, string>();
+    const said = [...(check.result && !check.result.ok ? check.result.errors : []), ...(saveError && !saveError.conflict ? [saveError.message] : [])];
+    for (const message of said) {
+      const field = errorField(message);
+      if (field && !out.has(field)) out.set(field, sentenceCase(message));
+    }
+    return out;
+  }, [check.result, saveError]);
+  const whenError = WHEN_FIELDS.map((k) => missing[k]).find(Boolean) ?? serverErrors.get("expression");
+  const promptError = missing.prompt ?? serverErrors.get("prompt");
+  const urlError = missing.notifyUrl ?? serverErrors.get("notifyUrl");
+  const endError = missing.endDate ?? serverErrors.get("endDate");
+  const moreError = MORE_FIELDS.some((f) => serverErrors.has(f)) || Boolean(missing.endDate);
+
+  const changes = useMemo(() => (job ? changesFromForm(job, draft) : {}), [job, draft]);
+  const changed = (...keys: string[]) => keys.some((k) => k in changes);
+
   const submit = async () => {
-    setShowErrors(true);
-    setServerError(null);
+    setTried(true);
+    setSaveError(null);
+    const errors = formErrors(form, limits);
     if (Object.keys(errors).length > 0) {
       if (errors.endDate) setMoreOpen(true);
       // After the errors render, move focus to the first field that has one.
@@ -129,25 +179,49 @@ export function ScheduleForm({
     }
     setSaving(true);
     try {
-      await onSubmit(form);
+      await onSubmit(draft);
     } catch (e) {
-      setServerError({ message: apiErrorMessage(e), conflict: isConflict(e) });
+      const message = apiErrorMessage(e);
+      setSaveError({ message, conflict: isConflict(e) });
+      const field = errorField(message);
+      if (field && MORE_FIELDS.includes(field)) setMoreOpen(true);
     } finally {
       setSaving(false);
     }
   };
 
-  const notifyOptions: { id: NotifyKind; label: string }[] = [
-    { id: "", label: "The team's home channel" },
-    // A home-channel thread is set only from that thread; here it can only be kept.
-    ...(initial.notifyKind === "slack" && initial.notifyChannel ? [{ id: "slack" as const, label: "Current Slack target" }] : []),
-    { id: "github", label: "A GitHub issue or PR" },
+  const keptSlack = initial.notifyKind === "slack" && Boolean(initial.notifyChannel);
+  const destinations: CardOption<NotifyKind>[] = [
+    { value: "", icon: <IconMessage size={15} stroke={1.8} aria-hidden />, title: "In Strandly", description: "Read it in the run's chat" },
+    // A home-channel target is set only from that thread; here it can only be kept or cleared.
+    ...(keptSlack
+      ? [
+          {
+            value: "slack" as const,
+            icon: <IconHash size={15} stroke={1.8} aria-hidden />,
+            title: "Current Slack target",
+            description: initial.notifyThread ? "Its home-channel thread" : "The home channel",
+          },
+        ]
+      : []),
+    { value: "github", icon: <IconBrandGithub size={15} stroke={1.8} aria-hidden />, title: "A GitHub issue or PR", description: "Comments there each run" },
   ];
-  const moreSummary = [
-    form.skill || "No skill",
-    SESSION_MODE_LABELS[form.sessionMode] ?? form.sessionMode,
-    ...(form.kind === "recurring" && form.endDate ? [`ends ${form.endDate}`] : []),
-  ].join(" · ");
+  const modes = MODE_ORDER.filter((m) => sessionModes.includes(m));
+  const hours = HOURS.includes(form.everyHours) || !form.everyHours ? HOURS : [...HOURS, form.everyHours].sort((a, b) => Number(a) - Number(b));
+  const refused = Boolean(check.result && !check.result.ok);
+  const nearLimit = limits && form.prompt.length >= limits.max_prompt_chars * COUNTER_FROM;
+  const whenErrorId = `${id}-when-help`;
+
+  const preview = (
+    <PreviewBody
+      check={check}
+      draft={draft}
+      expression={spec.expression}
+      job={job}
+      changes={job ? editChanges(job, draft) : []}
+      startsOff={!job && !form.enabled}
+    />
+  );
 
   return (
     <form
@@ -159,207 +233,257 @@ export function ScheduleForm({
       }}
       noValidate
     >
-      {status === "completed" ? (
+      {job?.status === "completed" ? (
         <Notice tone="none" title="This one-shot job has completed">
           Editing its details or time does not schedule it again. To run it again automatically, choose a future
           time, save, then select Resume.
         </Notice>
       ) : null}
-      <div className={classes.formGrid}>
-        <div className={classes.formTop}>
-          <div className={classes.field}>
-            <TextField
-              label="What should Strandly do?"
-              multiline
+      <div className={classes.cols}>
+        <div className={classes.main}>
+          <section className={classes.section}>
+            <h2 className={classes.question}>
+              <span id={`${id}-prompt`}>What should Strandly do?</span>
+              {changed("prompt") ? <ChangedTag /> : null}
+            </h2>
+            <AriaTextField
+              aria-labelledby={`${id}-prompt`}
               value={form.prompt}
               onChange={(v) => set("prompt", v)}
-              error={shown("prompt")}
-              placeholder="Look for tests that failed and then passed on main in the last day. Open an issue for each new one."
-              description={limits ? `${form.prompt.length.toLocaleString()} of ${limits.max_prompt_chars.toLocaleString()} characters` : undefined}
-              className={classes.promptField}
-            />
-          </div>
-          <div className={classes.field}>
-            <TextField label="Name" value={form.name} onChange={(v) => set("name", v)} error={shown("name")} placeholder="Flaky test sweep" />
-          </div>
-
-          <div className={classes.field} role="group" aria-labelledby="schedule-when">
-            <span className={classes.label} id="schedule-when">
-              When
-            </span>
-            <div className={classes.whenSeg}>
-              <Segmented label="How often" options={WHEN_OPTIONS} value={when} onChange={setWhen} fullWidth />
-            </div>
-            {when === "once" ? (
-              <>
-                <div className={classes.two}>
-                  <TextField type="date" label="Date" value={form.onceDate} onChange={(v) => set("onceDate", v)} error={shown("onceDate")} />
-                  <TextField type="time" label="Time" value={form.onceTime} onChange={(v) => set("onceTime", v)} error={shown("onceTime")} />
-                </div>
-                <div className={classes.one}>
-                  <ZoneField label="Timezone" value={form.timezone} onChange={(tz) => set("timezone", tz)} zones={zones} />
-                </div>
-              </>
-            ) : when === "daily" || when === "weekly" ? (
-              <>
-                {when === "weekly" ? <DayPicker value={form.weekday} onChange={(d) => set("weekday", d)} /> : null}
-                <div className={classes.two}>
-                  <TextField type="time" label="Time" value={form.time} onChange={(v) => set("time", v)} error={shown("time")} />
-                  <ZoneField label="Timezone" value={form.timezone} onChange={(tz) => set("timezone", tz)} zones={zones} />
-                </div>
-              </>
-            ) : when === "hours" ? (
-              <div className={classes.every}>
-                <span aria-hidden>Every</span>
-                <TextField
-                  type="number"
-                  min={1}
-                  step={1}
-                  inputMode="numeric"
-                  aria-label="Hours between runs"
-                  value={form.everyHours}
-                  onChange={(v) => set("everyHours", v)}
-                  error={shown("everyHours")}
-                  className={classes.everyInput}
-                />
-                <span aria-hidden>hours</span>
+              isInvalid={Boolean(promptError)}
+              className={`${classes.promptBox} ${promptError ? classes.promptBad : ""}`}
+            >
+              <TextArea
+                rows={3}
+                className={classes.promptInput}
+                placeholder="Look for tests that failed and then passed on main in the last day. Open an issue for each new one."
+              />
+              <div className={classes.promptFoot}>
+                {promptError ? (
+                  <Text slot="errorMessage" className={classes.footError}>
+                    <IconAlertCircle size={14} stroke={1.8} aria-hidden />
+                    {promptError}
+                  </Text>
+                ) : (
+                  <Text slot="description" className={classes.footHint}>
+                    <IconInfoCircle size={14} stroke={1.8} aria-hidden />
+                    Strandly gets this as a message on every run.
+                  </Text>
+                )}
+                {nearLimit ? (
+                  <span className={classes.counter}>
+                    {form.prompt.length.toLocaleString()} of {limits.max_prompt_chars.toLocaleString()}
+                  </span>
+                ) : null}
               </div>
-            ) : (
-              <>
-                <div className={classes.one}>
-                  <TextField
-                    label="Expression"
-                    value={form.custom}
-                    onChange={(v) => set("custom", v)}
-                    error={shown("custom")}
-                    placeholder="cron(0 9 ? * MON-FRI *)"
-                    spellCheck={false}
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    description={`A cron(...) or rate(...) expression in EventBridge Scheduler syntax; at most once every ${intervalText(limits?.min_interval_minutes ?? 60)}`}
-                    className={classes.mono}
+            </AriaTextField>
+          </section>
+
+          <section className={classes.section}>
+            <h2 className={classes.heading}>
+              <span id={`${id}-when`}>When</span>
+              {changed("expression", "timezone") ? <ChangedTag /> : null}
+            </h2>
+            <ChoiceChips labelledBy={`${id}-when`} value={when} onChange={setWhen} options={WHEN_OPTIONS} />
+            <div className={classes.whenRow}>
+              {when === "once" ? (
+                <>
+                  <span className={classes.word}>On</span>
+                  <input
+                    type="date"
+                    aria-label="Date"
+                    value={form.onceDate}
+                    onChange={(e) => set("onceDate", e.target.value)}
+                    aria-invalid={missing.onceDate || serverErrors.has("expression") ? true : undefined}
+                    aria-describedby={whenError ? whenErrorId : undefined}
+                    className={`${classes.pill} ${classes.dateInput}`}
                   />
-                </div>
-                <div className={classes.one}>
-                  <ZoneField label="Timezone" value={form.timezone} onChange={(tz) => set("timezone", tz)} zones={zones} />
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className={classes.previewSlot}>
-          <PreviewCard
-            preview={preview}
-            loading={previewing}
-            timezone={form.timezone}
-            localZone={localZone}
-            paused={!jobId && !form.enabled}
-            footer={`Each run acts as the team and posts to ${postsTo(form)}.`}
-          />
-        </div>
-
-        <div className={classes.formBottom}>
-          <div className={classes.field}>
-            <Select label="Post results to" value={form.notifyKind} onChange={(v) => set("notifyKind", v)} options={notifyOptions} />
-            {form.notifyKind === "slack" ? (
-              <p className={classes.fieldHint}>
-                Keeps the Slack target {form.notifyChannel}
-                {form.notifyThread ? ` (thread ${form.notifyThread})` : ""}. Runs post there only while it is the enabled
-                home channel. A home-channel thread is set by asking Strandly there.
+                  <span className={classes.word}>at</span>
+                  <TimePill value={form.onceTime} onChange={(v) => set("onceTime", v)} />
+                </>
+              ) : when === "hours" ? (
+                <>
+                  <span className={classes.word}>Every</span>
+                  <PillSelect label="Hours between runs" value={form.everyHours} onChange={(v) => set("everyHours", v)} options={hours.map((h) => ({ id: h, label: h }))} />
+                  <span className={classes.word}>{form.everyHours === "1" ? "hour" : "hours"}</span>
+                </>
+              ) : when === "custom" ? (
+                <AriaTextField
+                  aria-label="Cron or rate expression"
+                  aria-describedby={whenErrorId}
+                  value={form.custom}
+                  onChange={(v) => set("custom", v)}
+                  isInvalid={Boolean(whenError)}
+                  className={classes.cronField}
+                >
+                  <Input className={classes.cronInput} placeholder="cron(0 9 ? * MON-FRI *)" spellCheck={false} autoCorrect="off" autoCapitalize="none" />
+                  {whenError ? <IconAlertCircle size={16} stroke={1.8} className={classes.cronMark} aria-hidden /> : null}
+                </AriaTextField>
+              ) : (
+                <>
+                  {when === "weekly" ? (
+                    <>
+                      <span className={`${classes.word} ${classes.wideOnly}`}>On</span>
+                      <DayPicker value={form.weekday} onChange={(d) => set("weekday", d)} />
+                      <span className={classes.break} aria-hidden />
+                    </>
+                  ) : null}
+                  <span className={classes.word}>at</span>
+                  <TimePill value={form.time} onChange={(v) => set("time", v)} />
+                </>
+              )}
+              {when === "hours" ? null : <ZoneLink value={form.timezone} onChange={(tz) => set("timezone", tz)} />}
+            </div>
+            {whenError ? (
+              <p id={whenErrorId} className={classes.fieldError}>
+                {whenError}
               </p>
-            ) : form.notifyKind === "github" ? (
-              <div className={classes.one}>
-                <TextField
-                  label="Issue, PR or discussion URL"
-                  type="url"
-                  placeholder="https://github.com/owner/repo/issues/123"
-                  value={form.notifyUrl}
-                  onChange={(v) => set("notifyUrl", v)}
-                  error={shown("notifyUrl")}
-                />
-              </div>
-            ) : (
-              <p className={classes.fieldHint}>
-                The team&apos;s Slack home channel when the deployment has one, else nowhere. Scheduled jobs never post to
-                a Slack DM.
+            ) : when === "custom" ? (
+              <p id={whenErrorId} className={classes.help}>
+                A cron or rate expression, like <code>rate(2 hours)</code>. It runs at most once every{" "}
+                {intervalText(limits?.min_interval_minutes ?? 60)}.
               </p>
-            )}
-          </div>
+            ) : null}
+          </section>
+
+          <section className={classes.section}>
+            <h2 className={classes.heading}>
+              <span id={`${id}-where`}>Where results go</span>
+              {changed("notify") ? <ChangedTag /> : null}
+            </h2>
+            <ChoiceCards labelledBy={`${id}-where`} value={form.notifyKind} onChange={(v) => set("notifyKind", v)} options={destinations} />
+            {form.notifyKind === "github" ? (
+              <GithubLink value={form.notifyUrl} onChange={(v) => set("notifyUrl", v)} error={urlError} />
+            ) : form.notifyKind === "slack" ? (
+              <p className={classes.help}>
+                Runs post to {form.notifyChannel}
+                {form.notifyThread ? ` (thread ${form.notifyThread})` : ""} only while it is the team&apos;s enabled home channel.
+              </p>
+            ) : keptSlack ? (
+              <p className={classes.help}>Saving removes its Slack target.</p>
+            ) : null}
+            {serverErrors.get("notifyKind") ? <p className={classes.fieldError}>{serverErrors.get("notifyKind")}</p> : null}
+          </section>
 
           <Disclosure isExpanded={moreOpen} onExpandedChange={setMoreOpen} className={classes.more}>
             <AriaButton slot="trigger" className={classes.moreButton}>
-              <IconChevronRight size={16} stroke={1.8} className={classes.moreChevron} aria-hidden />
+              <IconChevronRight size={15} stroke={1.8} className={classes.moreChevron} aria-hidden />
               More options
-              <small>{moreSummary}</small>
+              {changed("name", "skill", "session_mode", "expires_at") ? <ChangedTag /> : null}
+              {moreError ? (
+                <small className={classes.moreError}>Check these options</small>
+              ) : (
+                <small className={classes.moreHint}>Skill, conversation, end date, name</small>
+              )}
             </AriaButton>
             <DisclosurePanel className={classes.morePanel}>
-              <div className={classes.field}>
-                <Select
-                  label="Skill"
-                  description="Activated before the prompt"
-                  value={form.skill}
-                  onChange={(v) => set("skill", v)}
-                  options={[{ id: "", label: "None" }, ...skills.map((s) => ({ id: s, label: s }))]}
-                />
-              </div>
-              <div className={classes.field}>
-                <Select
-                  label="Conversation"
-                  description="Which conversation each run continues"
-                  value={form.sessionMode}
-                  onChange={(v) => set("sessionMode", v)}
-                  options={sessionModes.map((m) => ({ id: m, label: SESSION_MODE_LABELS[m] ?? m }))}
-                />
-              </div>
-              {form.kind === "recurring" ? (
-                <div className={classes.field}>
+              <div className={classes.moreGrid}>
+                <div>
+                  <Select
+                    label="Skill"
+                    description="Loaded before the prompt."
+                    value={form.skill}
+                    onChange={(v) => set("skill", v)}
+                    options={[{ id: "", label: "None" }, ...skills.map((s) => ({ id: s, label: s }))]}
+                  />
+                  {serverErrors.get("skill") ? <p className={classes.fieldError}>{serverErrors.get("skill")}</p> : null}
+                </div>
+                {form.kind === "recurring" ? (
                   <TextField
                     type="date"
-                    label="End date"
+                    label="Ends"
                     value={form.endDate}
                     onChange={(v) => set("endDate", v)}
-                    error={shown("endDate")}
-                    description={`The last day it runs, in ${zoneLabel(form.timezone)} time. Empty: the latest end date the deployment allows.`}
+                    error={endError}
+                    description={`The last day it runs, in ${zoneLabel(form.timezone)} time. Empty: as long as the deployment allows.`}
                   />
+                ) : null}
+                <div className={classes.full} role="group" aria-labelledby={`${id}-mode`}>
+                  <span className={classes.label} id={`${id}-mode`}>
+                    Conversation
+                  </span>
+                  <Segmented
+                    label="Conversation"
+                    fullWidth
+                    value={form.sessionMode}
+                    onChange={(v) => set("sessionMode", v)}
+                    options={modes.map((m) => ({ value: m, label: CONVERSATION_WORDS[m] ?? m }))}
+                  />
+                  <small className={serverErrors.has("sessionMode") ? classes.fieldError : classes.help}>
+                    {serverErrors.get("sessionMode") ?? MODE_HELP[form.sessionMode]}
+                  </small>
                 </div>
-              ) : null}
+                <TextField
+                  label="Name"
+                  value={form.name}
+                  onChange={(v) => set("name", v)}
+                  error={serverErrors.get("name")}
+                  placeholder={nameFromPrompt(form.prompt) || "Flaky test sweep"}
+                  description="Empty: named from the prompt."
+                  className={classes.full}
+                />
+              </div>
             </DisclosurePanel>
           </Disclosure>
 
-          {jobId ? null : (
-            <div className={classes.field}>
-              <Switch isSelected={form.enabled} onChange={(on) => set("enabled", on)}>
-                Turn it on now
-              </Switch>
-              <p className={classes.switchHint}>Off: create it paused</p>
-            </div>
-          )}
+          {job ? null : <StartOff isSelected={!form.enabled} onChange={(off) => set("enabled", !off)} className={classes.phoneOnly} />}
+        </div>
 
-          {serverError ? (
+        <aside className={classes.side} aria-label="Preview">
+          <div className={classes.summary}>
+            <PreviewHead draft={draft} job={job} />
+            {preview}
+          </div>
+        </aside>
+      </div>
+
+      {dockOpen ? <div className={classes.scrim} onClick={() => setDockOpen(false)} aria-hidden /> : null}
+      <div
+        className={`${classes.bar} ${dockOpen ? classes.barOpen : ""}`}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && dockOpen) setDockOpen(false);
+        }}
+      >
+        {saveError ? (
+          <div className={classes.barNotice}>
             <Notice
               tone="failed"
-              title={serverError.conflict ? "Someone else changed this schedule" : "Not saved"}
+              title={saveError.conflict ? "Someone else changed this schedule" : "Not saved"}
               action={
-                serverError.conflict && onReload ? (
+                saveError.conflict && onReload ? (
                   <Button variant="secondary" onPress={onReload}>
                     Reload
                   </Button>
                 ) : undefined
               }
             >
-              {serverError.conflict
+              {saveError.conflict
                 ? "It changed after you opened it, so your edits were not saved. Reload to see the latest version, then make your change again."
-                : serverError.message}
+                : sentenceCase(saveError.message)}
             </Notice>
+          </div>
+        ) : null}
+        <div className={classes.barIn}>
+          <DockSummary check={check} draft={draft} expression={spec.expression} job={job} open={dockOpen} panelId={`${id}-dock`} onToggle={() => setDockOpen((o) => !o)} />
+          {dockOpen ? (
+            <div className={classes.dockPanel} id={`${id}-dock`}>
+              {preview}
+            </div>
           ) : null}
-
-          <div className={classes.formActions}>
-            <Button type="submit" variant="primary" isDisabled={saving}>
-              {saving ? "Saving…" : submitLabel}
-            </Button>
-            <Button variant="secondary" onPress={onCancel} isDisabled={saving}>
+          {job ? (
+            <span className={classes.barNote}>
+              <IconInfoCircle size={14} stroke={1.8} aria-hidden />
+              Changes take effect on the next run.
+            </span>
+          ) : (
+            <StartOff isSelected={!form.enabled} onChange={(off) => set("enabled", !off)} className={classes.wideOnly} />
+          )}
+          <div className={classes.barActions}>
+            <Button variant="secondary" onPress={onCancel} isDisabled={saving} className={classes.wideOnly}>
               Cancel
+            </Button>
+            <Button type="submit" variant="primary" isDisabled={saving || refused} className={classes.save}>
+              {saving ? "Saving…" : submitLabel}
             </Button>
           </div>
         </div>
@@ -368,59 +492,240 @@ export function ScheduleForm({
   );
 }
 
-function PreviewCard({
-  preview,
-  loading,
-  timezone,
-  localZone,
-  paused,
-  footer,
+function ChangedTag() {
+  return <span className={classes.changed}>Changed</span>;
+}
+
+function TimePill({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const options = useMemo(() => timeOptions(value), [value]);
+  return <PillSelect label="Time" value={value} onChange={onChange} options={options} icon={<IconClock size={15} stroke={1.8} aria-hidden />} />;
+}
+
+function GithubLink({ value, onChange, error }: { value: string; onChange: (v: string) => void; error?: string }) {
+  return (
+    <AriaTextField value={value} onChange={onChange} isInvalid={Boolean(error)} type="url" className={classes.linkField}>
+      <Label className={classes.label}>Issue or PR link</Label>
+      <div className={classes.linkBox}>
+        <IconLink size={15} stroke={1.8} aria-hidden />
+        <Input className={classes.linkInput} placeholder="https://github.com/owner/repo/issues/123" spellCheck={false} />
+      </div>
+      {error ? (
+        <Text slot="errorMessage" className={classes.fieldError}>
+          {error}
+        </Text>
+      ) : null}
+    </AriaTextField>
+  );
+}
+
+function Sentence({ parts }: { parts: SentencePart[] }) {
+  return (
+    <p className={classes.sentence}>
+      {parts.map((p, i) => (p.strong ? <b key={i}>{p.text}</b> : <span key={i}>{p.text}</span>))}
+    </p>
+  );
+}
+
+/** The job's state for the preview's header: "Starts on", "On · last run 2h ago". */
+function stateLine(draft: Form, job?: Schedule): string {
+  if (!job) return draft.enabled ? "Starts on" : "Starts turned off";
+  const state = job.status === "active" ? "On" : job.status.charAt(0).toUpperCase() + job.status.slice(1);
+  return job.last_run ? `${state} · last run ${relTimeAgo(job.last_run.time)}` : state;
+}
+
+function PreviewHead({ draft, job }: { draft: Form; job?: Schedule }) {
+  return (
+    <div className={classes.cardHead}>
+      <span className={classes.cardIcon} aria-hidden>
+        <IconClock size={18} stroke={1.8} />
+      </span>
+      <span className={classes.cardName}>
+        <b>{draft.name || "New schedule"}</b>
+        <small>{stateLine(draft, job)}</small>
+      </span>
+      <span className={classes.previewTag}>Preview</span>
+    </div>
+  );
+}
+
+function quietRuns(job: Schedule | undefined, startsOff: boolean): string {
+  if (startsOff) return "It starts turned off, so it won't run until you turn it on.";
+  if (job?.status === "paused") return "It is paused, so it won't run until you turn it on.";
+  if (job?.status === "completed") return "It has run. Saving doesn't schedule it again.";
+  if (job?.status === "expired") return "It has expired, so it won't run again.";
+  return "No upcoming runs.";
+}
+
+/** The sentence, the next runs or the server's refusal, an edit's changes, and how fresh the check is. */
+function PreviewBody({
+  check,
+  draft,
+  expression,
+  job,
+  changes,
+  startsOff,
 }: {
-  preview: SchedulePreview | null;
-  loading: boolean;
-  timezone: string;
-  localZone: string;
-  paused: boolean;
-  footer: string;
+  check: Check;
+  draft: Form;
+  expression: string;
+  job?: Schedule;
+  changes: ChangeRow[];
+  startsOff: boolean;
 }) {
-  let body;
-  if (!preview) {
-    body = <p className={classes.previewQuiet}>{loading ? "Checking…" : "Fill in when it runs to see its next runs."}</p>;
-  } else if (!preview.ok) {
-    body = (
-      <div className={classes.previewError}>
-        <StatusMark status="failed" label="Refused" />
+  const { result } = check;
+  const valid = Boolean(result?.ok);
+  const sentence = jobSentence(
+    { expression, timezone: draft.timezone, prompt: draft.prompt, skill: draft.skill || null, notify: notifyFor(draft) },
+    { when: valid },
+  );
+  const rows = result?.ok ? runRows(result.next_runs, draft.timezone, browserTimezone()) : [];
+  const local = rows.some((r) => r.local);
+  let runs: ReactNode;
+  if (result && !result.ok) {
+    runs = (
+      <div className={classes.refused}>
+        <IconAlertCircle size={18} stroke={1.8} aria-hidden />
         <div>
-          <b>This schedule would be refused</b>
-          {preview.errors.map((e) => (
-            <p key={e}>{e}</p>
+          <b>The server can&apos;t use this schedule</b>
+          {result.errors.map((e) => (
+            <p key={e}>{sentenceCase(e)}</p>
           ))}
         </div>
       </div>
     );
-  } else if (preview.next_runs.length === 0) {
-    body = <p className={classes.previewQuiet}>{paused ? "It starts paused, so it won't run until you turn it on." : "No upcoming runs."}</p>;
+  } else if (check.unreachable) {
+    runs = <p className={classes.quiet}>{sentenceCase(check.unreachable)}</p>;
+  } else if (!result) {
+    runs = <p className={classes.quiet}>{expression ? "Checking the next runs…" : "Pick when it runs to see its next runs."}</p>;
+  } else if (!rows.length) {
+    runs = <p className={classes.quiet}>{quietRuns(job, startsOff)}</p>;
   } else {
-    body = (
-      <ol className={classes.previewRuns}>
-        {preview.next_runs.map((t) => (
-          <li key={t}>
-            {formatInZone(t, timezone)}
-            {localZone !== timezone ? <small>{formatInZone(t, localZone)} your time</small> : null}
-          </li>
-        ))}
-      </ol>
+    runs = (
+      <table className={classes.runs}>
+        <thead>
+          <tr>
+            <th scope="col">{rows.length === 1 ? "Runs once" : `Next ${rows.length} runs`}</th>
+            <th scope="col">{zoneLabel(draft.timezone)}</th>
+            {local ? <th scope="col">Your time</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td>{r.day}</td>
+              <td>{r.time}</td>
+              {local ? <td className={classes.localTime}>{r.local}</td> : null}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     );
   }
   return (
-    <aside className={classes.preview} aria-label="Preview" aria-live="polite" aria-busy={loading}>
-      <h3>
-        Next runs
-        {loading && preview ? <span className={classes.previewUpdating}>Updating…</span> : null}
-      </h3>
-      {preview?.ok && preview.next_runs.length ? <p className={classes.previewZone}>{zoneLabel(timezone)} time</p> : null}
-      {body}
-      <p className={classes.previewFoot}>{footer}</p>
-    </aside>
+    <>
+      <Sentence parts={sentence} />
+      <div className={classes.cardBlock}>
+        {runs}
+        {!job && valid && rows.length && /^rate\(/.test(expression) ? <p className={classes.note}>Counted from when you save it.</p> : null}
+      </div>
+      {changes.length ? (
+        <div className={classes.cardBlock}>
+          <h3 className={classes.blockTitle}>{changes.length === 1 ? "1 change" : `${changes.length} changes`}</h3>
+          <dl className={classes.changes}>
+            {changes.map((c) => (
+              <div key={c.label} className={classes.change}>
+                <dt>{c.label}</dt>
+                <dd>
+                  {c.from !== undefined ? (
+                    <>
+                      <s>{c.from}</s>
+                      <IconChevronRight size={12} stroke={1.8} aria-label="to" />
+                    </>
+                  ) : null}
+                  <b>{c.to}</b>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ) : null}
+      <p className={classes.checked} aria-live="polite">
+        {check.checking ? (
+          <>
+            <span className={classes.spin} aria-hidden />
+            Checking with the server…
+          </>
+        ) : result && !result.ok ? (
+          <>
+            <IconX size={14} stroke={2} className={classes.checkedBad} aria-hidden />
+            Fix the schedule to {job ? "save" : "create"} it
+          </>
+        ) : check.unreachable ? (
+          <>
+            <IconAlertCircle size={14} stroke={1.8} className={classes.checkedBad} aria-hidden />
+            Couldn&apos;t check it with the server
+          </>
+        ) : result ? (
+          <>
+            <IconCheck size={14} stroke={2} className={classes.checkedOk} aria-hidden />
+            Checked with the server just now
+          </>
+        ) : null}
+      </p>
+    </>
+  );
+}
+
+/** Phones: the preview as one line above the save button; pressing it opens the whole preview. */
+function DockSummary({
+  check,
+  draft,
+  expression,
+  job,
+  open,
+  panelId,
+  onToggle,
+}: {
+  check: Check;
+  draft: Form;
+  expression: string;
+  job?: Schedule;
+  open: boolean;
+  panelId: string;
+  onToggle: () => void;
+}) {
+  const { result } = check;
+  const bad = Boolean(result && !result.ok);
+  let text: ReactNode;
+  if (result && !result.ok) {
+    text = (
+      <>
+        <b>Can&apos;t {job ? "save" : "create"}:</b> {sentenceCase(result.errors[0] ?? "")}
+      </>
+    );
+  } else if (result?.ok) {
+    const next = result.next_runs[0] ? runRows([result.next_runs[0]], draft.timezone, draft.timezone)[0] : undefined;
+    // The zone is in the full preview; the one line keeps to the schedule.
+    const words = scheduleWords({ expression, timezone: draft.timezone }).replace(` ${zoneWords(draft.timezone)}`, "");
+    text = (
+      <>
+        <b>{words}</b>
+        <span> · {next ? `next ${next.day.slice(0, 3)} ${next.time.replace(":00 ", " ")}` : "no runs yet"}</span>
+      </>
+    );
+  } else {
+    text = <b>{check.checking ? "Checking…" : expression ? "Couldn't check it" : "Pick when it runs"}</b>;
+  }
+  return (
+    <AriaButton
+      className={`${classes.dockBar} ${bad ? classes.dockBad : ""}`}
+      aria-expanded={open}
+      aria-controls={open ? panelId : undefined}
+      onPress={onToggle}
+    >
+      {bad ? <IconAlertCircle size={18} stroke={1.8} aria-hidden /> : <IconClock size={18} stroke={1.8} aria-hidden />}
+      <span className={classes.dockText}>{text}</span>
+      <IconChevronUp size={18} stroke={1.8} aria-hidden className={classes.dockChevron} />
+    </AriaButton>
   );
 }

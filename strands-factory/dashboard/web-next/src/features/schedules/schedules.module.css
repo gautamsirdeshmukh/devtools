@@ -1,5 +1,5 @@
-/* Schedules: the list, a job's page and the form. Colors, type and radii come from the ui tokens;
-   phones (below 768px) get one column and 44px touch targets. */
+/* Schedules: the list and a job's page (the form has form.module.css). Colors, type and radii
+   come from the ui tokens; phones (below 768px) get one column and 44px touch targets. */
 
 .page {
   max-width: 796px;
@@ -363,8 +363,7 @@
 .inlineLink:hover {
   text-decoration: underline;
 }
-.fact code,
-.mono input {
+.fact code {
   font-family: var(--ui-mono);
   font-size: 12.5px;
 }
@@ -403,240 +402,6 @@
   margin-top: 6px;
 }
 
-/* Form */
-.form {
-  display: block;
-}
-.formGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 250px;
-  grid-template-areas:
-    "top preview"
-    "bottom preview";
-  column-gap: 32px;
-  align-items: start;
-}
-.formTop {
-  grid-area: top;
-  min-width: 0;
-}
-.formBottom {
-  grid-area: bottom;
-  min-width: 0;
-}
-.previewSlot {
-  grid-area: preview;
-  position: sticky;
-  top: 8px;
-}
-.field {
-  margin-bottom: 20px;
-}
-.label {
-  display: block;
-  margin-bottom: 7px;
-  font: 600 13px var(--ui-font);
-  color: var(--ui-text-2);
-}
-.fieldHint {
-  margin: 6px 0 0;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--ui-text-3);
-}
-.promptField textarea {
-  min-height: 104px;
-}
-/* Five options share the row; tighter padding keeps their words whole on phones. */
-.whenSeg button {
-  padding-inline: 4px;
-}
-.two {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-top: 10px;
-}
-.one {
-  margin-top: 10px;
-}
-.every {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 10px;
-  font-size: 14px;
-  color: var(--ui-text-2);
-}
-.every > span {
-  padding-top: 10px;
-}
-.everyInput {
-  width: 96px;
-}
-
-.days {
-  display: flex;
-  gap: 6px;
-  margin-top: 10px;
-}
-.day {
-  flex: 1;
-  min-width: 0;
-  padding: 8px 0;
-  border: 1px solid var(--ui-line);
-  border-radius: 10px;
-  background: var(--ui-surface);
-  font: 600 13px var(--ui-font);
-  color: var(--ui-text-2);
-  cursor: pointer;
-  outline: none;
-}
-.day[data-hovered] {
-  background: var(--ui-hover);
-}
-.day[data-selected] {
-  border-color: transparent;
-  background: var(--ui-tint-strong);
-  color: var(--ui-text);
-}
-.day[data-focus-visible] {
-  outline: 2px solid var(--ui-brand);
-  outline-offset: 2px;
-}
-
-
-/* More options */
-.more {
-  margin-bottom: 18px;
-  border-top: 1px solid var(--ui-line);
-}
-.moreButton {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 12px 0;
-  border: 0;
-  background: transparent;
-  font: 600 13.5px var(--ui-font);
-  color: var(--ui-text-2);
-  text-align: left;
-  cursor: pointer;
-  outline: none;
-}
-.moreButton small {
-  margin-left: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
-  font-weight: 450;
-  color: var(--ui-text-3);
-}
-.moreButton[data-focus-visible] {
-  outline: 2px solid var(--ui-brand);
-  outline-offset: 2px;
-  border-radius: 6px;
-}
-.moreChevron {
-  flex: none;
-  transition: transform 150ms ease;
-}
-.more[data-expanded] .moreChevron {
-  transform: rotate(90deg);
-}
-.more[data-expanded] .moreButton small {
-  visibility: hidden;
-}
-.morePanel {
-  padding-top: 6px;
-}
-
-.switchHint {
-  margin: 4px 0 0 46px;
-  font-size: 12.5px;
-  color: var(--ui-text-3);
-}
-
-.formActions {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-/* Preview */
-.preview {
-  padding: 15px 17px;
-  border: 1px solid var(--ui-line);
-  border-radius: 16px;
-  background: var(--ui-surface);
-  font-size: 13.5px;
-}
-.preview h3 {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0 0 8px;
-  font: 700 13px var(--ui-font);
-  color: var(--ui-text);
-}
-.previewUpdating {
-  margin-left: auto;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ui-text-3);
-}
-.previewZone {
-  margin: -4px 0 6px;
-  font-size: 12px;
-  color: var(--ui-text-3);
-}
-.previewRuns {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.previewRuns li {
-  padding: 5px 0;
-  color: var(--ui-text-2);
-  font-variant-numeric: tabular-nums;
-}
-.previewRuns small {
-  display: block;
-  font-size: 12px;
-  color: var(--ui-text-3);
-}
-.previewQuiet {
-  margin: 0;
-  padding: 4px 0;
-  color: var(--ui-text-3);
-}
-.previewError {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-  padding: 4px 0;
-}
-.previewError b {
-  font-weight: 650;
-  color: var(--ui-failed);
-}
-.previewError p {
-  margin: 4px 0 0;
-  color: var(--ui-text-2);
-  overflow-wrap: anywhere;
-}
-.previewFoot {
-  margin: 10px 0 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--ui-line);
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--ui-text-3);
-}
-
 @media (max-width: 767.98px) {
   .page {
     padding-top: 0;
@@ -649,11 +414,6 @@
     margin-bottom: 0;
     font-size: 15px;
     color: var(--ui-brand-text);
-  }
-
-  .day,
-  .moreButton {
-    min-height: 44px;
   }
 
   .row {
@@ -719,28 +479,6 @@
     padding: 11px 14px;
   }
 
-  .two {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .formGrid {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      "top"
-      "preview"
-      "bottom";
-  }
-  .previewSlot {
-    position: static;
-    margin-bottom: 20px;
-  }
-  .formActions {
-    flex-direction: column;
-  }
-  .formActions button {
-    width: 100%;
-    min-height: 48px;
-    font-size: 15px;
-  }
   .sheetActions {
     flex-direction: column-reverse;
   }
