@@ -302,7 +302,7 @@
     backdrop-filter: blur(18px);
     border-top: 1px solid var(--ui-line);
   }
-  .inChat .tabbar {
+  .noTabs .tabbar {
     display: none;
   }
   .tab {

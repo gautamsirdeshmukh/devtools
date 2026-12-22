@@ -95,6 +95,9 @@ export function Shell({ children }: { children: ReactNode }) {
   // A live deployment that fell back to mock shows the misconfiguration alert instead.
   const demo = dataSource === "mock" && !fallback;
   const inChat = location.pathname.startsWith(`${ROUTES.chat}/`) || location.pathname === ROUTES.chat;
+  const query = new URLSearchParams(location.search);
+  // A chat and the schedule form own the phone's whole screen, so the tab bar steps aside.
+  const noTabs = inChat || (section === "schedules" && (query.has("new") || query.has("edit")));
 
   const nav = (to: string, key: typeof section, icon: ReactNode, label: string, extra?: ReactNode) => (
     <NavLink to={to} className={`${classes.nav} ${section === key ? classes.on : ""}`} aria-current={section === key ? "page" : undefined}>
@@ -106,7 +109,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <ChatListProvider>
-      <div className={`${classes.app} ${inChat ? classes.inChat : ""}`}>
+      <div className={`${classes.app} ${noTabs ? classes.noTabs : ""}`}>
         <nav className={classes.sidebar} aria-label="Primary">
           <div className={classes.brandRow}>
             <Link to={ROUTES.overview} className={classes.brand} aria-label="Strandly, Overview">
