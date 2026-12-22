@@ -1,4 +1,5 @@
-import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import { Navigate, Route, Routes, useHref, useNavigate, useParams } from "react-router-dom";
+import { RouterProvider } from "react-aria-components";
 import { ScrollPage, Shell } from "./shell/Shell";
 import { ROUTES, issueLink, pullLink, sessionLink } from "./lib/links";
 import { OverviewPage } from "./features/overview/OverviewPage";
@@ -31,7 +32,10 @@ function LegacyTriage() {
 }
 
 export function App() {
+  const navigate = useNavigate();
   return (
+    // React Aria links (a Button with `href`) navigate in-app paths through the router.
+    <RouterProvider navigate={(to) => navigate(to)} useHref={useHref}>
     <SignInGate>
     <Shell>
       <Routes>
@@ -60,5 +64,6 @@ export function App() {
       </Routes>
     </Shell>
     </SignInGate>
+    </RouterProvider>
   );
 }

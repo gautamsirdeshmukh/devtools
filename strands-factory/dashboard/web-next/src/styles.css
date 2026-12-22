@@ -6,6 +6,12 @@
   --safe-top: env(safe-area-inset-top, 0px);
 }
 
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 html,
 body {
   -webkit-text-size-adjust: 100%;

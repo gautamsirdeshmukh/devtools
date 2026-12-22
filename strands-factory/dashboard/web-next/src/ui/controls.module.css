@@ -38,7 +38,129 @@
   font-weight: 600;
 }
 
+/* Select and combo box: the trigger and input reuse .input. */
+.selectButton {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.selectButton svg {
+  margin-left: auto;
+  flex: none;
+  color: var(--ui-text-3);
+}
+.selectButton[data-pressed] {
+  border-color: var(--ui-brand);
+  box-shadow: 0 0 0 3px var(--ui-brand-line);
+}
+.selectValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.combo {
+  position: relative;
+}
+.comboInput {
+  width: 100%;
+  min-width: 0;
+  padding-right: 40px;
+  text-overflow: ellipsis;
+}
+.comboButton {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-text-3);
+  cursor: pointer;
+}
+.comboButton[data-hovered] {
+  background: var(--ui-hover);
+}
+.comboButton[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+}
+.listPopover {
+  min-width: var(--trigger-width);
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--ui-line);
+  border-radius: 14px;
+  background: var(--ui-raised);
+  box-shadow: var(--ui-shadow-pop);
+  outline: none;
+}
+.listBox {
+  outline: none;
+}
+.option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font: 500 14px var(--ui-font);
+  color: var(--ui-text);
+  cursor: pointer;
+  outline: none;
+}
+.option[data-focused],
+.option[data-hovered] {
+  background: var(--ui-hover);
+}
+.option[data-selected] {
+  font-weight: 650;
+}
+.optionText {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.optionText small {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--ui-text-3);
+}
+.optionCheck {
+  color: var(--ui-brand-text);
+  flex: none;
+}
+.listEmpty {
+  padding: 10px;
+  font-size: 13.5px;
+  color: var(--ui-text-3);
+}
+
+/* Tooltip */
+.tooltip {
+  max-width: 280px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--ui-text);
+  color: var(--ui-bg);
+  font: 500 12.5px/1.4 var(--ui-font);
+  box-shadow: var(--ui-shadow-pop);
+}
+
 /* Switch */
+.switchField {
+  display: inline-flex;
+}
 .switch {
   display: inline-flex;
   align-items: center;
@@ -344,6 +466,17 @@
     min-height: 44px;
   }
   .segment {
+    min-height: 44px;
+  }
+  .option {
+    min-height: 44px;
+  }
+  .comboButton {
+    width: 40px;
+    height: 40px;
+  }
+  /* The whole 44 px row toggles the switch. */
+  .switch {
     min-height: 44px;
   }
   .overlay {

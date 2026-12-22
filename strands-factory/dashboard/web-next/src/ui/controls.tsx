@@ -1,21 +1,29 @@
 /**
- * Form and navigation controls on React Aria Components: text fields, switches, segmented
- * controls, tabs, menus and dialogs (a centered dialog on wide screens, a bottom sheet on phones).
- * Each keeps React Aria's keyboard, focus and screen-reader behavior; styling is ui.module.css.
+ * Form and navigation controls on React Aria Components: text fields, selects and searchable
+ * combo boxes, switches, segmented controls, tabs, menus, tooltips and dialogs (a centered dialog
+ * on wide screens, a bottom sheet on phones). Each keeps React Aria's keyboard, focus and
+ * screen-reader behavior; styling is controls.module.css.
  */
 import type React from "react";
-import type { ReactNode } from "react";
+import { useMemo, type ReactElement, type ReactNode } from "react";
 import {
+  Button as AriaButton,
+  ComboBox as AriaComboBox,
   Dialog,
   Input,
   Label,
+  ListBox,
+  ListBoxItem,
   Menu as AriaMenu,
   MenuItem as AriaMenuItem,
   MenuTrigger,
   Modal,
   ModalOverlay,
   Popover,
-  Switch as AriaSwitch,
+  Select as AriaSelect,
+  SelectValue,
+  SwitchButton,
+  SwitchField,
   Tab,
   TabList,
   TabPanel,
@@ -25,8 +33,11 @@ import {
   TextField as AriaTextField,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
+  TooltipTrigger,
   type Key,
 } from "react-aria-components";
+import { IconCheck, IconChevronDown } from "@tabler/icons-react";
 import classes from "./controls.module.css";
 
 export function TextField({
@@ -53,17 +64,26 @@ export function TextField({
   maxLength?: number;
   autoComplete?: string;
   rows?: number;
+  /** For `type="number"`, `"date"` and `"time"`. */
+  min?: number | string;
+  max?: number | string;
+  step?: number | string;
+  spellCheck?: boolean;
+  autoCorrect?: "on" | "off";
+  autoCapitalize?: "none" | "off" | "on" | "sentences" | "words" | "characters";
+  inputMode?: "none" | "text" | "decimal" | "numeric" | "tel" | "search" | "email" | "url";
   onKeyDown?: (e: React.KeyboardEvent) => void;
   "aria-label"?: string;
 }) {
-  const { placeholder, onKeyDown, rows = 4, ...field } = rest;
+  const { placeholder, onKeyDown, rows = 4, min, max, step, spellCheck, autoCorrect, autoCapitalize, ...field } = rest;
+  const native = { placeholder, onKeyDown, spellCheck, autoCorrect, autoCapitalize };
   return (
     <AriaTextField {...field} isInvalid={!!error} className={[classes.field, className].filter(Boolean).join(" ")}>
       {label ? <Label className={classes.label}>{label}</Label> : null}
       {multiline ? (
-        <AriaTextArea className={classes.input} placeholder={placeholder} rows={rows} onKeyDown={onKeyDown} />
+        <AriaTextArea className={classes.input} rows={rows} {...native} />
       ) : (
-        <Input className={classes.input} placeholder={placeholder} onKeyDown={onKeyDown} />
+        <Input className={classes.input} min={min} max={max} step={step} {...native} />
       )}
       {description && !error ? <Text slot="description" className={classes.description}>{description}</Text> : null}
       {error ? <Text slot="errorMessage" className={classes.error}>{error}</Text> : null}
@@ -71,24 +91,164 @@ export function TextField({
   );
 }
 
+export interface SelectOption<T extends string = string> {
+  id: T;
+  label: string;
+  description?: string;
+}
+
+function OptionItem({ id, label, description }: SelectOption) {
+  return (
+    <ListBoxItem id={id} textValue={label} className={classes.option}>
+      {({ isSelected }) => (
+        <>
+          <span className={classes.optionText}>
+            <span>{label}</span>
+            {description ? <small>{description}</small> : null}
+          </span>
+          {isSelected ? <IconCheck size={16} stroke={2} className={classes.optionCheck} aria-hidden /> : null}
+        </>
+      )}
+    </ListBoxItem>
+  );
+}
+
+/** One choice from a short list, in a field that looks like `TextField`. */
+export function Select<T extends string>({
+  label,
+  description,
+  value,
+  onChange,
+  options,
+  className,
+}: {
+  label: string;
+  description?: string;
+  value: T;
+  onChange: (v: T) => void;
+  options: readonly SelectOption<T>[];
+  className?: string;
+}) {
+  return (
+    <AriaSelect
+      selectedKey={value}
+      onSelectionChange={(k) => k !== null && onChange(String(k) as T)}
+      className={[classes.field, className].filter(Boolean).join(" ")}
+    >
+      <Label className={classes.label}>{label}</Label>
+      <AriaButton className={`${classes.input} ${classes.selectButton}`}>
+        <SelectValue className={classes.selectValue} />
+        <IconChevronDown size={16} stroke={1.8} aria-hidden />
+      </AriaButton>
+      {description ? (
+        <Text slot="description" className={classes.description}>
+          {description}
+        </Text>
+      ) : null}
+      <Popover className={classes.listPopover} offset={6}>
+        <ListBox className={classes.listBox}>
+          {options.map((o) => (
+            <OptionItem key={o.id} id={o.id} label={o.label} description={o.description} />
+          ))}
+        </ListBox>
+      </Popover>
+    </AriaSelect>
+  );
+}
+
+/** One choice from a long list, searchable by typing any part of its label. */
+export function ComboBox({
+  label,
+  value,
+  onChange,
+  options,
+  buttonLabel,
+  emptyText = "No matches",
+  filter,
+  className,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: readonly SelectOption[];
+  /** Names the button that opens the list ("Show timezones"). */
+  buttonLabel: string;
+  emptyText?: string;
+  /** Whether an option's label matches what was typed; default: contains, ignoring case. */
+  filter?: (label: string, input: string) => boolean;
+  className?: string;
+}) {
+  const items = useMemo(() => [...options], [options]);
+  const current = options.find((o) => o.id === value)?.label;
+  return (
+    <AriaComboBox
+      selectedKey={value}
+      onSelectionChange={(k) => k !== null && onChange(String(k))}
+      defaultItems={items}
+      defaultFilter={filter ?? ((text, input) => text.toLowerCase().includes(input.trim().toLowerCase()))}
+      menuTrigger="focus"
+      allowsEmptyCollection
+      className={[classes.field, className].filter(Boolean).join(" ")}
+    >
+      <Label className={classes.label}>{label}</Label>
+      <div className={classes.combo}>
+        {/* Selecting the chosen value on focus lets typing replace it; a search in progress is left alone. */}
+        <Input
+          className={`${classes.input} ${classes.comboInput}`}
+          autoCorrect="off"
+          spellCheck={false}
+          onFocus={(e) => e.currentTarget.value === current && e.currentTarget.select()}
+        />
+        <AriaButton className={classes.comboButton} aria-label={buttonLabel}>
+          <IconChevronDown size={16} stroke={1.8} aria-hidden />
+        </AriaButton>
+      </div>
+      <Popover className={classes.listPopover} offset={6}>
+        <ListBox className={classes.listBox} renderEmptyState={() => <div className={classes.listEmpty}>{emptyText}</div>}>
+          {(item: SelectOption) => <OptionItem id={item.id} label={item.label} description={item.description} />}
+        </ListBox>
+      </Popover>
+    </AriaComboBox>
+  );
+}
+
+/** An on/off setting. Without visible `children`, pass `aria-label`. */
 export function Switch({
   children,
   isSelected,
   onChange,
   isDisabled,
+  "aria-label": ariaLabel,
+  className,
 }: {
   children?: ReactNode;
   isSelected?: boolean;
   onChange?: (v: boolean) => void;
   isDisabled?: boolean;
+  "aria-label"?: string;
+  className?: string;
 }) {
   return (
-    <AriaSwitch isSelected={isSelected} onChange={onChange} isDisabled={isDisabled} className={classes.switch}>
-      <span className={classes.track} aria-hidden>
-        <span className={classes.thumb} />
-      </span>
+    <SwitchField isSelected={isSelected} onChange={onChange} isDisabled={isDisabled} aria-label={ariaLabel} className={classes.switchField}>
+      <SwitchButton className={[classes.switch, className].filter(Boolean).join(" ")}>
+        <span className={classes.track} aria-hidden>
+          <span className={classes.thumb} />
+        </span>
+        {children}
+      </SwitchButton>
+    </SwitchField>
+  );
+}
+
+/** A short explanation shown while the pointer rests on, or focus is on, `children` (a Button or Link). */
+export function Tip({ content, children, placement = "bottom" }: { content: ReactNode; children: ReactElement; placement?: "top" | "bottom" | "start" | "end" }) {
+  return (
+    <TooltipTrigger delay={350} closeDelay={100}>
       {children}
-    </AriaSwitch>
+      <Tooltip placement={placement} offset={8} className={classes.tooltip}>
+        {content}
+      </Tooltip>
+    </TooltipTrigger>
   );
 }
 
