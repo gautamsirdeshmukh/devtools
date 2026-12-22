@@ -1,18 +1,23 @@
 /**
- * Overview, the portal's home: a greeting and one-line summary, a composer, what needs you (each
- * card with the buttons that handle it), what Strandly is working on, and what it finished today.
+ * Overview, the portal's home: a greeting and one-line summary, a composer, filter chips, then what
+ * needs you (each card with the buttons that handle it), what Strandly is working on, and what it
+ * finished today. A reason chip swaps those for every open item with that reason (`?filter=`).
  */
 import { useId, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { IconAlertCircle, IconBrandGithub } from "@tabler/icons-react";
 import { useDataSource } from "../../api/ApiContext";
 import { useUser } from "../../auth/auth";
 import { ROUTES } from "../../lib/links";
 import { Button, Count, Frog } from "../../ui";
 import { ActivityList, ActivitySkeleton } from "./ActivityList";
+import { bucketSearchUrl, filterRows, parseFilter, REASON_META, type Filter, type Reason } from "./buckets";
 import { Composer } from "./Composer";
 import { firstName, greeting, summarySentence } from "./data";
 import { NeedCard, NeedCardSkeleton } from "./NeedCard";
+import { ReasonChips } from "./ReasonChips";
+import { ReasonList, ReasonSkeleton } from "./ReasonList";
+import { useBuckets, type BucketsModel } from "./useBuckets";
 import { useOverview, type GitHubState } from "./useOverview";
 import classes from "./Overview.module.css";
 
@@ -56,9 +61,37 @@ function GitHubNote({ github, onRetry }: { github: GitHubState; onRetry: () => v
   return null;
 }
 
+function ReasonSection({ reason, buckets }: { reason: Reason; buckets: BucketsModel }) {
+  const { state } = buckets;
+  return (
+    <section className={classes.section} aria-label={REASON_META[reason].filter}>
+      {state.status === "ready" ? (
+        <ReasonList
+          reason={reason}
+          rows={filterRows(state.rows, reason)}
+          total={state.counts[reason]}
+          viewer={buckets.login}
+          moreHref={bucketSearchUrl(reason, buckets.login ?? "", buckets.orgs)}
+        />
+      ) : state.status === "error" ? (
+        <Problem onRetry={buckets.retry}>Couldn't load your issues and pull requests from GitHub.</Problem>
+      ) : (
+        <ReasonSkeleton />
+      )}
+    </section>
+  );
+}
+
 export function OverviewPage() {
   const user = useUser();
   const o = useOverview();
+  const buckets = useBuckets();
+  const [params, setParams] = useSearchParams();
+  // Without a token there is nothing to filter: the page is what needs you.
+  const filters = buckets.state.status !== "no-token";
+  const filter = filters ? parseFilter(params.get("filter")) : "all";
+  const pick = (f: Filter) => setParams(f === "all" ? {} : { filter: f }, { replace: true });
+  const counts = buckets.state.status === "ready" ? { all: buckets.state.rows.length, ...buckets.state.counts } : null;
   // The demo identity is not a person to greet.
   const name = useDataSource() === "mock" ? null : firstName(user);
   const date = new Date(o.now);
@@ -81,54 +114,62 @@ export function OverviewPage() {
 
         <Composer login={o.login} />
 
-        <Section title="Needs you" count={loadingNeeds ? 0 : o.needs.length}>
-          {failed ? (
-            <Problem onRetry={o.retry}>Couldn't load what needs you.</Problem>
-          ) : loadingNeeds ? (
-            <div aria-busy="true" aria-label="Loading what needs you">
-              <NeedCardSkeleton />
-              <NeedCardSkeleton />
-            </div>
-          ) : o.needs.length ? (
-            o.needs.map((n) => (
-              <NeedCard key={n.id} item={n} pending={o.pending.has(n.id)} notice={o.notices[n.id]} onAct={o.act} onDismiss={o.dismiss} />
-            ))
-          ) : (
-            <div className={classes.allClear}>
-              <Frog size={40} />
-              <span>
-                <b>You're all caught up</b>
-                <small>New items show up here as they come in.</small>
-              </span>
-            </div>
-          )}
-          {!failed && !loadingNeeds ? <GitHubNote github={o.github} onRetry={o.retry} /> : null}
-          {!failed && o.ready && o.schedulesError ? <Problem onRetry={o.retry}>Couldn't check your schedules.</Problem> : null}
-        </Section>
+        {filters ? <ReasonChips value={filter} onChange={pick} counts={counts} /> : null}
 
-        <Section title="Strandly is working on">
-          {failed ? (
-            <p className={classes.quiet}>Couldn't load what Strandly is working on.</p>
-          ) : !o.ready ? (
-            <ActivitySkeleton />
-          ) : o.activity.working.length ? (
-            <ActivityList rows={o.activity.working} status="running" />
-          ) : (
-            <p className={classes.quiet}>Nothing running right now.</p>
-          )}
-        </Section>
+        {filter !== "all" ? (
+          <ReasonSection reason={filter} buckets={buckets} />
+        ) : (
+          <>
+            <Section title="Needs you" count={loadingNeeds ? 0 : o.needs.length}>
+              {failed ? (
+                <Problem onRetry={o.retry}>Couldn't load what needs you.</Problem>
+              ) : loadingNeeds ? (
+                <div aria-busy="true" aria-label="Loading what needs you">
+                  <NeedCardSkeleton />
+                  <NeedCardSkeleton />
+                </div>
+              ) : o.needs.length ? (
+                o.needs.map((n) => (
+                  <NeedCard key={n.id} item={n} pending={o.pending.has(n.id)} notice={o.notices[n.id]} onAct={o.act} onDismiss={o.dismiss} />
+                ))
+              ) : (
+                <div className={classes.allClear}>
+                  <Frog size={40} />
+                  <span>
+                    <b>You're all caught up</b>
+                    <small>New items show up here as they come in.</small>
+                  </span>
+                </div>
+              )}
+              {!failed && !loadingNeeds ? <GitHubNote github={o.github} onRetry={o.retry} /> : null}
+              {!failed && o.ready && o.schedulesError ? <Problem onRetry={o.retry}>Couldn't check your schedules.</Problem> : null}
+            </Section>
 
-        <Section title="Done today">
-          {failed ? (
-            <p className={classes.quiet}>Couldn't load what Strandly finished today.</p>
-          ) : !o.ready ? (
-            <ActivitySkeleton />
-          ) : o.activity.done.length ? (
-            <ActivityList rows={o.activity.done} status="done" />
-          ) : (
-            <p className={classes.quiet}>Nothing finished yet today.</p>
-          )}
-        </Section>
+            <Section title="Strandly is working on">
+              {failed ? (
+                <p className={classes.quiet}>Couldn't load what Strandly is working on.</p>
+              ) : !o.ready ? (
+                <ActivitySkeleton />
+              ) : o.activity.working.length ? (
+                <ActivityList rows={o.activity.working} status="running" />
+              ) : (
+                <p className={classes.quiet}>Nothing running right now.</p>
+              )}
+            </Section>
+
+            <Section title="Done today">
+              {failed ? (
+                <p className={classes.quiet}>Couldn't load what Strandly finished today.</p>
+              ) : !o.ready ? (
+                <ActivitySkeleton />
+              ) : o.activity.done.length ? (
+                <ActivityList rows={o.activity.done} status="done" />
+              ) : (
+                <p className={classes.quiet}>Nothing finished yet today.</p>
+              )}
+            </Section>
+          </>
+        )}
       </div>
     </div>
   );
