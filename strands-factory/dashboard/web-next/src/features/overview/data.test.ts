@@ -325,6 +325,13 @@ describe("buildActivity", () => {
     ]);
   });
 
+  it("shows a running task's artifact step and progress", () => {
+    const artifact = { version: 3, title: "Port", summary: "Step 6 failed", updated_at: ago(1), step: "Retrying the release build", progress: { done: 5, total: 9 } };
+    const sessions = [session({ session_id: mine("dddddddd"), title: "Port the runner", last_status: "running", last_activity: ago(1), artifact })];
+    const { working } = buildActivity({ login: ME, sessions, all: [], visible: [], acted: {}, github: g, now: NOW });
+    expect(working.map((r) => [r.fact, r.progress])).toEqual([["Retrying the release build · Your chat", { done: 5, total: 9 }]]);
+  });
+
   it("lists what completed today, minus anything already shown above", () => {
     const sessions = [
       session({ session_id: mine("aaaaaaaa"), title: "Docs links", result_summary: "Fixed 3 links in `docs/`.", last_activity: ago(30) }),

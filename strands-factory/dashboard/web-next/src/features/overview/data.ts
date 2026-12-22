@@ -463,9 +463,12 @@ function sessionRow(s: SessionSummary, input: ActivityInput, titles: Map<string,
   const where = whereFor(s, input.login);
   const title = s.title?.trim() || titles.get(s.session_id) || (isItemSession(s.session_id) ? where : primaryLabel(s));
   const voice = voiceName(s.personality);
-  const lead = status === "done" ? clip(plainText(s.result_summary).replace(/`/g, ""), 140) : "";
+  const artifact = s.artifact;
+  const lead =
+    status === "done" ? clip(plainText(s.result_summary || artifact?.summary).replace(/`/g, ""), 140) : clip(artifact?.step ?? "", 80);
   const fact = [lead, title === where ? "" : where, voice].filter(Boolean).join(" · ");
-  return { key: s.session_id, title, fact, at: s.last_activity ?? "", sessionId: s.session_id, personality: s.personality };
+  const progress = status === "working" && artifact?.progress?.total ? artifact.progress : undefined;
+  return { key: s.session_id, title, fact, at: s.last_activity ?? "", sessionId: s.session_id, personality: s.personality, ...(progress ? { progress } : {}) };
 }
 
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
