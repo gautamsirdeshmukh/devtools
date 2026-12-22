@@ -5,6 +5,7 @@
  */
 import type { WorkProduct } from "../types/workProduct";
 import type {
+  ArtifactSummary,
   ChatAttachment,
   ChatEvent,
   ChatLaunch,
@@ -27,6 +28,7 @@ import type {
   SessionSearchHit,
   SessionSummary,
   StartChatOptions,
+  TaskArtifact,
   UploadTicket,
 } from "./types";
 import {
@@ -40,6 +42,7 @@ import {
   mockConversations,
   mockSchedules,
 } from "./fixtures";
+import { demoArtifact } from "./demoArtifacts";
 import { demoLiveEvents, demoTranscript } from "./demoChats";
 import { ApiError, CursorExpiredError } from "./errors";
 import { presetFor } from "../features/schedules/schedule";
@@ -927,7 +930,11 @@ export class MockApi implements PortalApi {
       if (task.demo && task.cancelled && s && !this.chatRuns.has(task.sessionId)) bySession.set(task.sessionId, { ...s, last_status: "cancelled" });
     }
     const sessions = [...bySession.values()]
-      .map((s) => ({ ...s, title: this.titles.has(s.session_id) ? (this.titles.get(s.session_id) ?? null) : (s.title ?? null) }))
+      .map((s) => ({
+        ...s,
+        title: this.titles.has(s.session_id) ? (this.titles.get(s.session_id) ?? null) : (s.title ?? null),
+        artifact: this.artifactSummary(s.session_id),
+      }))
       .sort((a, b) => (b.last_activity ?? "").localeCompare(a.last_activity ?? ""));
     return limit ? sessions.slice(0, limit) : sessions;
   }
@@ -940,6 +947,18 @@ export class MockApi implements PortalApi {
       return words.length > 0 && words.every((w) => text.includes(w));
     });
     return limit ? hits.slice(0, limit) : hits;
+  }
+
+  async getArtifact(sessionId: string, version?: number): Promise<TaskArtifact | null> {
+    await delay(120);
+    return demoArtifact(sessionId, version, this.chatRuns.has(sessionId));
+  }
+
+  private artifactSummary(sessionId: string): ArtifactSummary | null {
+    const newest = demoArtifact(sessionId, undefined, this.chatRuns.has(sessionId))?.versions[0];
+    if (!newest) return null;
+    const { version, title, summary, created_at, step, progress } = newest;
+    return { version, title, summary, updated_at: created_at, ...(step ? { step } : {}), ...(progress ? { progress } : {}) };
   }
 
   async renameSession(sessionId: string, title: string): Promise<string | null> {

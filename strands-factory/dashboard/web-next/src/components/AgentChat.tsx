@@ -197,6 +197,8 @@ export interface AgentChatHandle {
   focus: () => void;
   /** The user picked another personality: mark the switch where the next message goes out. */
   noteSwitch: (next: PersonalityId) => void;
+  /** Send a one-tap message (an artifact's button): it never interrupts a running turn. */
+  sendAction: (text: string) => void;
 }
 
 /** A run the panel will stream: which task, and HOW to attach to it. */
@@ -396,6 +398,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
     () => ({
       stop: () => stop(),
       focus: () => textareaRef.current?.focus(),
+      sendAction: (text: string) => void sendText(text, [], { noInterrupt: true }),
       noteSwitch: (next: PersonalityId) => {
         // An empty chat has nothing to mark the switch against.
         if (countRef.current === 0) {
@@ -766,7 +769,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
     void sendText(text, files.take());
   }
 
-  async function sendText(text: string, attachments: ChatAttachment[] = []) {
+  async function sendText(text: string, attachments: ChatAttachment[] = [], opts: { noInterrupt?: boolean } = {}) {
     if (!text && !attachments.length) return;
     setError(null);
     const gen = genRef.current;
@@ -812,6 +815,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
         ...selectionForTurn(selection),
         ...(preset ? { personality: preset } : {}),
         ...(attachments.length ? { attachments } : {}),
+        ...(opts.noInterrupt ? { noInterrupt: true } : {}),
       });
     } catch (e) {
       if (genRef.current !== gen) return;

@@ -4,20 +4,26 @@
  * the conversation instead of covering it. Router state carries `viewing` (the GitHub item the
  * user came from; it rides each turn), `firstMessage` and its `attachments` (sent once, then
  * stripped from history so a reload can't re-send them) and the personality a new chat started with.
+ *
+ * A task with an artifact shows it as the main surface, with the conversation in a panel beside it
+ * that collapses (a sheet on phones). The conversation stays mounted in the same place in the tree
+ * whichever layout shows, so switching never drops a streaming turn.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { IconChevronLeft, IconDots, IconLink, IconPencil } from "@tabler/icons-react";
+import { IconChevronLeft, IconChevronUp, IconDots, IconLayoutSidebarRightCollapse, IconLink, IconMessage, IconPencil, IconX } from "@tabler/icons-react";
 import { useApi } from "../../api/ApiContext";
 import { ApiError } from "../../api/errors";
 import type { SessionRun } from "../../api/types";
 import { AgentChat, type AgentChatHandle } from "../../components/AgentChat";
+import { ArtifactFrame } from "../../components/artifact/ArtifactFrame";
+import { useArtifact } from "../../components/artifact/useArtifact";
 import { SessionTitle, type SessionTitleHandle } from "../../components/SessionTitle";
 import { ROUTES } from "../../lib/links";
 import { isPortalSession, sessionLabel } from "../../lib/sessionId";
 import { commitTitle, SESSION_TITLE_MAX_LEN } from "../../lib/sessionTitle";
 import { useBack } from "../../lib/useBack";
-import { Button, IconButton, Menu, Sheet, TextField, type PersonalityId } from "../../ui";
+import { Button, Frog, IconButton, Menu, personality, Sheet, TextField, type PersonalityId } from "../../ui";
 import { showToast } from "../../ui/Toast";
 import { primaryLabel } from "../strandly/filters";
 import { readNavState, type SessionNavState } from "../strandly/navState";
@@ -188,6 +194,22 @@ function ChatView({ sessionId }: { sessionId: string }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [openItem, closeItem]);
 
+  // The task's artifact, when it has one: the main surface, with the chat beside it.
+  const art = useArtifact(sessionId, busy);
+  const task = art.artifact ?? null;
+  const shown = art.version !== null && art.viewing ? art.viewing.latest : task?.latest;
+  const [chatOpen, setChatOpen] = useState(true);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const voice = personality(persona);
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !inOverlay(e.target)) setSheetOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [sheetOpen]);
+
   const [renaming, setRenaming] = useState<string | null>(null);
   const ask = useAskLabel(sessionId, busy, initial.firstMessage);
   const fallback = ask ?? (isPortalSession(sessionId) ? "New chat" : sessionLabel(sessionId));
@@ -209,9 +231,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
     }
   };
 
-  return (
-    <div className={classes.page}>
-      <div className={classes.col}>
+  const header = (
         <header className={classes.head}>
           <div className={classes.left}>
             {phone ? (
@@ -224,6 +244,11 @@ function ChatView({ sessionId }: { sessionId: string }) {
           </div>
           <PersonalityPicker value={persona} onChange={pickPersona} />
           <div className={classes.right}>
+            {task && !phone && !chatOpen ? (
+              <IconButton label="Show the chat" onPress={() => setChatOpen(true)}>
+                <IconMessage size={19} stroke={1.8} />
+              </IconButton>
+            ) : null}
             <Menu
               label="Chat actions"
               placement="bottom end"
@@ -240,6 +265,60 @@ function ChatView({ sessionId }: { sessionId: string }) {
             />
           </div>
         </header>
+  );
+
+  const chatClass = !task ? classes.col : phone ? classes.sheet : classes.panel;
+  return (
+    <div className={classes.page}>
+      {task && shown ? (
+        <section className={classes.task} aria-label="Task">
+          {header}
+          <div className={classes.artWrap}>
+            <ArtifactFrame
+              page={shown}
+              versions={task.versions}
+              isLatest={shown.version === task.latest.version}
+              onSelectVersion={art.select}
+              onAction={(a) => {
+                chat.current?.sendAction(a.message);
+                if (phone) setSheetOpen(true);
+              }}
+              busy={busy}
+              compact={phone}
+            />
+          </div>
+          {phone ? (
+            <button type="button" className={classes.chatBar} onClick={() => setSheetOpen(true)} aria-haspopup="dialog">
+              <Frog color={voice.color} size={24} />
+              <span>Chat with {voice.name}</span>
+              {busy ? <span className={classes.chatBusy}>Working</span> : null}
+              <IconChevronUp size={18} stroke={1.8} aria-hidden />
+            </button>
+          ) : null}
+        </section>
+      ) : null}
+      <div
+        className={chatClass}
+        data-open={(phone ? sheetOpen : chatOpen) || undefined}
+        {...(task && phone ? { role: "dialog", "aria-modal": sheetOpen, "aria-label": `Chat with ${voice.name}`, inert: !sheetOpen } : {})}
+        {...(task && !phone ? { "aria-label": "Chat", role: "complementary", hidden: !chatOpen } : {})}
+      >
+        {task ? (
+          <div className={classes.panelHead}>
+            <IconMessage size={18} stroke={1.8} aria-hidden />
+            <b>Chat</b>
+            {phone ? (
+              <IconButton label="Close the chat" onPress={() => setSheetOpen(false)}>
+                <IconX size={19} stroke={1.8} />
+              </IconButton>
+            ) : (
+              <IconButton label="Hide the chat" onPress={() => setChatOpen(false)}>
+                <IconLayoutSidebarRightCollapse size={19} stroke={1.8} />
+              </IconButton>
+            )}
+          </div>
+        ) : null}
+        {task ? null : header}
         <AgentChat
           ref={chat}
           sessionId={sessionId}

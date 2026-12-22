@@ -24,6 +24,7 @@ import type {
   SessionSearchHit,
   SessionSummary,
   StartChatOptions,
+  TaskArtifact,
   UploadTicket,
 } from "./types";
 import { getDashboardToken, isDashboardAuthEnabled } from "../auth/dashboardToken";
@@ -237,6 +238,15 @@ export class LiveApi implements PortalApi {
       body: JSON.stringify({ title }),
     });
     return res.title ?? null;
+  }
+
+  async getArtifact(sessionId: string, version?: number): Promise<TaskArtifact | null> {
+    try {
+      return await this.req<TaskArtifact>(`/api/sessions/${encodeURIComponent(sessionId)}/artifact${qs({ version })}`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }
   }
 
   private schedulePath(id: string, action?: string): string {

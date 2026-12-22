@@ -306,3 +306,14 @@ describe("edit", () => {
     expect(editCounts({ oldStr: "x\nx", newStr: "x" })).toEqual({ del: 1, add: 0 }); // prefix and suffix never overlap
   });
 });
+
+describe("update_artifact view", () => {
+  it("previews the summary and progress, and reads the stored version from the result", async () => {
+    const { parseArtifactCall, previewArtifact, artifactResultVersion } = await import("./artifact");
+    const call = parseArtifactCall(JSON.stringify({ title: "Port", html: "<p>x</p>", summary: "Step 6 failed: out of disk", progress: { done: 5, total: 9 } }));
+    expect(call && previewArtifact(call)).toBe("Updated the artifact · Step 6 failed: out of disk · 5 of 9");
+    expect(parseArtifactCall('{"html": "<p>')).toBeNull();
+    expect(artifactResultVersion("Artifact updated to v12: Step 6 failed")).toBe(12);
+    expect(artifactResultVersion("Artifact not saved: html is too big.")).toBeNull();
+  });
+});

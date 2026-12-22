@@ -253,6 +253,11 @@ const EVAL_RUNNER: DemoTurn[] = [
         say: "Ooh, a port! Let me see what the Python runner does first.",
         calls: [
           {
+            name: "update_artifact",
+            input: json({ title: "Port the eval runner to Rust", summary: "Plan: 9 steps", progress: { done: 0, total: 9 }, html: "<h1>Port the eval runner to Rust</h1>" }),
+            result: "Artifact updated to v1: Plan: 9 steps",
+          },
+          {
             name: "shell",
             input: shell(`cd ${REPO} && wc -l evals/runner/*.py && rg -n "add_argument" evals/runner/cli.py`),
             result: out(
@@ -383,6 +388,16 @@ const EVAL_RUNNER: DemoTurn[] = [
           },
         ],
       },
+      {
+        say: "All 12 pass. Updating the report.",
+        calls: [
+          {
+            name: "update_artifact",
+            input: json({ title: "Port the eval runner to Rust", summary: "Step 5: 12 of 12 tests pass", progress: { done: 5, total: 9 }, html: "<h1>Port the eval runner to Rust</h1>" }),
+            result: "Artifact updated to v11: Step 5: 12 of 12 tests pass",
+          },
+        ],
+      },
     ],
     reply:
       "The Rust runner builds and all 12 tests pass, including one that checks every flag against the Python CLI! 🎉\n\n" +
@@ -409,6 +424,16 @@ const EVAL_RUNNER: DemoTurn[] = [
             name: "shell",
             input: shell("df -h /mnt/workspace"),
             result: out("Filesystem      Size  Used Avail Use% Mounted on\n/dev/nvme1n1     20G   20G     0 100% /mnt/workspace\n"),
+          },
+        ],
+      },
+      {
+        say: "Out of disk. I'll note it in the report so you can pick the fix.",
+        calls: [
+          {
+            name: "update_artifact",
+            input: json({ title: "Port the eval runner to Rust", summary: "Step 6 failed: out of disk", progress: { done: 5, total: 9 }, html: "<h1>Port the eval runner to Rust</h1>" }),
+            result: "Artifact updated to v12: Step 6 failed: out of disk",
           },
         ],
       },
