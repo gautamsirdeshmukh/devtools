@@ -8,7 +8,6 @@ import { useEffect, useRef, type ComponentType } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   IconAdjustmentsHorizontal,
-  IconBrandGithub,
   IconChevronLeft,
   IconChevronRight,
   IconCircleHalf2,
@@ -23,23 +22,20 @@ import { AccountSection } from "./AccountSection";
 import { AdvancedSection } from "./AdvancedSection";
 import { AppearanceSection } from "./AppearanceSection";
 import { ContextSection } from "./ContextSection";
-import { GitHubSection } from "./GitHubSection";
 import { FIRST_SECTION, SECTIONS, sectionFromPath, sectionInfo, settingsPath, type SectionId } from "./sections";
 import { tokenState } from "./settings";
 import s from "./settings.module.css";
 
 const ICONS: Record<SectionId, ComponentType<IconProps>> = {
-  github: IconBrandGithub,
-  appearance: IconCircleHalf2,
   account: IconUserCircle,
+  appearance: IconCircleHalf2,
   context: IconNotes,
   advanced: IconAdjustmentsHorizontal,
 };
 
 const PANELS: Record<SectionId, ComponentType> = {
-  github: GitHubSection,
-  appearance: AppearanceSection,
   account: AccountSection,
+  appearance: AppearanceSection,
   context: ContextSection,
   advanced: AdvancedSection,
 };
@@ -56,6 +52,7 @@ export function SettingsPage() {
     scroller.current?.scrollTo({ top: 0 });
   }, [at]);
   if (at === null) return <Navigate to={settingsPath()} replace />;
+  if (at !== "index" && rest !== at) return <Navigate to={settingsPath(at)} replace />;
 
   const index = at === "index";
   const current = index ? FIRST_SECTION : at;
@@ -108,21 +105,20 @@ function SectionLink({ id, title, current }: { id: SectionId; title: string; cur
         <Icon size={18} stroke={1.7} aria-hidden />
       </span>
       <span className={s.itemLabel}>{title}</span>
-      {id === "github" ? <GitHubState /> : null}
+      {id === "account" ? <GitHubState /> : null}
       <IconChevronRight size={17} stroke={1.8} className={s.chevron} aria-hidden />
     </Link>
   );
 }
 
-/** GitHub's row states whether a token works, in words beside a dot. */
+/** Account's row says when GitHub needs connecting or its token needs fixing, in words beside a dot. */
 function GitHubState() {
   const state = tokenState(useGitHub());
-  if (state === "checking") return null;
-  const label = { connected: "Connected", expired: "Reconnect", rejected: "Check token", none: "Not connected", demo: "Demo" }[state];
-  const tone = state === "connected" ? s.dotDone : state === "expired" || state === "rejected" ? s.dotNeeds : "";
+  if (state !== "none" && state !== "expired" && state !== "rejected") return null;
+  const label = { none: "Connect GitHub", expired: "Reconnect GitHub", rejected: "Check token" }[state];
   return (
     <span className={s.itemState}>
-      {tone ? <span className={`${s.dot} ${tone}`} aria-hidden /> : null}
+      {state === "none" ? null : <span className={`${s.dot} ${s.dotNeeds}`} aria-hidden />}
       {label}
     </span>
   );

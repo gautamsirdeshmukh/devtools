@@ -1,8 +1,12 @@
-/** Account: the portal sign-in (Cognito, for the Strandly API) and installing the portal as an app. */
+/**
+ * Account: the portal sign-in (Cognito, for the Strandly API), the GitHub connection under it, and
+ * installing the portal as an app.
+ */
 import { IconDownload, IconUser } from "@tabler/icons-react";
 import { useAuth } from "../../auth/AuthContext";
 import { useInstallPrompt } from "../../lib/useInstallPrompt";
 import { Button, StatusPill } from "../../ui";
+import { GitHubConnection } from "./GitHubConnection";
 import { Group, Row } from "./parts";
 import s from "./settings.module.css";
 
@@ -11,6 +15,9 @@ export function AccountSection() {
     <>
       <Group title="Sign-in">
         <SignInRow />
+      </Group>
+      <Group title="GitHub" bare>
+        <GitHubConnection />
       </Group>
       <InstallGroup />
     </>
@@ -38,7 +45,7 @@ function SignInRow() {
         </span>
       }
       title={who || "Your portal account"}
-      sub="Signed in to this portal. Your sign-in decides who you are to Strandly."
+      sub="Signed in to this portal"
       end={<Button onPress={logout}>Sign out</Button>}
     />
   );

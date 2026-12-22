@@ -4,8 +4,23 @@ import { IconAlertTriangle, IconCheck, IconInfoCircle } from "@tabler/icons-reac
 import { Card } from "../../ui";
 import s from "./settings.module.css";
 
-/** A small heading (with an optional action at its right, and one line under it) over a card of rows. */
-export function Group({ title, hint, action, children }: { title?: string; hint?: string; action?: ReactNode; children: ReactNode }) {
+/**
+ * A small heading (with an optional action at its right, and one line under it) over a card of
+ * rows. `bare` leaves out the card, for content that brings its own cards.
+ */
+export function Group({
+  title,
+  hint,
+  action,
+  bare,
+  children,
+}: {
+  title?: string;
+  hint?: string;
+  action?: ReactNode;
+  bare?: boolean;
+  children: ReactNode;
+}) {
   const id = useId();
   return (
     <section className={s.group} aria-labelledby={title ? id : undefined}>
@@ -16,7 +31,7 @@ export function Group({ title, hint, action, children }: { title?: string; hint?
         </div>
       ) : null}
       {hint ? <p className={s.groupHint}>{hint}</p> : null}
-      <Card padded={false}>{children}</Card>
+      {bare ? children : <Card padded={false}>{children}</Card>}
     </section>
   );
 }

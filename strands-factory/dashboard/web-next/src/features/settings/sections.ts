@@ -1,7 +1,11 @@
 /** The Settings sections, in the order the list shows them, and their paths (`/settings/<id>`). */
 import { ROUTES } from "../../lib/links";
 
-export type SectionId = "github" | "appearance" | "account" | "context" | "advanced";
+export type SectionId = "account" | "appearance" | "context" | "advanced";
+
+/** Sections folded into another one; their paths and links open the section that holds them. */
+const MOVED = new Map<string, SectionId>([["github", "account"]]);
+type MovedId = "github";
 
 export interface SectionInfo {
   id: SectionId;
@@ -11,9 +15,8 @@ export interface SectionInfo {
 }
 
 export const SECTIONS: readonly SectionInfo[] = [
-  { id: "github", title: "GitHub", description: "Your GitHub account, for your pull requests, issues and checks." },
+  { id: "account", title: "Account", description: "Your sign-in and your GitHub connection." },
   { id: "appearance", title: "Appearance", description: "How Strandly looks on this device." },
-  { id: "account", title: "Account", description: "Your sign-in to this portal." },
   { id: "context", title: "Strandly context", description: "Background about you that Strandly reads with every message you send." },
   { id: "advanced", title: "Advanced", description: "Who you are on GitHub, which organizations to search, and where data comes from." },
 ];
@@ -22,8 +25,8 @@ export const SECTIONS: readonly SectionInfo[] = [
 export const FIRST_SECTION: SectionId = SECTIONS[0].id;
 
 /** `/settings`, or one section's panel. */
-export function settingsPath(id?: SectionId): string {
-  return id ? `${ROUTES.settings}/${id}` : ROUTES.settings;
+export function settingsPath(id?: SectionId | MovedId): string {
+  return id ? `${ROUTES.settings}/${MOVED.get(id) ?? id}` : ROUTES.settings;
 }
 
 /**
@@ -33,7 +36,7 @@ export function settingsPath(id?: SectionId): string {
 export function sectionFromPath(rest: string | undefined): SectionId | "index" | null {
   const id = (rest ?? "").replace(/^\/+|\/+$/g, "").toLowerCase();
   if (!id) return "index";
-  return SECTIONS.find((s) => s.id === id)?.id ?? null;
+  return SECTIONS.find((s) => s.id === id)?.id ?? MOVED.get(id) ?? null;
 }
 
 export function sectionInfo(id: SectionId): SectionInfo {

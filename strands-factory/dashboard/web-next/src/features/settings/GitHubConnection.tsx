@@ -1,7 +1,7 @@
 /**
- * GitHub: connect with a token, or the account it's connected to with what it can do, Replace
- * and Disconnect. The token lives in localStorage (src/github/token.ts) and goes only to
- * api.github.com, never to the dashboard API.
+ * The GitHub connection in Account: connect with a token, or the account it's connected to with
+ * what it can do, Replace and Disconnect. The token lives in localStorage (src/github/token.ts)
+ * and goes only to api.github.com, never to the dashboard API.
  */
 import { useState, useSyncExternalStore } from "react";
 import { Avatar, ConnectGitHub } from "../../components/ConnectGitHub";
@@ -15,7 +15,7 @@ import { Block, Notice, Row } from "./parts";
 import { tokenErrorText, tokenState } from "./settings";
 import s from "./settings.module.css";
 
-export function GitHubSection() {
+export function GitHubConnection() {
   const gh = useGitHub();
   const info = useSyncExternalStore(subscribeTokenInfo, getTokenInfo, () => null);
   const state = tokenState(gh);
