@@ -20,11 +20,11 @@ describe("model chip label", () => {
   });
 
   it("adds the effort stop beside the model, and nothing for Default", () => {
-    expect(selectionLabel(DEFAULT_SELECTION)).toBe("Default model");
+    expect(selectionLabel(DEFAULT_SELECTION)).toBe("Model");
     expect(selectionLabel({ model: OPUS, effort: "high" })).toBe("Opus 5.5 · High");
     expect(selectionLabel({ model: OPUS, effort: "" })).toBe("Opus 5.5");
     expect(selectionLabel({ model: FABLE, effort: "medium" })).toBe("Fable 5.2 · Medium");
-    expect(selectionLabel({ model: "", effort: "xhigh" })).toBe("Default model · Extra high");
+    expect(selectionLabel({ model: "", effort: "xhigh" })).toBe("Model · Extra high");
   });
 
   it("labels an effort the way the slider reads it", () => {

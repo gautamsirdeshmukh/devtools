@@ -48,9 +48,9 @@ export function friendlyEffort(effort: string): string {
   return e.toLowerCase() === "xhigh" ? "Extra high" : capitalize(e);
 }
 
-/** What the chip says: the model (or "Default model"), then the effort stop unless it is Default. */
+/** What the chip says: the model (or "Model" for the team default), then the effort stop unless it is Default. */
 export function selectionLabel(selection: ModelSelection): string {
-  const model = selection.model.trim() ? friendlyModel(selection.model) : "Default model";
+  const model = selection.model.trim() ? friendlyModel(selection.model) : "Model";
   const stop = effortStop(selection.effort);
   return stop > 0 ? `${model} · ${EFFORT_STOPS[stop].name}` : model;
 }
