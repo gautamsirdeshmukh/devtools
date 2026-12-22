@@ -1,27 +1,9 @@
-/* Global plumbing: safe-area insets, scrollbars, links, syntax colors, and the surface variables the
-   remaining Mantine screens use. New screens take everything from src/ui/tokens.css. */
+/* Global plumbing: safe-area insets, scrollbars, links and syntax colors. Every color and surface
+   comes from src/ui/tokens.css. */
 
 :root {
-  /* Mantine screens' surfaces, on the rebuilt palette so they sit in the new shell. */
-  --portal-page: var(--ui-bg);
-  --portal-surface: var(--ui-surface);
-  --portal-surface-2: color-mix(in oklab, var(--ui-surface), var(--ui-text) 6%);
-  /* Mantine screens offset fixed and sticky bars by these: the shell has no top header, and its
-     phone tab bar is --ui-tabbar-h tall above the safe area. */
-  --portal-bottom-nav-h: var(--ui-tabbar-h);
-  --portal-header-h: 0px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
-}
-
-[data-color-scheme="dark"] {
-  /* Mantine 9 paints <Code> with dark-6 — the card surface itself — so an inline chip vanished on
-     cards. Keep the Mantine 7 tint (dark-5 here, gray-1 in light) so it reads as a chip. */
-  --code-bg: var(--ui-hover);
-}
-
-[data-color-scheme="light"] {
-  --code-bg: var(--ui-hover);
 }
 
 html,

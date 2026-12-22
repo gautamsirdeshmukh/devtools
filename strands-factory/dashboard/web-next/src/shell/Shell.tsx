@@ -1,7 +1,7 @@
 /**
  * The app chrome: a sidebar on wide screens (New chat, Overview, GitHub, Schedules, recent chats,
  * you and Settings) and a bottom tab bar on phones (Chats, Overview, GitHub, Schedules, Settings).
- * A chat is full screen on a phone, so the tab bar hides there. Pages own their own scrolling.
+ * A chat is full screen on a phone, so the tab bar hides there. Pages own their own scrolling, or sit in `ScrollPage`.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
@@ -170,11 +170,11 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-/** A padded, scrolling column for screens still built on Mantine. */
-export function LegacyPage({ children }: { children: ReactNode }) {
+/** A padded, scrolling column for screens that don't manage their own scrolling. */
+export function ScrollPage({ children }: { children: ReactNode }) {
   return (
-    <div className={classes.legacy}>
-      <div className={classes.legacyInner}>{children}</div>
+    <div className={classes.scrollPage}>
+      <div className={classes.scrollPageInner}>{children}</div>
     </div>
   );
 }

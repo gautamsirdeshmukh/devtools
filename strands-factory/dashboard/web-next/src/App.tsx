@@ -1,5 +1,5 @@
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
-import { LegacyPage, Shell } from "./shell/Shell";
+import { ScrollPage, Shell } from "./shell/Shell";
 import { ROUTES, issueLink, pullLink, sessionLink } from "./lib/links";
 import { OverviewPage } from "./features/overview/OverviewPage";
 import { ChatPage } from "./features/chat/ChatPage";
@@ -44,8 +44,8 @@ export function App() {
         <Route path={`${ROUTES.issues}/:owner/:repo/:number`} element={<IssuePage />} />
         <Route path={ROUTES.pulls} element={<PullsPage />} />
         <Route path={`${ROUTES.pulls}/:owner/:repo/:number`} element={<PullPage />} />
-        <Route path={ROUTES.schedules} element={<LegacyPage><SchedulesPage /></LegacyPage>} />
-        <Route path={`${ROUTES.schedules}/:id`} element={<LegacyPage><SchedulePage /></LegacyPage>} />
+        <Route path={ROUTES.schedules} element={<ScrollPage><SchedulesPage /></ScrollPage>} />
+        <Route path={`${ROUTES.schedules}/:id`} element={<ScrollPage><SchedulePage /></ScrollPage>} />
         <Route path={ROUTES.settings} element={<SettingsPage />} />
         {/* Older bookmarks. */}
         <Route path="/today" element={<Navigate to={ROUTES.overview} replace />} />

@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "type": "module",
-  "description": "Strands Maintainer Portal — Today · Strandly · Issues · PRs · Settings. Mobile-first PWA; see README.md.",
+  "description": "The Strands Factory portal: Overview, chat, GitHub, schedules and settings. Mobile-first PWA; see README.md.",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -13,9 +13,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@mantine/core": "^9.8.2",
-    "@mantine/hooks": "^9.8.2",
-    "@mantine/notifications": "^9.8.2",
     "@tabler/icons-react": "^3.53.0",
     "lowlight": "^3.3.0",
     "react": "^19.3.1",
@@ -31,9 +28,6 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "postcss": "^8.5.33",
-    "postcss-preset-mantine": "^1.17.0",
-    "postcss-simple-vars": "^7.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vite-plugin-pwa": "^2.0.0",

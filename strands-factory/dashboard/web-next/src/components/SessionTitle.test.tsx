@@ -1,13 +1,12 @@
 import { renderToString } from "react-dom/server";
-import { MantineProvider } from "@mantine/core";
 import { describe, expect, it } from "vitest";
 import { SessionTitle } from "./SessionTitle";
 
 function render(title: string | null): string {
   return renderToString(
-    <MantineProvider>
+    <>
       <SessionTitle title={title} fallback="Conversation" hint="portal-alice-20300101-abcdef" onRename={() => {}} />
-    </MantineProvider>,
+    </>,
   );
 }
 

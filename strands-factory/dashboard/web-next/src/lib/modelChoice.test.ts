@@ -1,6 +1,5 @@
 import { renderToString } from "react-dom/server";
 import { createElement, type FunctionComponent } from "react";
-import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_SELECTION,
@@ -155,7 +154,7 @@ describe("session runs", () => {
 
 describe("ModelPicker", () => {
   function render<P extends object>(el: FunctionComponent<P>, props: P): string {
-    return renderToString(createElement(MantineProvider, null, createElement(el, props)));
+    return renderToString(createElement(el, props));
   }
 
   it("renders free-text model and effort fields that default to empty", () => {

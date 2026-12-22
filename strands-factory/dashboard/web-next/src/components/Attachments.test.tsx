@@ -1,10 +1,9 @@
 import { renderToString } from "react-dom/server";
-import { MantineProvider } from "@mantine/core";
 import { describe, expect, it } from "vitest";
 import type { PendingAttachment } from "../lib/attachments";
 import { ComposerAttachments, DropOverlay, SentAttachments } from "./Attachments";
 
-const wrap = (node: React.ReactNode) => renderToString(<MantineProvider>{node}</MantineProvider>);
+const wrap = (node: React.ReactNode) => renderToString(<>{node}</>);
 
 const item = (over: Partial<PendingAttachment>): PendingAttachment => ({
   localId: 1,
