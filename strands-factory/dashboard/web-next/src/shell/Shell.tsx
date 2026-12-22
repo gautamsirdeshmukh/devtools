@@ -1,7 +1,7 @@
 /**
- * The app chrome: a sidebar on wide screens (New chat, Overview, GitHub, Schedules, your sessions
+ * The app chrome: a sidebar on wide screens (New chat, Overview, GitHub, Schedules, your tasks
  * grouped by status, then you, the sun/moon and Settings) and a bottom tab bar on phones
- * (Sessions, Overview, GitHub, Schedules, Settings). A chat is full screen on a phone,
+ * (Tasks, Overview, GitHub, Schedules, Settings). A chat is full screen on a phone,
  * so the tab bar hides there. Pages own their own scrolling, or sit in `ScrollPage`.
  */
 import { useMemo, type ReactNode } from "react";
@@ -68,17 +68,17 @@ function SidebarChats({ route }: { route: string }) {
       <SessionsHeader />
       {groups.length ? (
         <div className={classes.chatScroll}>
-          <ChatTree groups={groups} label="Sessions" selectedRoute={route} />
+          <ChatTree groups={groups} label="Tasks" selectedRoute={route} />
         </div>
       ) : filtered ? (
         <p className={classes.noChats}>
-          No sessions match this filter.{" "}
+          No tasks match this filter.{" "}
           <button type="button" className={classes.resetFilter} onClick={() => setFilter(DEFAULT_FILTER)}>
             Show mine
           </button>
         </p>
       ) : (
-        <p className={classes.noChats}>Your sessions show up here.</p>
+        <p className={classes.noChats}>Your tasks show up here.</p>
       )}
     </div>
   );
@@ -169,7 +169,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <nav className={classes.tabbar} aria-label="Primary">
           <NavLink to={ROUTES.chats} className={`${classes.tab} ${section === "chats" ? classes.on : ""}`}>
             <Frog size={22} />
-            <span>Sessions</span>
+            <span>Tasks</span>
           </NavLink>
           <NavLink to={ROUTES.overview} className={`${classes.tab} ${section === "overview" ? classes.on : ""}`}>
             <IconHome size={22} stroke={1.7} />

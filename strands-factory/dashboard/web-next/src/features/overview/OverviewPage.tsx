@@ -1,34 +1,40 @@
 /**
  * Overview, the portal's home: a greeting and one-line summary, a composer, then what needs you
- * (each card with the buttons that handle it), what Strandly is working on, and what it finished
- * today. The Needs-you heading is a filter menu: a reason swaps all three for every open item with
- * that reason (`?filter=`).
+ * (each card with the buttons that handle it) beside a rail of what Strandly is working on and
+ * what it finished today. The Needs-you heading is a filter menu: a reason swaps the cards for
+ * every open item with that reason (`?filter=`). On phones a switch shows one section (`?section=`).
  */
 import { useId, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { IconAlertCircle, IconBrandGithub } from "@tabler/icons-react";
+import { IconAlertCircle, IconBrandGithub, IconChevronRight } from "@tabler/icons-react";
 import { useUser } from "../../auth/auth";
 import { useAuth } from "../../auth/AuthContext";
 import { settingsPath } from "../settings/sections";
-import { Button, Frog } from "../../ui";
-import { ActivityList, ActivitySkeleton } from "./ActivityList";
+import { ROUTES } from "../../lib/links";
+import { Button, Frog, Segmented } from "../../ui";
+import { DoneList, DoneSkeleton, WorkCard, WorkSkeleton } from "./Rail";
 import { bucketSearchUrl, filterLabel, filterRows, parseFilter, type Filter, type Reason } from "./buckets";
 import { Composer } from "./Composer";
 import { FilterHeading } from "./FilterHeading";
 import { firstName, greeting, nameFromEmail, summarySentence } from "./data";
 import { NeedCard, NeedCardSkeleton } from "./NeedCard";
 import { ReasonList, ReasonSkeleton } from "./ReasonList";
+import { parseSection, railRows, withParam, type Section } from "./sections";
 import { useBuckets, type BucketsModel } from "./useBuckets";
 import { useOverview, type GitHubState } from "./useOverview";
 import classes from "./Overview.module.css";
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function RailSection({ title, count, end, className, children }: { title: string; count?: number; end?: ReactNode; className: string; children: ReactNode }) {
   const id = useId();
   return (
-    <section className={classes.section} aria-labelledby={id}>
-      <h2 id={id} className={classes.sectionTitle}>
-        {title}
-      </h2>
+    <section className={className} aria-labelledby={id}>
+      <div className={classes.railHead}>
+        <h2 id={id} className={classes.railTitle}>
+          {title}
+          {count === undefined ? null : <span className={classes.railCount}>{count}</span>}
+        </h2>
+        {end}
+      </div>
       {children}
     </section>
   );
@@ -86,7 +92,9 @@ export function OverviewPage() {
   // Without a token there is nothing to filter: the page is what needs you.
   const filters = buckets.state.status !== "no-token";
   const filter = filters ? parseFilter(params.get("filter")) : "all";
-  const pick = (f: Filter) => setParams(f === "all" ? {} : { filter: f }, { replace: true });
+  const pick = (f: Filter) => setParams(withParam(params, "filter", f, "all"), { replace: true });
+  const section = parseSection(params.get("section"));
+  const show = (next: Section) => setParams(withParam(params, "section", next, "needs"), { replace: true });
   const { identity } = useAuth();
   const name = firstName(user) ?? nameFromEmail(identity?.email);
   const date = new Date(o.now);
@@ -96,6 +104,14 @@ export function OverviewPage() {
     ...(buckets.state.status === "ready" ? buckets.state.counts : {}),
     ...(loadingNeeds || failed ? {} : { all: o.needs.length }),
   };
+  const rail = railRows(o.activity);
+  const ready = o.ready && !failed;
+  const segment = (label: string, n: number | undefined, needs = false) => (
+    <span className={classes.segment}>
+      {label}
+      {n === undefined ? null : <span className={needs ? classes.segmentNeeds : classes.segmentCount}>{n}</span>}
+    </span>
+  );
 
   return (
     <div className={classes.page}>
@@ -113,65 +129,91 @@ export function OverviewPage() {
 
         <Composer login={o.login} />
 
-        <section className={classes.section} aria-label={filterLabel(filter)}>
-          <FilterHeading value={filter} counts={counts} onChange={filters ? pick : undefined} />
-          {filter !== "all" ? (
-            <ReasonBody reason={filter} buckets={buckets} />
-          ) : (
-            <>
-              {failed ? (
-                <Problem onRetry={o.retry}>Couldn't load what needs you.</Problem>
-              ) : loadingNeeds ? (
-                <div aria-busy="true" aria-label="Loading what needs you">
-                  <NeedCardSkeleton />
-                  <NeedCardSkeleton />
-                </div>
-              ) : o.needs.length ? (
-                o.needs.map((n) => (
-                  <NeedCard key={n.id} item={n} pending={o.pending.has(n.id)} notice={o.notices[n.id]} onAct={o.act} onDismiss={o.dismiss} />
-                ))
-              ) : (
-                <div className={classes.allClear}>
-                  <Frog size={40} />
-                  <span>
-                    <b>You're all caught up</b>
-                    <small>New items show up here as they come in.</small>
-                  </span>
-                </div>
-              )}
-              {!failed && !loadingNeeds ? <GitHubNote github={o.github} onRetry={o.retry} /> : null}
-              {!failed && o.ready && o.schedulesError ? <Problem onRetry={o.retry}>Couldn't check your schedules.</Problem> : null}
-            </>
-          )}
-        </section>
+        <Segmented
+          label="Show"
+          fullWidth
+          className={classes.switch}
+          value={section}
+          onChange={show}
+          options={[
+            { value: "needs", label: segment(filterLabel(filter), counts[filter], true) },
+            { value: "working", label: segment("Working", ready ? o.activity.working.length : undefined) },
+            { value: "done", label: segment("Done", ready ? o.activity.done.length : undefined) },
+          ]}
+        />
 
-        {filter === "all" ? (
-          <>
-            <Section title="Strandly is working on">
+        <div className={classes.cols} data-section={section}>
+          <section className={classes.main} aria-label={filterLabel(filter)}>
+            <FilterHeading value={filter} counts={counts} onChange={filters ? pick : undefined} />
+            {filter !== "all" ? (
+              <ReasonBody reason={filter} buckets={buckets} />
+            ) : (
+              <>
+                {failed ? (
+                  <Problem onRetry={o.retry}>Couldn't load what needs you.</Problem>
+                ) : loadingNeeds ? (
+                  <div aria-busy="true" aria-label="Loading what needs you">
+                    <NeedCardSkeleton />
+                    <NeedCardSkeleton />
+                  </div>
+                ) : o.needs.length ? (
+                  o.needs.map((n) => (
+                    <NeedCard key={n.id} item={n} pending={o.pending.has(n.id)} notice={o.notices[n.id]} onAct={o.act} onDismiss={o.dismiss} />
+                  ))
+                ) : (
+                  <div className={classes.allClear}>
+                    <Frog size={40} />
+                    <span>
+                      <b>You're all caught up</b>
+                      <small>New items show up here as they come in.</small>
+                    </span>
+                  </div>
+                )}
+                {!failed && !loadingNeeds ? <GitHubNote github={o.github} onRetry={o.retry} /> : null}
+                {!failed && o.ready && o.schedulesError ? <Problem onRetry={o.retry}>Couldn't check your schedules.</Problem> : null}
+              </>
+            )}
+          </section>
+
+          <aside className={classes.rail} aria-label="Strandly's work">
+            <RailSection
+              title="Working on"
+              count={ready ? o.activity.working.length : undefined}
+              className={classes.workSection}
+              end={
+                <Link to={ROUTES.chats} className={classes.allTasks}>
+                  All tasks
+                </Link>
+              }
+            >
               {failed ? (
                 <p className={classes.quiet}>Couldn't load what Strandly is working on.</p>
               ) : !o.ready ? (
-                <ActivitySkeleton />
-              ) : o.activity.working.length ? (
-                <ActivityList rows={o.activity.working} status="running" />
+                <WorkSkeleton />
+              ) : rail.working.length ? (
+                rail.working.map((r) => <WorkCard key={r.key} row={r} />)
               ) : (
                 <p className={classes.quiet}>Nothing running right now.</p>
               )}
-            </Section>
+            </RailSection>
 
-            <Section title="Done today">
+            <RailSection title="Done today" count={ready ? o.activity.done.length : undefined} className={classes.doneSection}>
               {failed ? (
                 <p className={classes.quiet}>Couldn't load what Strandly finished today.</p>
               ) : !o.ready ? (
-                <ActivitySkeleton />
-              ) : o.activity.done.length ? (
-                <ActivityList rows={o.activity.done} status="done" />
+                <DoneSkeleton />
+              ) : rail.done.length ? (
+                <DoneList rows={rail.done} />
               ) : (
                 <p className={classes.quiet}>Nothing finished yet today.</p>
               )}
-            </Section>
-          </>
-        ) : null}
+            </RailSection>
+            <Link to={ROUTES.chats} className={classes.phoneAll}>
+              All tasks
+              <IconChevronRight size={16} stroke={1.8} aria-hidden />
+            </Link>
+          </aside>
+        </div>
       </div>
     </div>
   );

@@ -57,6 +57,10 @@ export interface ActivityRow {
   fact: string;
   at: string;
   sessionId: string;
+  /** The conversation's preset personality, for its frog. */
+  personality?: string | null;
+  /** Steps done of the task's total, when its data reports them. */
+  progress?: { done: number; total: number };
 }
 
 /** An item you acted on, remembered by event id until its state changes or it expires. */
@@ -461,7 +465,7 @@ function sessionRow(s: SessionSummary, input: ActivityInput, titles: Map<string,
   const voice = voiceName(s.personality);
   const lead = status === "done" ? clip(plainText(s.result_summary).replace(/`/g, ""), 140) : "";
   const fact = [lead, title === where ? "" : where, voice].filter(Boolean).join(" · ");
-  return { key: s.session_id, title, fact, at: s.last_activity ?? "", sessionId: s.session_id };
+  return { key: s.session_id, title, fact, at: s.last_activity ?? "", sessionId: s.session_id, personality: s.personality };
 }
 
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();

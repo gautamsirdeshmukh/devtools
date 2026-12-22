@@ -1,5 +1,5 @@
 /**
- * The session list: a "Sessions" header whose menu filters it, then collapsible status groups,
+ * The task list: a "Tasks" header whose menu filters it, then collapsible status groups,
  * and under each a row per session with the personality's frog, the title, a status line and a
  * status mark. One navigation tree, so arrow keys move through it and Left / Right collapse and
  * expand a group. The sidebar shows it compact; the Chats page shows it in cards with phone-sized rows.
@@ -84,22 +84,22 @@ function FilterSection<T extends string>({
   );
 }
 
-/** "Sessions" with the filter menu on its right; a non-default filter shows its summary. */
+/** "Tasks" with the filter menu on its right; a non-default filter shows its summary. */
 export function SessionsHeader({ variant = "sidebar", children }: { variant?: "sidebar" | "page"; children?: ReactNode }) {
   const filter = useFilter();
   const summary = isDefaultFilter(filter) ? "" : filterSummary(filter);
   const Heading = variant === "page" ? "h1" : "h2";
   return (
     <div className={`${classes.head} ${classes[`${variant}Head`]}`}>
-      <Heading className={classes.heading}>Sessions</Heading>
+      <Heading className={classes.heading}>Tasks</Heading>
       {summary ? <span className={classes.summary}>{summary}</span> : null}
       <MenuTrigger>
-        <IconButton label={summary ? `Filter sessions, showing ${summary}` : "Filter sessions"} className={classes.filterBtn}>
+        <IconButton label={summary ? `Filter tasks, showing ${summary}` : "Filter tasks"} className={classes.filterBtn}>
           <IconDots size={18} stroke={1.8} />
           {summary ? <span className={classes.filterDot} aria-hidden /> : null}
         </IconButton>
         <Popover placement={variant === "page" ? "bottom end" : "bottom start"} className={classes.popover}>
-          <Menu aria-label="Filter sessions" className={classes.menu}>
+          <Menu aria-label="Filter tasks" className={classes.menu}>
             <FilterSection title="Show" options={SHOW_OPTIONS} value={filter.show} onChange={(show) => setFilter({ show })} />
             <FilterSection title="Source" options={SOURCE_OPTIONS} value={filter.source} onChange={(source) => setFilter({ source })} />
           </Menu>
@@ -185,7 +185,7 @@ export function ChatTree({
             key={group.id}
             id={group.id}
             textValue={group.title}
-            aria-label={`${group.title}, ${group.rows.length} ${group.rows.length === 1 ? "session" : "sessions"}`}
+            aria-label={`${group.title}, ${group.rows.length} ${group.rows.length === 1 ? "task" : "tasks"}`}
             className={classes.group}
           >
             <NavigationTreeItemContent>

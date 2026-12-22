@@ -1,7 +1,7 @@
 /**
- * Your sessions (the phone's Sessions tab): the sidebar's "Sessions" header and filter menu, search,
+ * Your tasks (the phone's Tasks tab): the sidebar's "Tasks" header and filter menu, search,
  * then the same status groups (each row with the personality's frog, a status line and a mark).
- * The search box filters every session, searches past chats on the server, and turns a pasted
+ * The search box filters every task, searches past chats on the server, and turns a pasted
  * GitHub issue or PR link into a jump to that item's chat.
  */
 import { useEffect, useMemo, useState } from "react";
@@ -41,7 +41,7 @@ export function SearchResults({
   found: { data: SessionSearchHit[] | null; loading: boolean; error: string | null };
 }) {
   return (
-    <section className={classes.section} role="region" aria-label="Past session search results" aria-live="polite">
+    <section className={classes.section} role="region" aria-label="Past task search results" aria-live="polite">
       <h3 className={classes.sectionHead}>Search results</h3>
       {found.loading ? (
         <div className={classes.quiet}>
@@ -123,7 +123,7 @@ export function ChatsPage() {
 
         <div className={classes.tools}>
           <SearchField
-            aria-label="Search chats"
+            aria-label="Search tasks"
             value={query}
             onChange={setQuery}
             onSubmit={() => targets[0] && openItem(targets[0])}
@@ -171,21 +171,21 @@ export function ChatsPage() {
         ) : groups.length === 0 ? (
           search ? null : query || targets.length ? (
             <div className={classes.quiet}>
-              {targets.length ? "No chat for that item yet. Open it above to start one." : "No sessions match that search."}
+              {targets.length ? "No chat for that item yet. Open it above to start one." : "No tasks match that search."}
             </div>
           ) : sessions.length && !isDefaultFilter(filter) ? (
             <EmptyState
-              title="No sessions match this filter"
+              title="No tasks match this filter"
               action={
                 <Button variant="secondary" onPress={() => setFilter(DEFAULT_FILTER)}>
-                  Show my sessions
+                  Show my tasks
                 </Button>
               }
             />
           ) : (
             <EmptyState
               icon={<Frog size={44} />}
-              title="No sessions yet"
+              title="No tasks yet"
               action={
                 <Button variant="primary" onPress={() => navigate(ROUTES.chat)}>
                   New chat
@@ -196,9 +196,9 @@ export function ChatsPage() {
             </EmptyState>
           )
         ) : (
-          <section className={classes.section} aria-label="Your sessions">
-            {search ? <h3 className={classes.sectionHead}>Your sessions</h3> : null}
-            <ChatTree groups={groups} label="Sessions" variant="page" />
+          <section className={classes.section} aria-label="Your tasks">
+            {search ? <h3 className={classes.sectionHead}>Your tasks</h3> : null}
+            <ChatTree groups={groups} label="Tasks" variant="page" />
           </section>
         )}
       </div>
