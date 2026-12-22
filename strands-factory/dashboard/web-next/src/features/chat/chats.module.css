@@ -1,4 +1,4 @@
-/* The chats list (the phone's Chats tab). */
+/* The sessions list (the phone's Sessions tab). */
 .page {
   flex: 1;
   min-height: 0;
@@ -17,12 +17,8 @@
   align-items: center;
   gap: 16px;
 }
-.header h1 {
-  margin: 0;
+.header > * {
   flex: 1;
-  font: 760 28px/1.15 var(--ui-font);
-  letter-spacing: -0.02em;
-  color: var(--ui-text);
 }
 .tools {
   display: flex;
@@ -202,18 +198,12 @@
     padding: 14px 16px 32px;
     gap: 14px;
   }
-  .header h1 {
-    font-size: 30px;
-  }
   .tools {
     flex-direction: column;
     align-items: flex-start;
     gap: 10px;
   }
   .search {
-    width: 100%;
-  }
-  .scope {
     width: 100%;
   }
   .searchInput {

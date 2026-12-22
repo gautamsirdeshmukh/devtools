@@ -1,6 +1,124 @@
-/* The grouped chat list (ChatTree.tsx). The sidebar variant follows Braid's sidebar: quiet group
-   headers, roomy two-line rows, a status mark at the end. The page variant sets the same rows in
-   cards with phone-sized targets. */
+/* The session list (ChatTree.tsx). The sidebar variant follows Braid's sidebar: a "Sessions"
+   header, quiet status-group headers, roomy two-line rows, a status mark at the end. The page
+   variant sets the same rows in cards with phone-sized targets. */
+
+/* The "Sessions" header and its filter menu */
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sidebarHead {
+  flex: none;
+  height: 34px;
+  padding: 0 2px 0 8px;
+  margin-bottom: 2px;
+}
+.heading {
+  margin: 0;
+  font: 640 15px/1.2 var(--ui-font);
+  letter-spacing: -0.005em;
+  color: var(--ui-text);
+}
+.pageHead .heading {
+  font: 760 28px/1.15 var(--ui-font);
+  letter-spacing: -0.02em;
+}
+.summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ui-text-3);
+}
+.pageHead .summary {
+  font-size: 14px;
+  padding-top: 4px;
+}
+.filterBtn {
+  position: relative;
+  margin-left: auto;
+}
+.pageHead .filterBtn {
+  margin-left: 0;
+}
+.filterBtn[data-pressed],
+.filterBtn[aria-expanded="true"] {
+  background: var(--ui-hover);
+  color: var(--ui-text-2);
+}
+.filterDot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-brand);
+}
+.headEnd {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.popover {
+  min-width: 200px;
+  padding: 6px;
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line);
+  border-radius: 16px;
+  box-shadow: var(--ui-shadow-pop);
+  outline: none;
+}
+.menu {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.menuSection + .menuSection {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ui-line);
+}
+.menuHead {
+  padding: 6px 10px 4px;
+  font: 650 12px/1.2 var(--ui-font);
+  color: var(--ui-text-3);
+}
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 11px;
+  font: 500 14px var(--ui-font);
+  color: var(--ui-text);
+  cursor: pointer;
+  outline: none;
+}
+.menuItem > span {
+  flex: 1;
+}
+.menuItem[data-focused],
+.menuItem[data-hovered] {
+  background: var(--ui-hover);
+}
+.menuItem[data-selected] {
+  font-weight: 620;
+}
+.menuItem[data-focus-visible] {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: -2px;
+}
+.menuCheck {
+  flex: none;
+  color: var(--ui-brand-text);
+}
 .tree {
   display: flex;
   flex-direction: column;
@@ -241,6 +359,12 @@
 }
 
 @media (max-width: 767.98px) {
+  .pageHead .heading {
+    font-size: 30px;
+  }
+  .menuItem {
+    min-height: 44px;
+  }
   .page .title {
     font-size: 15.5px;
   }

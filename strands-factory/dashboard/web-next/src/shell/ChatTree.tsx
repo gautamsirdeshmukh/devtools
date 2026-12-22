@@ -1,33 +1,112 @@
 /**
- * The grouped chat list: collapsible group headers, and under each a row per chat with the
- * personality's frog, the title, a status line and a status mark. One navigation tree, so arrow
- * keys move through it and Left / Right collapse and expand a group. The sidebar shows it compact;
- * the Chats page shows it in cards with phone-sized rows.
+ * The session list: a "Sessions" header whose menu filters it, then collapsible status groups,
+ * and under each a row per session with the personality's frog, the title, a status line and a
+ * status mark. One navigation tree, so arrow keys move through it and Left / Right collapse and
+ * expand a group. The sidebar shows it compact; the Chats page shows it in cards with phone-sized rows.
  */
-import { useState } from "react";
-import { IconCheck, IconChevronRight } from "@tabler/icons-react";
-import { Button, Link, NavigationTree, NavigationTreeItem, NavigationTreeItemContent, type Key } from "react-aria-components";
+import { useState, type ReactNode } from "react";
+import { IconCheck, IconChevronRight, IconDots } from "@tabler/icons-react";
+import {
+  Button,
+  Header,
+  Link,
+  Menu,
+  MenuItem,
+  MenuSection,
+  MenuTrigger,
+  NavigationTree,
+  NavigationTreeItem,
+  NavigationTreeItemContent,
+  Popover,
+  type Key,
+} from "react-aria-components";
 import { relTime, relTimeAgo } from "../lib/format";
 import { sessionLink } from "../lib/links";
-import { Frog, personality, Segmented } from "../ui";
-import { GROUPINGS, type ChatGroup, type ChatRowModel, type Grouping, type RowStatus } from "./chatList";
-import { setGrouping, updateCollapsed, useCollapsed, useGrouping } from "./chatListPrefs";
+import { Frog, IconButton, personality } from "../ui";
+import {
+  isDefaultFilter,
+  SHOW_OPTIONS,
+  SOURCE_OPTIONS,
+  type ChatGroup,
+  type ChatRowModel,
+  type RowStatus,
+  type SessionFilter,
+} from "./chatList";
+import { setFilter, updateCollapsed, useCollapsed, useFilter } from "./chatListPrefs";
 import classes from "./ChatTree.module.css";
 
 /** Rows a group shows before "Show more". */
 const GROUP_LIMIT = 8;
 
-export function GroupingPicker({ fullWidth, className }: { fullWidth?: boolean; className?: string }) {
-  const grouping = useGrouping();
+/** What a non-default filter keeps, in words: "Everyone · Slack". */
+export function filterSummary(filter: SessionFilter): string {
+  const parts = [
+    filter.show === "everyone" ? "Everyone" : "",
+    filter.source === "all" ? "" : (SOURCE_OPTIONS.find((o) => o.value === filter.source)?.label ?? ""),
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
+function FilterSection<T extends string>({
+  title,
+  options,
+  value,
+  onChange,
+}: {
+  title: string;
+  options: readonly { value: T; label: string }[];
+  value: T;
+  onChange: (next: T) => void;
+}) {
   return (
-    <Segmented<Grouping>
-      label="Group chats by"
-      value={grouping}
-      onChange={setGrouping}
-      options={GROUPINGS}
-      fullWidth={fullWidth}
-      className={className}
-    />
+    <MenuSection
+      className={classes.menuSection}
+      selectionMode="single"
+      disallowEmptySelection
+      selectedKeys={[value]}
+      onSelectionChange={(keys) => {
+        const next = [...keys][0];
+        if (next !== undefined) onChange(String(next) as T);
+      }}
+    >
+      <Header className={classes.menuHead}>{title}</Header>
+      {options.map((o) => (
+        <MenuItem key={o.value} id={o.value} textValue={o.label} className={classes.menuItem}>
+          {({ isSelected }) => (
+            <>
+              <span>{o.label}</span>
+              {isSelected ? <IconCheck size={16} stroke={2.2} className={classes.menuCheck} aria-hidden /> : null}
+            </>
+          )}
+        </MenuItem>
+      ))}
+    </MenuSection>
+  );
+}
+
+/** "Sessions" with the filter menu on its right; a non-default filter shows its summary. */
+export function SessionsHeader({ variant = "sidebar", children }: { variant?: "sidebar" | "page"; children?: ReactNode }) {
+  const filter = useFilter();
+  const summary = isDefaultFilter(filter) ? "" : filterSummary(filter);
+  const Heading = variant === "page" ? "h1" : "h2";
+  return (
+    <div className={`${classes.head} ${classes[`${variant}Head`]}`}>
+      <Heading className={classes.heading}>Sessions</Heading>
+      {summary ? <span className={classes.summary}>{summary}</span> : null}
+      <MenuTrigger>
+        <IconButton label={summary ? `Filter sessions, showing ${summary}` : "Filter sessions"} className={classes.filterBtn}>
+          <IconDots size={18} stroke={1.8} />
+          {summary ? <span className={classes.filterDot} aria-hidden /> : null}
+        </IconButton>
+        <Popover placement={variant === "page" ? "bottom end" : "bottom start"} className={classes.popover}>
+          <Menu aria-label="Filter sessions" className={classes.menu}>
+            <FilterSection title="Show" options={SHOW_OPTIONS} value={filter.show} onChange={(show) => setFilter({ show })} />
+            <FilterSection title="Source" options={SOURCE_OPTIONS} value={filter.source} onChange={(source) => setFilter({ source })} />
+          </Menu>
+        </Popover>
+      </MenuTrigger>
+      {children ? <span className={classes.headEnd}>{children}</span> : null}
+    </div>
   );
 }
 
@@ -106,16 +185,14 @@ export function ChatTree({
             key={group.id}
             id={group.id}
             textValue={group.title}
-            aria-label={`${group.title}, ${group.rows.length} ${group.rows.length === 1 ? "chat" : "chats"}`}
+            aria-label={`${group.title}, ${group.rows.length} ${group.rows.length === 1 ? "session" : "sessions"}`}
             className={classes.group}
           >
             <NavigationTreeItemContent>
               {({ isExpanded }) => (
                 <Button slot="chevron" className={classes.groupHead}>
                   <IconChevronRight size={13} stroke={2} className={`${classes.chevron} ${isExpanded ? classes.open : ""}`} aria-hidden />
-                  <span className={classes.groupTitle} title={group.help}>
-                    {group.title}
-                  </span>
+                  <span className={classes.groupTitle}>{group.title}</span>
                   <span className={classes.count}>{group.rows.length}</span>
                 </Button>
               )}
