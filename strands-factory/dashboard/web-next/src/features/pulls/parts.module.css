@@ -1,5 +1,5 @@
 /* The GitHub section's shared layout: page column, section header, search, list rows, item headers,
-   conversation entries, the comment box and the toast. Colors come only from the --ui-* tokens. */
+   conversation entries and the comment box. Colors come only from the --ui-* tokens. */
 
 .scroll {
   flex: 1;
@@ -406,8 +406,11 @@
   gap: 8px;
   margin: 18px 0 22px;
 }
-.actionBtn {
-  min-height: 38px;
+/* A little taller than a plain button on desktop; phones get the shared 44 px. */
+@media (min-width: 768px) {
+  .actionBtn {
+    min-height: 38px;
+  }
 }
 .onlyPhone {
   display: none !important;
@@ -566,29 +569,6 @@
   color: var(--ui-failed);
 }
 
-/* External link styled as a secondary button */
-.linkBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border: 1px solid var(--ui-line-strong);
-  border-radius: 10px;
-  background: var(--ui-surface);
-  font: 600 13.5px/1.2 var(--ui-font);
-  color: var(--ui-text);
-  text-decoration: none;
-  white-space: nowrap;
-}
-.linkBtn:hover {
-  background: var(--ui-hover);
-}
-.linkBtn:focus-visible {
-  outline: 2px solid var(--ui-brand);
-  outline-offset: 2px;
-}
-
 .spinning svg {
   animation: gh-spin 1s linear infinite;
 }
@@ -601,30 +581,6 @@
   .spinning svg {
     animation-duration: 3s;
   }
-}
-
-/* Toast */
-.toast {
-  position: fixed;
-  left: 50%;
-  bottom: 24px;
-  z-index: 120;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: calc(100vw - 32px);
-  padding: 10px 16px;
-  border-radius: 12px;
-  background: var(--ui-text);
-  color: var(--ui-bg);
-  box-shadow: var(--ui-shadow-pop);
-  font: 600 13.5px/1.35 var(--ui-font);
-}
-.toastError {
-  background: var(--ui-failed-bg);
-  color: var(--ui-failed);
-  border: 1px solid var(--ui-line);
 }
 
 /* Label picker */
@@ -720,21 +676,15 @@
     gap: 10px;
     margin-bottom: 14px;
   }
+  /* As tall as the refresh button, so the title doesn't move when the button is absent. */
   .head h1 {
-    font-size: 30px;
+    display: flex;
+    align-items: center;
+    min-height: 44px;
   }
   .switch {
     order: 3;
     flex-basis: 100%;
-  }
-  .switch > * {
-    display: flex;
-    width: 100%;
-  }
-  .switch button {
-    flex: 1;
-    justify-content: center;
-    min-height: 40px;
   }
   .find {
     min-height: 48px;
@@ -789,9 +739,6 @@
     grid-template-columns: 1fr 1fr 44px;
     margin: 16px 0 20px;
   }
-  .actions > * {
-    min-height: 44px;
-  }
   .actionsTwo {
     grid-template-columns: 1fr 44px;
   }
@@ -811,18 +758,11 @@
   .composerInput {
     font-size: 16px;
   }
-  .toast {
-    bottom: calc(var(--ui-tabbar-h) + var(--safe-bottom, 0px) + 12px);
-  }
   .picker {
     width: min(320px, calc(100vw - 32px));
   }
   .option {
     min-height: 44px;
-  }
-  .touch {
-    width: 44px;
-    height: 44px;
   }
 }
 

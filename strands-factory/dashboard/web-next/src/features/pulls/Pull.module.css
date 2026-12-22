@@ -219,7 +219,6 @@
   position: sticky;
   left: 0;
   width: 100cqw;
-  box-sizing: border-box;
 }
 .finding {
   padding: 11px 14px;
@@ -331,14 +330,7 @@
   flex-direction: column;
   gap: 14px;
 }
-.fullSeg > * {
-  display: flex;
-  width: 100%;
-}
 .fullSeg button {
-  flex: 1 1 auto;
-  justify-content: center;
-  min-height: 36px;
   padding-inline: 8px;
   white-space: nowrap;
 }
@@ -399,9 +391,6 @@
   .checkLink {
     width: 44px;
     height: 44px;
-  }
-  .fullSeg button {
-    min-height: 42px;
   }
   .sheetActions > * {
     flex: 1;

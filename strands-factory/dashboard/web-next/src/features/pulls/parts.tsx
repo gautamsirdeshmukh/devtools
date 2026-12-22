@@ -1,7 +1,7 @@
 /**
  * Building blocks shared by the GitHub section's four screens (pull requests and issues, list and
  * item): the page column, the section header with its Pull requests | Issues switch, search, list
- * rows and states, item headers, conversation entries, the comment box, Strandly's take and a toast.
+ * rows and states, item headers, conversation entries, the comment box and Strandly's take.
  */
 import {
   useCallback,
@@ -14,16 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button as AriaButton, Input, SearchField } from "react-aria-components";
-import {
-  IconAlertCircle,
-  IconCheck,
-  IconChevronDown,
-  IconChevronLeft,
-  IconExternalLink,
-  IconRefresh,
-  IconSearch,
-  IconX,
-} from "@tabler/icons-react";
+import { IconChevronDown, IconChevronLeft, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
 import { useNavigate } from "react-router-dom";
 import { Markdown } from "../../components/Markdown";
 import { ALL } from "../../components/FilterChips";
@@ -31,6 +22,7 @@ import { itemSessionLink, ROUTES } from "../../lib/links";
 import { relTimeAgo } from "../../lib/format";
 import type { WorkProduct } from "../../types/workProduct";
 import { Button, EmptyState, Frog, IconButton, Menu, Segmented, StatusMark, type Status } from "../../ui";
+import { showToast } from "../../ui/Toast";
 import { errorText, hueFor, longTimeAgo, personKind, verdictLabel, verdictTone, type TagSpec, type Tone } from "./view";
 import classes from "./parts.module.css";
 
@@ -63,12 +55,14 @@ export function GitHubPage({ children, resetKey }: { children: ReactNode; resetK
 /** "GitHub" with the switch between the Pull requests and Issues lists (two routes). */
 export function SectionHeader({ section, end }: { section: "pulls" | "issues"; end?: ReactNode }) {
   const navigate = useNavigate();
+  const isPhone = useIsPhone();
   return (
     <header className={classes.head}>
       <h1>GitHub</h1>
       <div className={classes.switch}>
         <Segmented
           label="Show"
+          fullWidth={isPhone}
           value={section}
           onChange={(v) => navigate(v === "pulls" ? ROUTES.pulls : ROUTES.issues, { replace: true })}
           options={[
@@ -277,19 +271,9 @@ export function BackRow({ label, onBack, children }: { label: string; onBack: ()
 
 export function RefreshButton({ onPress, busy, isDisabled }: { onPress: () => void; busy?: boolean; isDisabled?: boolean }) {
   return (
-    <IconButton label="Refresh" onPress={onPress} isDisabled={isDisabled} className={[classes.touch, busy ? classes.spinning : ""].filter(Boolean).join(" ")}>
+    <IconButton label="Refresh" onPress={onPress} isDisabled={isDisabled} className={busy ? classes.spinning : undefined}>
       <IconRefresh size={17} stroke={1.8} />
     </IconButton>
-  );
-}
-
-/** An external link that looks like a secondary button (opens in a new tab). */
-export function LinkButton({ href, children, className, label }: { href: string; children?: ReactNode; className?: string; label?: string }) {
-  return (
-    <a className={[classes.linkBtn, className].filter(Boolean).join(" ")} href={href} target="_blank" rel="noopener noreferrer" aria-label={label}>
-      <IconExternalLink size={15} stroke={1.8} aria-hidden />
-      {children}
-    </a>
   );
 }
 
@@ -491,32 +475,9 @@ export function CommentBox({
   );
 }
 
-interface ToastState {
-  id: number;
-  message: string;
-  kind: "ok" | "error";
-}
-
-/** A short confirmation or error at the bottom of the screen; the live region is always mounted. */
-export function useToast(): [ReactNode, (message: string, kind?: "ok" | "error") => void] {
-  const [toast, setToast] = useState<ToastState | null>(null);
-  useEffect(() => {
-    if (!toast) return;
-    const h = setTimeout(() => setToast(null), toast.kind === "error" ? 6000 : 3200);
-    return () => clearTimeout(h);
-  }, [toast]);
-  const show = useCallback((message: string, kind: "ok" | "error" = "ok") => setToast({ id: Date.now(), message, kind }), []);
-  const node = (
-    <div aria-live="polite">
-      {toast ? (
-        <div key={toast.id} className={`${classes.toast} ${toast.kind === "error" ? classes.toastError : ""}`} role={toast.kind === "error" ? "alert" : undefined}>
-          {toast.kind === "error" ? <IconAlertCircle size={16} stroke={2} aria-hidden /> : <IconCheck size={16} stroke={2.2} aria-hidden />}
-          {toast.message}
-        </div>
-      ) : null}
-    </div>
-  );
-  return [node, show];
+/** A short confirmation, or an error that stays a little longer, in the app-wide toast. */
+export function notify(message: string, kind: "ok" | "error" = "ok"): void {
+  showToast({ id: "github", message, tone: kind === "error" ? "danger" : undefined, timeout: kind === "error" ? 6000 : 3200 });
 }
 
 export { classes as partClasses };
