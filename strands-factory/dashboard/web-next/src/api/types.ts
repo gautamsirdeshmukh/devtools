@@ -345,12 +345,16 @@ export interface ScheduleActor {
   issuer?: string;
 }
 
-/** Where a run posts its result: a Slack channel (optionally a thread) or a GitHub thread. */
+/**
+ * Where a run posts its result: a Slack channel (optionally a thread), a GitHub thread, or a Slack
+ * DM to each of `people` (people-directory ids, 1 to 10).
+ */
 export interface NotifyTarget {
-  kind: "slack" | "github";
+  kind: "slack" | "github" | "slack_dm";
   channel?: string;
   thread_ts?: string;
   url?: string;
+  people?: string[];
 }
 
 export interface ScheduleLastRun {
@@ -421,12 +425,21 @@ export interface ScheduleLimits {
   max_prompt_chars: number;
 }
 
+/** Someone a job can DM: a people-directory row with a Slack account. `you` is the viewer. */
+export interface ScheduleRecipient {
+  person_id: string;
+  name: string;
+  you: boolean;
+}
+
 /** GET /api/schedules: the jobs plus what the create/edit form needs. */
 export interface ScheduleList {
   jobs: Schedule[];
   skills: string[];
   session_modes: SessionMode[];
   limits: ScheduleLimits;
+  /** Who a Slack DM job can be sent to. */
+  recipients: ScheduleRecipient[];
   now: string;
 }
 
@@ -578,6 +591,8 @@ export interface PortalApi {
   /** Restore revision `rev`'s definition (re-creates a deleted job). */
   revertSchedule(id: string, rev: number, expectedVersion?: number): Promise<Schedule>;
   deleteSchedule(id: string, expectedVersion?: number): Promise<void>;
+  /** Stop the job's DMs to the viewer; returns the job as it is now. */
+  unsubscribeSchedule(id: string): Promise<Schedule>;
   /** Validate a spec without saving: errors, or the next 5 runs. `id` previews an edit of that job. */
   previewSchedule(spec: ScheduleSpec & { id?: string }): Promise<SchedulePreview>;
   /** Past runs: the ledger rows of the job's sessions, newest first. */

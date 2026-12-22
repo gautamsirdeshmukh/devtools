@@ -8,7 +8,7 @@
  */
 import type { WorkProduct } from "../types/workProduct";
 import { itemToSessionId } from "../lib/sessionId";
-import type { Schedule, ScheduleActor, SessionSearchHit, SessionSummary } from "./types";
+import type { Schedule, ScheduleActor, ScheduleRecipient, SessionSearchHit, SessionSummary } from "./types";
 
 function iso(minutesAgo: number): string {
   return new Date(Date.now() - minutesAgo * 60_000).toISOString();
@@ -321,6 +321,14 @@ export const MOCK_MODEL_PROVIDERS = ["anthropic", "bedrock", "bedrock-mantle", "
 /** The skills the mock's schedule form offers. */
 export const MOCK_SCHEDULE_SKILLS = ["dependabot-review", "parity-sync", "test-simplify"];
 
+/** The people the mock's schedule form can DM; the viewer is Sam. */
+export const MOCK_SCHEDULE_RECIPIENTS: ScheduleRecipient[] = [
+  { person_id: "sam-rivera", name: "Sam Rivera", you: true },
+  { person_id: "priya-nair", name: "Priya Nair", you: false },
+  { person_id: "alice-chen", name: "Alice Chen", you: false },
+  { person_id: "dana-brooks", name: "Dana Brooks", you: false },
+];
+
 /** Canned jobs, timed relative to now: two built-ins, a paused portal job and a once reminder. */
 export function mockSchedules(): Schedule[] {
   const seed = { actor: "system:seed", surface: "system" };
@@ -344,7 +352,7 @@ export function mockSchedules(): Schedule[] {
       prompt: "Run the parity-sync skill over every PR merged to strands-agents/harness-sdk yesterday (UTC).",
       skill: "parity-sync",
       session_mode: "daily",
-      notify: null,
+      notify: { kind: "slack_dm", people: ["sam-rivera", "priya-nair"] },
       status: "active",
       enabled: true,
       version: 2,

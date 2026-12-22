@@ -736,6 +736,10 @@
 .pageJob {
   max-width: 1080px;
 }
+/* The schedule form's one column. */
+.pageForm {
+  max-width: 640px;
+}
 .jobHead {
   display: flex;
   align-items: center;

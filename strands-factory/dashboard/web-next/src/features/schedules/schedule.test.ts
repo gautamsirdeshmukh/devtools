@@ -384,7 +384,12 @@ describe("wording", () => {
     expect(actorLabel("portal:11111111-2222-3333-4444-555555555555")).toBe("Portal user 11111111");
     expect(notifyText(null)).toBe("The team's home channel, when it has one");
     expect(notifyText({ kind: "github", url: "https://github.com/o/r/issues/12" })).toBe("o/r #12");
-    expect(notifyText({ kind: "slack", channel: "D0ALICE" })).toMatch(/never post to a Slack DM/);
+    expect(notifyText({ kind: "slack", channel: "D0ALICE" })).toMatch(/never posts to a Slack DM channel/);
+    const team = [
+      { person_id: "p1", name: "Sam Rivera", you: true },
+      { person_id: "p2", name: "Priya Nair", you: false },
+    ];
+    expect(notifyText({ kind: "slack_dm", people: ["p1", "p2", "gone"] }, team)).toBe("Slack DMs to Sam Rivera, Priya Nair and 1 other person");
     expect(githubRef("https://github.com/o/r/pull/3")).toBe("o/r #3");
     expect(githubRef("https://example.com")).toBeNull();
   });

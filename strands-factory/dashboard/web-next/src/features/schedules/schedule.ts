@@ -14,6 +14,7 @@ import type {
   ScheduleChanges,
   ScheduleKind,
   ScheduleLimits,
+  ScheduleRecipient,
   ScheduleRevision,
   ScheduleRun,
   ScheduleSpec,
@@ -56,13 +57,16 @@ export const PRESETS: { value: RecurringPreset; label: string }[] = [
 ];
 
 export const SESSION_MODE_LABELS: Record<SessionMode, string> = {
-  daily: "One thread per day",
-  single: "One thread for ever",
-  "per-run": "A new thread per run",
+  daily: "One chat per day",
+  single: "One chat forever",
+  "per-run": "New chat each run",
 };
 
-/** "slack" only keeps the job's current home-channel target: the portal never names a Slack channel. */
-export type NotifyKind = "" | "slack" | "github";
+/**
+ * Where results go: "" stays in Strandly. "slack" only keeps the job's current home-channel
+ * target: the portal never names a Slack channel.
+ */
+export type NotifyKind = "" | "slack" | "github" | "slack_dm";
 
 /** The create/edit form's state. Strings throughout so inputs bind directly. */
 export interface ScheduleForm {
@@ -87,6 +91,8 @@ export interface ScheduleForm {
   notifyChannel: string;
   notifyThread: string;
   notifyUrl: string;
+  /** slack_dm: the people-directory ids that get a DM. */
+  notifyPeople: string[];
   /** Recurring only: the last local date (YYYY-MM-DD) it runs on; "" = the longest the server allows. */
   endDate: string;
   /** Create only: start paused when false. */
@@ -122,7 +128,7 @@ export function timezoneOptions(current?: string): string[] {
 }
 
 /** The local date (YYYY-MM-DD) of `when` in `tz`. */
-function localDate(when: Date, tz: string): string {
+export function localDate(when: Date, tz: string): string {
   try {
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" })
       .formatToParts(when);
@@ -152,6 +158,7 @@ export function defaultForm(now: Date = new Date(), timezone: string = browserTi
     notifyChannel: "",
     notifyThread: "",
     notifyUrl: "",
+    notifyPeople: [],
     endDate: "",
     enabled: true,
   };
@@ -219,20 +226,22 @@ export function formFromJob(job: Schedule, now: Date = new Date()): ScheduleForm
     skill: job.skill ?? "",
     timezone: job.timezone,
     sessionMode: job.session_mode,
-    // A stored Slack DM target is never honored, so the form shows (and saving sends) the default.
+    // A stored Slack DM channel is never honored, so the form shows (and saving sends) the default.
     notifyKind: isSlackDm(job.notify) ? "" : job.notify?.kind ?? "",
     notifyChannel: isSlackDm(job.notify) ? "" : job.notify?.channel ?? "",
     notifyThread: isSlackDm(job.notify) ? "" : job.notify?.thread_ts ?? "",
     notifyUrl: job.notify?.url ?? "",
+    notifyPeople: job.notify?.kind === "slack_dm" ? [...(job.notify.people ?? [])] : [],
     endDate: job.kind === "recurring" ? endDateFromExpiry(job.expires_at, job.timezone) : "",
     enabled: job.enabled,
   };
 }
 
-/** A Slack DM target: a scheduled job never posts to one. */
+/** A Slack DM channel as a `slack` target: never honored (a DM job names people instead). */
 export const isSlackDm = (t: NotifyTarget | null | undefined) => t?.kind === "slack" && (t.channel ?? "").startsWith("D");
 
 export function notifyFor(form: ScheduleForm): NotifyTarget | null {
+  if (form.notifyKind === "slack_dm") return { kind: "slack_dm", people: [...form.notifyPeople] };
   if (form.notifyKind === "slack") {
     const target: NotifyTarget = { kind: "slack", channel: form.notifyChannel.trim() };
     if (form.notifyThread.trim()) target.thread_ts = form.notifyThread.trim();
@@ -302,14 +311,14 @@ export function specFromForm(form: ScheduleForm): ScheduleSpec {
  */
 export function previewFromForm(form: ScheduleForm, id?: string): ScheduleSpec & { id?: string } {
   const spec = specFromForm(form);
-  const unlinked = form.notifyKind === "github" && !form.notifyUrl.trim();
+  const unlinked = (form.notifyKind === "github" && !form.notifyUrl.trim()) || (form.notifyKind === "slack_dm" && !form.notifyPeople.length);
   const preview = { ...spec, name: spec.name || "preview", prompt: spec.prompt || "preview", ...(unlinked ? { notify: null } : {}) };
   return id ? { ...preview, id } : preview;
 }
 
-/** Same destination (fields the server does not return compare as absent). */
+/** Same destination (fields the server does not return compare as absent; DM order does not matter). */
 const notifyPlace = (t: NotifyTarget | null) =>
-  t ? JSON.stringify([t.kind, t.channel ?? null, t.thread_ts ?? null, t.url ?? null]) : "null";
+  t ? JSON.stringify([t.kind, t.channel ?? null, t.thread_ts ?? null, t.url ?? null, [...(t.people ?? [])].sort()]) : "null";
 const sameNotify = (a: NotifyTarget | null, b: NotifyTarget | null) => notifyPlace(a) === notifyPlace(b);
 
 /** An edit's request body: only what differs from `job` (empty when nothing changed). */
@@ -329,6 +338,8 @@ export function changesFromForm(job: Schedule, form: ScheduleForm): ScheduleChan
   return changes;
 }
 
+const TIME_ERROR = "Type a time, like 9:30 AM";
+
 /**
  * What the form is missing before it can ask the server, which validates everything else (the
  * name, when empty, comes from the prompt).
@@ -340,14 +351,15 @@ export function formErrors(form: ScheduleForm, limits?: ScheduleLimits): Partial
     errors.prompt = `At most ${limits.max_prompt_chars.toLocaleString()} characters`;
   if (form.kind === "once") {
     if (!DATE_RE.test(form.onceDate)) errors.onceDate = "Pick a date";
-    if (!ONCE_TIME_RE.test(form.onceTime)) errors.onceTime = "Pick a time";
+    if (!ONCE_TIME_RE.test(form.onceTime)) errors.onceTime = TIME_ERROR;
   } else if (form.preset === "custom") {
     if (!form.custom.trim()) errors.custom = "Write a cron(...) or rate(...) expression";
   } else if (form.preset === "hours") {
     const n = Number(form.everyHours);
     if (!Number.isInteger(n) || n < 1) errors.everyHours = "Pick how many hours";
-  } else if (!TIME_RE.test(form.time)) errors.time = "Pick a time";
+  } else if (!TIME_RE.test(form.time)) errors.time = TIME_ERROR;
   if (form.notifyKind === "github" && !form.notifyUrl.trim()) errors.notifyUrl = "Paste the issue or PR link";
+  if (form.notifyKind === "slack_dm" && !form.notifyPeople.length) errors.notifyPeople = "Add someone to DM";
   if (form.kind === "recurring" && form.endDate && !DATE_RE.test(form.endDate)) errors.endDate = "Pick a date, or leave it empty";
   return errors;
 }
@@ -599,12 +611,39 @@ export function launchTone(status: string): Tone {
   }
 }
 
-/** Where a job's results go, in words. */
-export function notifyText(notify: NotifyTarget | null): string {
+/** Where a job's results go, in words; `recipients` names the people a DM job notifies. */
+export function notifyText(notify: NotifyTarget | null, recipients: ScheduleRecipient[] = []): string {
   if (!notify) return "The team's home channel, when it has one";
   if (notify.kind === "github") return githubRef(notify.url ?? "") ?? notify.url ?? "GitHub";
-  if (isSlackDm(notify)) return "Nowhere: scheduled jobs never post to a Slack DM";
+  if (notify.kind === "slack_dm") {
+    const people = notify.people ?? [];
+    return `${people.length === 1 ? "A Slack DM" : "Slack DMs"} to ${listWords(personNames(people, recipients, "full"))}`;
+  }
+  if (isSlackDm(notify)) return "Nowhere: a job never posts to a Slack DM channel";
   return `Slack ${notify.channel}${notify.thread_ts ? ` (a thread)` : ""}, while it is the home channel`;
+}
+
+/** "Sam", "Sam and Priya", "Sam, Priya and Alice"; past `max` words, "Sam, Priya and 3 others". */
+export function listWords(words: string[], max: number = Infinity): string {
+  const shown = words.length > max ? [...words.slice(0, max - 1), `${words.length - max + 1} others`] : words;
+  if (shown.length <= 1) return shown[0] ?? "";
+  return `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+}
+
+/**
+ * The names of `ids` (first or full names) in their order; ids the directory doesn't list count
+ * together as "1 other person" / "2 other people" at the end.
+ */
+export function personNames(ids: string[], recipients: ScheduleRecipient[], style: "first" | "full" = "first"): string[] {
+  const names: string[] = [];
+  let unknown = 0;
+  for (const id of ids) {
+    const name = recipients.find((r) => r.person_id === id)?.name.trim();
+    if (name) names.push(style === "first" ? name.split(/\s+/)[0] : name);
+    else unknown += 1;
+  }
+  if (unknown) names.push(names.length ? `${unknown} other ${unknown === 1 ? "person" : "people"}` : `${unknown} ${unknown === 1 ? "person" : "people"}`);
+  return names;
 }
 
 /** `https://github.com/o/r/issues/12` → `o/r #12`; null when it is not one. */
