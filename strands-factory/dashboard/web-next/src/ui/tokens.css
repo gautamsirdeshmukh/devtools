@@ -1,10 +1,22 @@
 /* Design tokens for the portal. Every screen takes its colors, type and radii from these
-   variables; light and dark follow `data-color-scheme` on <html> (lib/colorScheme.ts). Muted text
-   (--ui-text-3) keeps at least 4.5:1 on every surface it sits on. */
+   variables; light and dark follow `data-color-scheme` on <html> (lib/colorScheme.ts). The values
+   here are the Strandly theme and mirror DEFAULT_TOKENS in ui/palettes.ts (a test keeps them
+   equal); another theme, an accent, a font or a text size is set inline on <html> over them. Muted
+   text (--ui-text-3) keeps at least 4.5:1 on every surface it sits on, in every theme. */
+
+@import "./fonts.css";
 
 :root {
   --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
   --ui-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* Settings > Appearance's sizes (ui/textSizes.ts): chat text on wide screens, and the ratio to
+     its standard, by which chat text at other sizes (phones, side panels) scales. */
+  --ui-chat-size: 15px;
+  --ui-chat-scale: 1;
+  --ui-chat-leading: 1.65;
+  --ui-code-size: 12.5px;
+  --ui-code-leading: 1.5;
 
   --ui-bg: #f4f5f1;
   --ui-sidebar: #eef0ea;
@@ -111,4 +123,12 @@ body {
 :focus-visible {
   outline: 2px solid var(--ui-brand);
   outline-offset: 2px;
+}
+
+/* A look change crossfades the page (colorScheme.ts runs it in a view transition), as one
+   gentle half-second dissolve; reduced motion switches at once. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 500ms;
+  animation-timing-function: ease-in-out;
 }
