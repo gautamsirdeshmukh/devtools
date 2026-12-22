@@ -30,6 +30,8 @@ export interface CognitoConfig {
 export interface Identity {
   email: string;
   username: string;
+  /** The Cognito `sub`: the stable user id the schedules API records as `portal:<sub>`. */
+  sub: string;
 }
 
 interface StoredTokens {
@@ -342,7 +344,8 @@ export function getIdentity(): Identity | null {
     (typeof claims["cognito:username"] === "string" && claims["cognito:username"]) ||
     (typeof claims.username === "string" && claims.username) ||
     email;
-  return { email, username };
+  const sub = typeof claims.sub === "string" ? claims.sub : "";
+  return { email, username, sub };
 }
 
 function decodeJwtClaims(jwt: string): Record<string, unknown> | null {

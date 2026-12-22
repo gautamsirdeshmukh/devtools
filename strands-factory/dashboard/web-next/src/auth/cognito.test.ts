@@ -159,3 +159,18 @@ describe("logout", () => {
     expect(leave.searchParams.get("client_id")).toBe("client-1");
   });
 });
+
+describe("getIdentity", () => {
+  it("reads the email, username and sub from the id_token", async () => {
+    const claims = { sub: "1b2c3d4e-0000-4000-8000-000000000001", email: "sam@example.com", "cognito:username": "sam@example.com" };
+    const idToken = `h.${btoa(JSON.stringify(claims)).replace(/=+$/, "")}.s`;
+    const state = await startLogin();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ access_token: "access-1", id_token: idToken, refresh_token: "r-1", expires_in: 3600 }))),
+    );
+    landOn(`?code=code-1&state=${state}`);
+    await cognito.initCognitoSession();
+    expect(cognito.getIdentity()).toEqual({ email: "sam@example.com", username: "sam@example.com", sub: claims.sub });
+  });
+});
