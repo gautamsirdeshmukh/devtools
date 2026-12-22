@@ -39,14 +39,19 @@ describe("settings", () => {
     expect(tokenErrorText("GitHub GraphQL: Something odd.")).toBe("GitHub said: GitHub GraphQL: Something odd.");
   });
 
-  it("routes /settings/<section> to its panel, GitHub to Account, and anything else back to /settings", () => {
+  it("routes /settings/<section> to its panel, moved sections to their new home, and anything else back to /settings", () => {
     expect(sectionFromPath(undefined)).toBe("index");
     expect(sectionFromPath("appearance")).toBe("appearance");
+    expect(sectionFromPath("personalization")).toBe("personalization");
     expect(sectionFromPath("GitHub/")).toBe("account");
+    expect(sectionFromPath("advanced")).toBe("account");
+    expect(sectionFromPath("context")).toBe("personalization");
     expect(sectionFromPath("themes")).toBeNull();
     expect(sectionFromPath("constructor")).toBeNull();
     expect(sectionFromPath("github/extra")).toBeNull();
-    expect(settingsPath("advanced")).toBe("/settings/advanced");
+    expect(settingsPath("personalization")).toBe("/settings/personalization");
     expect(settingsPath("github")).toBe("/settings/account");
+    expect(settingsPath("advanced")).toBe("/settings/account");
+    expect(settingsPath("context")).toBe("/settings/personalization");
   });
 });

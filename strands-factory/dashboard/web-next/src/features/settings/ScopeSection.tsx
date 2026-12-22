@@ -4,11 +4,11 @@ import { Button as AriaButton, Input, Tag, TagGroup, TagList, TextField as AriaT
 import { IconRefresh, IconX } from "@tabler/icons-react";
 import { DEFAULT_SCOPE, getScope, resetScope, setScope, subscribeScope } from "../../lib/scope";
 import { Button, TextField } from "../../ui";
-import { Group, SavedNote, useSavedFlash } from "./parts";
+import { BlockHead, SavedNote, useSavedFlash } from "./parts";
 import { addOrgs } from "./settings";
 import s from "./settings.module.css";
 
-export function ScopeGroup() {
+export function ScopeBlock() {
   const scope = useSyncExternalStore(subscribeScope, getScope, getScope);
   const [orgs, setOrgs] = useState<readonly string[]>(scope.orgs);
   const [mOrg, setMOrg] = useState(scope.maintainersOrg);
@@ -31,28 +31,27 @@ export function ScopeGroup() {
   };
 
   return (
-    <Group title="Organizations and team" hint="Where pull requests and issues come from, and the team whose members count as maintainers.">
-      <form className={s.block} onSubmit={onSubmit}>
-        <OrgsField value={orgs} onChange={setOrgs} />
-        <div className={s.pair}>
-          <TextField label="Maintainers organization" value={mOrg} onChange={setMOrg} />
-          <TextField label="Team slug" value={mSlug} onChange={setMSlug} />
-        </div>
-        <div className={s.formFoot}>
-          <Button
-            variant="ghost"
-            icon={<IconRefresh size={15} stroke={1.8} aria-hidden />}
-            onPress={() => resetScope()}
-          >
-            {defaults ? `Reset to ${defaults}` : "Reset to defaults"}
-          </Button>
-          <SavedNote shown={justSaved} />
-          <Button type="submit" variant="primary" isDisabled={!dirty || orgs.length === 0}>
-            Save
-          </Button>
-        </div>
-      </form>
-    </Group>
+    <form className={s.block} onSubmit={onSubmit}>
+      <BlockHead title="Organizations and team" sub="Where pull requests and issues come from, and the team whose members count as maintainers." />
+      <OrgsField value={orgs} onChange={setOrgs} />
+      <div className={s.pair}>
+        <TextField label="Maintainers organization" value={mOrg} onChange={setMOrg} />
+        <TextField label="Team slug" value={mSlug} onChange={setMSlug} />
+      </div>
+      <div className={s.formFoot}>
+        <Button
+          variant="ghost"
+          icon={<IconRefresh size={15} stroke={1.8} aria-hidden />}
+          onPress={() => resetScope()}
+        >
+          {defaults ? `Reset to ${defaults}` : "Reset to defaults"}
+        </Button>
+        <SavedNote shown={justSaved} />
+        <Button type="submit" variant="primary" isDisabled={!dirty || orgs.length === 0}>
+          Save
+        </Button>
+    </div>
+    </form>
   );
 }
 

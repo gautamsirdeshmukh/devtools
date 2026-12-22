@@ -1,11 +1,15 @@
 /** The Settings sections, in the order the list shows them, and their paths (`/settings/<id>`). */
 import { ROUTES } from "../../lib/links";
 
-export type SectionId = "account" | "appearance" | "context" | "advanced";
+export type SectionId = "account" | "appearance" | "personalization";
 
 /** Sections folded into another one; their paths and links open the section that holds them. */
-const MOVED = new Map<string, SectionId>([["github", "account"]]);
-type MovedId = "github";
+const MOVED = new Map<string, SectionId>([
+  ["github", "account"],
+  ["advanced", "account"],
+  ["context", "personalization"],
+]);
+type MovedId = "github" | "advanced" | "context";
 
 export interface SectionInfo {
   id: SectionId;
@@ -15,10 +19,9 @@ export interface SectionInfo {
 }
 
 export const SECTIONS: readonly SectionInfo[] = [
-  { id: "account", title: "Account", description: "Your sign-in and your GitHub connection." },
+  { id: "account", title: "Account", description: "Your sign-in, your GitHub connection and where Strandly looks." },
   { id: "appearance", title: "Appearance", description: "How Strandly looks on this device." },
-  { id: "context", title: "Strandly context", description: "Background about you that Strandly reads with every message you send." },
-  { id: "advanced", title: "Advanced", description: "Who you are on GitHub, which organizations to search, and where data comes from." },
+  { id: "personalization", title: "Personalization", description: "Tell Strandly about yourself. It reads this with every message you send." },
 ];
 
 /** The section wide screens open at `/settings`. */

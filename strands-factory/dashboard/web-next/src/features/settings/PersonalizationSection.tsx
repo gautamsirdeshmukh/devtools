@@ -1,11 +1,11 @@
-/** Strandly context: the free text that rides along with every chat turn (src/lib/userContext.ts). */
+/** Personalization: the free text that rides along with every chat turn (src/lib/userContext.ts). */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { getUserContext, setUserContext, subscribeUserContext, USER_CONTEXT_MAX_CHARS } from "../../lib/userContext";
 import { Button, TextField } from "../../ui";
 import { Block, Group, SavedNote, useSavedFlash } from "./parts";
 import s from "./settings.module.css";
 
-export function ContextSection() {
+export function PersonalizationSection() {
   const saved = useSyncExternalStore(subscribeUserContext, getUserContext, () => "");
   const [draft, setDraft] = useState(saved);
   const [justSaved, flash] = useSavedFlash();

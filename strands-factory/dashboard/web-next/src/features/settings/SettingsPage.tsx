@@ -7,7 +7,6 @@
 import { useEffect, useRef, type ComponentType } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
-  IconAdjustmentsHorizontal,
   IconChevronLeft,
   IconChevronRight,
   IconCircleHalf2,
@@ -19,9 +18,8 @@ import { useGitHub } from "../../github/GitHubContext";
 import { useIsPhone } from "../../lib/useIsPhone";
 import { ThemeToggle } from "../../ui/ThemeToggle";
 import { AccountSection } from "./AccountSection";
-import { AdvancedSection } from "./AdvancedSection";
 import { AppearanceSection } from "./AppearanceSection";
-import { ContextSection } from "./ContextSection";
+import { PersonalizationSection } from "./PersonalizationSection";
 import { FIRST_SECTION, SECTIONS, sectionFromPath, sectionInfo, settingsPath, type SectionId } from "./sections";
 import { tokenState } from "./settings";
 import s from "./settings.module.css";
@@ -29,15 +27,13 @@ import s from "./settings.module.css";
 const ICONS: Record<SectionId, ComponentType<IconProps>> = {
   account: IconUserCircle,
   appearance: IconCircleHalf2,
-  context: IconNotes,
-  advanced: IconAdjustmentsHorizontal,
+  personalization: IconNotes,
 };
 
 const PANELS: Record<SectionId, ComponentType> = {
   account: AccountSection,
   appearance: AppearanceSection,
-  context: ContextSection,
-  advanced: AdvancedSection,
+  personalization: PersonalizationSection,
 };
 
 /** Marks a push from the section list, so a phone's back chevron can return to it. */

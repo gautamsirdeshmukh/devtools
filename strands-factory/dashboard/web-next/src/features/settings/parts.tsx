@@ -65,6 +65,19 @@ export function Row({
   );
 }
 
+/** The title line of a block: a name with an optional action at its right, and one line under it. */
+export function BlockHead({ title, sub, action }: { title: string; sub?: string; action?: ReactNode }) {
+  return (
+    <div className={s.blockHead}>
+      <div className={s.rowText}>
+        <div className={s.rowTitle}>{title}</div>
+        {sub ? <p className={s.rowSub}>{sub}</p> : null}
+      </div>
+      {action}
+    </div>
+  );
+}
+
 /** A card section that holds a form or other full-width content. */
 export function Block({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={`${s.block} ${className ?? ""}`}>{children}</div>;

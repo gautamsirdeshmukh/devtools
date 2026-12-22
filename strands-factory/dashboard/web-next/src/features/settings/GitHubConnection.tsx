@@ -69,7 +69,7 @@ export function GitHubConnection() {
         </Notice>
       ) : null}
       <Card className={s.connectCard}>
-        <ConnectGitHub createLabel={state === "expired" ? "Create a new token on GitHub" : undefined} onConnected={announce} />
+        <ConnectGitHub linkLabel={state === "expired" ? "Create a new one on GitHub" : undefined} onConnected={announce} />
       </Card>
     </div>
   );

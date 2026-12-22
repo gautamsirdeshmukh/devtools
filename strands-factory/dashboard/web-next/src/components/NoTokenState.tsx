@@ -1,6 +1,6 @@
 /**
  * NoTokenState: what a GitHub screen shows when it has no GitHub access (no token saved, or the
- * saved one stopped working). It says what a token would unlock and connects GitHub in place.
+ * saved one stopped working). It says what a token would unlock and takes one in place.
  */
 import { showToast } from "../ui/Toast";
 import { ConnectGitHub } from "./ConnectGitHub";
@@ -21,7 +21,7 @@ export function NoTokenState({
 }: {
   title?: string;
   message: string;
-  /** The label of the button that opens GitHub's token page. */
+  /** The label of the link to GitHub's token page. */
   action?: string;
 }) {
   return (
@@ -35,7 +35,7 @@ export function NoTokenState({
       </div>
       <div className={classes.flow}>
         <ConnectGitHub
-          createLabel={action}
+          linkLabel={action}
           onConnected={(info) => showToast({ id: "github-connected", message: `Connected to GitHub as @${info.login}.`, timeout: 4000 })}
         />
       </div>
