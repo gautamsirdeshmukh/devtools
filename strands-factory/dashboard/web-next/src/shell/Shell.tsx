@@ -1,12 +1,12 @@
 /**
- * The app chrome: a sidebar on wide screens (New chat, Overview, GitHub, Schedules, recent chats,
- * you and Settings) and a bottom tab bar on phones (Chats, Overview, GitHub, Schedules, Settings).
+ * The app chrome: a sidebar on wide screens (New chat, Overview, GitHub, Schedules, recent chats
+ * and the link to all of them, you and Settings) and a bottom tab bar on phones (Chats, Overview, GitHub, Schedules, Settings).
  * A chat is full screen on a phone, so the tab bar hides there. Pages own their own scrolling, or sit in `ScrollPage`.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { Link as AriaLink } from "react-aria-components";
-import { IconAlertTriangle, IconClockHour4, IconEdit, IconHome, IconInfoCircle, IconLogin, IconSettings } from "@tabler/icons-react";
+import { IconAlertTriangle, IconChevronRight, IconClockHour4, IconEdit, IconHome, IconInfoCircle, IconLogin, IconSettings } from "@tabler/icons-react";
 import { useApi, useDataSource, useFallback } from "../api/ApiContext";
 import type { SessionSummary } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -111,12 +111,15 @@ export function Shell({ children }: { children: ReactNode }) {
         <Link to={ROUTES.chat} className={classes.newChat}>
           <IconEdit size={16} stroke={1.8} />
           New chat
-          <kbd>⌘N</kbd>
         </Link>
         {nav(ROUTES.overview, "overview", <IconHome size={18} stroke={1.7} />, "Overview", needs ? <Count n={needs} /> : null)}
         {nav(ROUTES.pulls, "github", <GitHubMark />, "GitHub")}
         {nav(ROUTES.schedules, "schedules", <IconClockHour4 size={18} stroke={1.7} />, "Schedules")}
-        {recents.length ? <div className={classes.sectionHead}>Recent</div> : null}
+        {recents.length ? (
+          <Link to={ROUTES.chats} className={classes.sectionHead}>
+            Recent
+          </Link>
+        ) : null}
         <div className={classes.recents}>
           {recents.map((s) => (
             <Link
@@ -129,6 +132,10 @@ export function Shell({ children }: { children: ReactNode }) {
               <span>{primaryLabel(s)}</span>
             </Link>
           ))}
+          <Link to={ROUTES.chats} className={`${classes.recent} ${classes.allChats} ${section === "chats" ? classes.on : ""}`}>
+            <span>All chats</span>
+            <IconChevronRight size={14} stroke={1.8} aria-hidden />
+          </Link>
         </div>
         <div className={classes.foot}>
           {authEnabled && !authenticated ? (

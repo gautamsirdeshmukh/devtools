@@ -88,11 +88,6 @@
   background: var(--ui-raised);
   border-color: var(--ui-line-strong);
 }
-.newChat kbd {
-  margin-left: auto;
-  font: 500 11.5px var(--ui-font);
-  color: var(--ui-text-3);
-}
 .nav {
   display: flex;
   align-items: center;
@@ -117,10 +112,26 @@
   color: var(--ui-text);
 }
 .sectionHead {
+  align-self: flex-start;
   font-size: 11.5px;
   font-weight: 650;
   color: var(--ui-text-3);
-  padding: 18px 10px 6px;
+  margin: 12px 0 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  text-decoration: none;
+}
+.sectionHead:hover {
+  color: var(--ui-text-2);
+  text-decoration: none;
+}
+.allChats {
+  color: var(--ui-text-3);
+  font-weight: 550;
+}
+.allChats svg {
+  flex: none;
+  margin-left: auto;
 }
 .recents {
   flex: 1;
