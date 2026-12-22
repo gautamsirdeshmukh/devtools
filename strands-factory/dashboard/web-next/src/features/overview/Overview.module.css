@@ -391,13 +391,10 @@ a.row:focus-visible {
     margin-top: 12px;
   }
   .action {
-    min-height: 44px;
-    padding: 0 13px;
-    font-size: 13.5px;
+    padding-inline: 13px;
   }
   .dismiss {
     width: 44px;
-    height: 44px;
     padding: 0;
     margin-right: -8px;
   }
