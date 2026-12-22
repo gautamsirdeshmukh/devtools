@@ -516,7 +516,7 @@ export function firstName(user: { login: string; name: string }): string | null 
   return name.split(/\s+/)[0] || null;
 }
 
-/** The schedules API's actor for a portal user: the pool signs in by email, so the Cognito username is the `sub`. */
-export function portalActor(subject: string | null | undefined): string | null {
-  return subject ? `portal:${subject}` : null;
+/** The schedules API's actor for a signed-in portal user: `portal:` and their Cognito `sub`. */
+export function portalActor(identity: { sub: string } | null | undefined): string | null {
+  return identity?.sub ? `portal:${identity.sub}` : null;
 }

@@ -121,7 +121,7 @@ export function useOverview(): OverviewModel {
   const scope = useSyncExternalStore(subscribeScope, getScope, getScope);
   const login = viewer?.login || user.login || personLogin;
   // The mock deployment has no Cognito sign-in; its viewer is the mock API's portal subject.
-  const scheduleActor = portalActor(identity?.username) ?? (dataSource === "mock" ? MOCK_PORTAL_ACTOR.actor : null);
+  const scheduleActor = portalActor(identity) ?? (dataSource === "mock" ? MOCK_PORTAL_ACTOR.actor : null);
 
   const [now, setNow] = useState(() => Date.now());
   const [sessions, setSessions] = useState<Load<SessionSummary[]>>({ data: null, error: null });

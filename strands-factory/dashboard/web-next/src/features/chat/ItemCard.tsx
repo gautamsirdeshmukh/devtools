@@ -77,6 +77,7 @@ export function ItemCard({ item, selected, onOpen }: { item: LinkedItem; selecte
       onClick={() => (onOpen ? onOpen(item) : navigate(itemPage(item)))}
       aria-label={`${kindName(item)} ${item.repo}#${item.number}${data ? `: ${data.title}` : ""}`}
       aria-expanded={onOpen ? !!selected : undefined}
+      data-item-card={itemKey(item)}
       title={item.url}
     >
       <span className={classes.src} aria-hidden>
@@ -102,7 +103,7 @@ export function ItemPanel({ item, onClose }: { item: LinkedItem; onClose: () => 
     ? [data.author ? `@${data.author}` : "", data.updatedAt ? `updated ${relTimeAgo(data.updatedAt)}` : "", data.comments ? `${data.comments} comment${data.comments === 1 ? "" : "s"}` : ""].filter(Boolean)
     : [];
   return (
-    <aside className={classes.panel} aria-label={`${kindName(item)} ${item.repo}#${item.number}`}>
+    <aside className={classes.panel} aria-label={`${kindName(item)} ${item.repo}#${item.number}`} data-item-panel>
       <header className={classes.panelHead}>
         <span className={classes.src} aria-hidden>
           <GitHubMark size={15} />
@@ -147,9 +148,9 @@ export function ItemPanel({ item, onClose }: { item: LinkedItem; onClose: () => 
           <Button variant="primary" onPress={() => navigate(itemPage(item))}>
             Open
           </Button>
-          <a className={classes.external} href={item.url} target="_blank" rel="noopener noreferrer">
+          <Button variant="secondary" href={item.url}>
             Open on GitHub <IconExternalLink size={14} stroke={1.8} aria-hidden />
-          </a>
+          </Button>
         </div>
       </div>
     </aside>

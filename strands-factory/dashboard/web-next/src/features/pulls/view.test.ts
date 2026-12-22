@@ -11,6 +11,7 @@ import {
   hueFor,
   isAgentLogin,
   isMockUnavailable,
+  isNotFoundError,
   longTimeAgo,
   personKind,
   placeFindings,
@@ -190,5 +191,15 @@ describe("reviewerGroups", () => {
       { label: "Comments from", names: ["marco"] },
     ]);
     expect(reviewerGroups([], [], null)).toEqual([]);
+  });
+});
+
+describe("isNotFoundError", () => {
+  it("recognises GitHub's resolve errors for issues, pull requests and repositories only", () => {
+    expect(isNotFoundError("GitHub GraphQL: Could not resolve to an Issue with the number of 9.")).toBe(true);
+    expect(isNotFoundError("GitHub GraphQL: Could not resolve to a PullRequest with the number of 99999.")).toBe(true);
+    expect(isNotFoundError("Could not resolve to a Repository with the name 'o/r'.")).toBe(true);
+    expect(isNotFoundError("GitHub GraphQL 401: Bad credentials")).toBe(false);
+    expect(isNotFoundError("API rate limit exceeded")).toBe(false);
   });
 });

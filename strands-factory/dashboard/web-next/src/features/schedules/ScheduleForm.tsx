@@ -7,8 +7,8 @@ import { Button as AriaButton, Disclosure, DisclosurePanel } from "react-aria-co
 import { IconChevronRight } from "@tabler/icons-react";
 import { useApi } from "../../api/ApiContext";
 import type { ScheduleLimits, SchedulePreview, ScheduleStatus, SessionMode } from "../../api/types";
-import { Button, Segmented, StatusMark, Switch, TextField } from "../../ui";
-import { DayPicker, SelectField, ZoneField } from "./fields";
+import { Button, Segmented, Select, StatusMark, Switch, TextField } from "../../ui";
+import { DayPicker, ZoneField } from "./fields";
 import { Notice } from "./parts";
 import {
   apiErrorMessage,
@@ -188,7 +188,7 @@ export function ScheduleForm({
               When
             </span>
             <div className={classes.whenSeg}>
-              <Segmented label="How often" options={WHEN_OPTIONS} value={when} onChange={setWhen} />
+              <Segmented label="How often" options={WHEN_OPTIONS} value={when} onChange={setWhen} fullWidth />
             </div>
             {when === "once" ? (
               <>
@@ -213,6 +213,9 @@ export function ScheduleForm({
                 <span aria-hidden>Every</span>
                 <TextField
                   type="number"
+                  min={1}
+                  step={1}
+                  inputMode="numeric"
                   aria-label="Hours between runs"
                   value={form.everyHours}
                   onChange={(v) => set("everyHours", v)}
@@ -230,6 +233,9 @@ export function ScheduleForm({
                     onChange={(v) => set("custom", v)}
                     error={shown("custom")}
                     placeholder="cron(0 9 ? * MON-FRI *)"
+                    spellCheck={false}
+                    autoCorrect="off"
+                    autoCapitalize="none"
                     description={`A cron(...) or rate(...) expression in EventBridge Scheduler syntax; at most once every ${intervalText(limits?.min_interval_minutes ?? 60)}`}
                     className={classes.mono}
                   />
@@ -255,7 +261,7 @@ export function ScheduleForm({
 
         <div className={classes.formBottom}>
           <div className={classes.field}>
-            <SelectField label="Post results to" value={form.notifyKind} onChange={(v) => set("notifyKind", v)} options={notifyOptions} />
+            <Select label="Post results to" value={form.notifyKind} onChange={(v) => set("notifyKind", v)} options={notifyOptions} />
             {form.notifyKind === "slack" ? (
               <p className={classes.fieldHint}>
                 Keeps the Slack target {form.notifyChannel}
@@ -289,7 +295,7 @@ export function ScheduleForm({
             </AriaButton>
             <DisclosurePanel className={classes.morePanel}>
               <div className={classes.field}>
-                <SelectField
+                <Select
                   label="Skill"
                   description="Activated before the prompt"
                   value={form.skill}
@@ -298,7 +304,7 @@ export function ScheduleForm({
                 />
               </div>
               <div className={classes.field}>
-                <SelectField
+                <Select
                   label="Conversation"
                   description="Which conversation each run continues"
                   value={form.sessionMode}

@@ -13,7 +13,7 @@ import { ROUTES, scheduleLink, sessionLink } from "../../lib/links";
 import { useBack } from "../../lib/useBack";
 import { useAsync } from "../../lib/useAsync";
 import { Button, Card, EmptyState, Frog, PageHeader, StatusMark, StatusPill } from "../../ui";
-import { BackLink, LinkButton, Notice, RowSwitch, Section, SkeletonRows, useFlash, type Flash } from "./parts";
+import { BackLink, Notice, RowSwitch, Section, SkeletonRows, useFlash, type Flash } from "./parts";
 import {
   apiErrorMessage,
   canToggle,
@@ -212,18 +212,9 @@ export function SchedulesPage() {
   const checks = jobs.filter(isCheck);
   const soon = nextUp(agentJobs);
   const newButton = (
-    <>
-      <span className={classes.wideOnly}>
-        <Button variant="primary" icon={<IconPlus size={16} stroke={2} />} onPress={() => navigate(NEW_SCHEDULE)}>
-          New schedule
-        </Button>
-      </span>
-      <span className={classes.phoneOnly}>
-        <Button variant="primary" className={classes.fab} aria-label="New schedule" onPress={() => navigate(NEW_SCHEDULE)}>
-          <IconPlus size={20} stroke={2} />
-        </Button>
-      </span>
-    </>
+    <Button variant="primary" icon={<IconPlus size={16} stroke={2} />} onPress={() => navigate(NEW_SCHEDULE)}>
+      New schedule
+    </Button>
   );
 
   return (
@@ -244,7 +235,7 @@ export function SchedulesPage() {
           tone={flash.tone}
           title={flash.title}
           onDismiss={() => setFlash(null)}
-          action={flash.link ? <LinkButton to={flash.link.to}>{flash.link.label}</LinkButton> : undefined}
+          action={flash.link ? <Button href={flash.link.to}>{flash.link.label}</Button> : undefined}
         >
           {flash.detail}
         </Notice>

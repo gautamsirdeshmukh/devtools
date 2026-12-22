@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   buildIssueSearch,
   filterQualifier,
-  isNotFoundError,
   issueRestPath,
   labelOrder,
   mapIssueDetail,
@@ -175,12 +174,6 @@ describe("mapping", () => {
       },
     };
     expect(mapIssueDetail(d, "o/r", 1)!.commentsTotal).toBe(1);
-  });
-  it("isNotFoundError recognises GitHub's resolve errors only", () => {
-    expect(isNotFoundError("GitHub GraphQL: Could not resolve to an Issue with the number of 9.")).toBe(true);
-    expect(isNotFoundError("Could not resolve to a Repository with the name 'o/r'.")).toBe(true);
-    expect(isNotFoundError("GitHub GraphQL 401: Bad credentials")).toBe(false);
-    expect(isNotFoundError("API rate limit exceeded")).toBe(false);
   });
   it("detail is null for a missing issue", () => {
     expect(mapIssueDetail({ repository: { issue: null, labels: null } }, "o/r", 1)).toBeNull();

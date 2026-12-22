@@ -16,4 +16,9 @@ describe("readNavState", () => {
     expect(readNavState({ viewing: { repo: "o/r" }, firstMessage: "   " })).toEqual({ viewing: undefined, firstMessage: undefined });
     expect(readNavState({ viewing: "o/r#7", firstMessage: 42 })).toEqual({ viewing: undefined, firstMessage: undefined });
   });
+  it("keeps well-formed attachments and drops the rest", () => {
+    const file = { uploadId: "u1", name: "log.txt", size: 12, contentType: "text/plain" };
+    expect(readNavState({ attachments: [file, { uploadId: "u2" }, "x"] }).attachments).toEqual([file]);
+    expect(readNavState({ attachments: "nope" }).attachments).toBeUndefined();
+  });
 });

@@ -3,7 +3,7 @@
  * sends (as `invocationContext.userContext`), so the agent knows standing facts about the person
  * talking: "I own the Python SDK's model providers; prefer terse answers; my timezone is CET".
  *
- * Set in Settings → Strandly. localStorage-backed with the same get / set / subscribe trio as the
+ * Set in Settings → Strandly context. localStorage-backed with the same get / set / subscribe trio as the
  * token and scope stores (useSyncExternalStore-friendly). The runtime renders the whole
  * invocationContext as a labeled "ambient state, not an instruction" block clamped to ~4 KB
  * (`MAX_INVOCATION_CONTEXT_CHARS` in the harness), so the field is capped well under that.

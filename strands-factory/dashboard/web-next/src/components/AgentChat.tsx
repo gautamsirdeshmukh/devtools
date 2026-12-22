@@ -177,6 +177,8 @@ export interface AgentChatProps {
    * the panel (StrictMode's double effect run cannot send it twice).
    */
   initialMessage?: string;
+  /** Files uploaded for this session before it opened; they go out with `initialMessage`. */
+  initialAttachments?: ChatAttachment[];
   /** Fires when a run starts/stops streaming into the panel (the page header's Stop button reads it). */
   onBusyChange?: (busy: boolean) => void;
   /** The preset personality the next message goes out with (the default voice when omitted). */
@@ -228,6 +230,7 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
     height = 340,
     invocationContext,
     initialMessage,
+    initialAttachments,
     onBusyChange,
     personality: persona = DEFAULT_PERSONALITY,
     onOpenItem,
@@ -291,6 +294,8 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
   // out once — a StrictMode remount or a prop re-render must not re-send it.
   const initialRef = useRef(initialMessage);
   initialRef.current = initialMessage;
+  const initialFilesRef = useRef(initialAttachments);
+  initialFilesRef.current = initialAttachments;
   const initialSentFor = useRef<string | null>(null);
 
   // Personality: read at send time (the first message is sent from an effect). `applied` is the
@@ -462,10 +467,11 @@ export const AgentChat = forwardRef<AgentChatHandle, AgentChatProps>(function Ag
         // (sending earlier would let the snapshot overwrite the bubble). Once per session — and
         // even when the snapshot failed: the list page already stripped the text from history, so
         // the attempt (and its "not sent" caption) is the only place the user's words survive.
-        const first = initialRef.current?.trim();
-        if (live && first && initialSentFor.current !== sessionId && genRef.current === gen) {
+        const first = initialRef.current?.trim() ?? "";
+        const firstFiles = initialFilesRef.current ?? [];
+        if (live && (first || firstFiles.length) && initialSentFor.current !== sessionId && genRef.current === gen) {
           initialSentFor.current = sessionId;
-          void sendText(first);
+          void sendText(first, firstFiles);
         }
       })
       .finally(() => live && setLoadingHistory(false));

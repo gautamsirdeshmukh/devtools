@@ -17,7 +17,7 @@ import {
   SearchField,
   type Selection,
 } from "react-aria-components";
-import { IconAlertCircle, IconCheck, IconDots, IconSearch, IconTag, IconUserPlus } from "@tabler/icons-react";
+import { IconAlertCircle, IconCheck, IconDots, IconExternalLink, IconSearch, IconTag, IconUserPlus } from "@tabler/icons-react";
 import { useParams } from "react-router-dom";
 import { useApi } from "../../api/ApiContext";
 import { LabelDot, LabelPills } from "../../components/LabelPill";
@@ -38,7 +38,6 @@ import {
   Entry,
   EntryEmpty,
   GitHubPage,
-  LinkButton,
   ListMessage,
   Person,
   RefreshButton,
@@ -46,14 +45,13 @@ import {
   TakeCard,
   partClasses as parts,
   useAskStrandly,
-  useToast,
+  notify,
 } from "../pulls/parts";
-import { errorText, isMockUnavailable, plural, tokenProblem } from "../pulls/view";
+import { errorText, isMockUnavailable, isNotFoundError, plural, tokenProblem } from "../pulls/view";
 import {
   fetchEarlierComments,
   fetchIssueDetail,
   ISSUE_COMMENTS_PAGE,
-  isNotFoundError,
   labelOrder,
   mergeRefreshedDetail,
   setIssueState,
@@ -143,7 +141,6 @@ export function IssuePage() {
   const goBack = useBack(ROUTES.issues);
   const api = useApi();
   const { client, viewer, validating, tokenError } = useGitHub();
-  const [toast, showToast] = useToast();
 
   const [loaded, setLoaded] = useState<IssueDetail | null>(null);
   // Only a detail for THIS route is rendered or written against: `loaded` can still hold the previous
@@ -199,11 +196,11 @@ export function IssuePage() {
           // GitHub pairs `issue: null` with an error for a bad number: that's "not found", not a fault.
           if (isNotFoundError(errorText(e))) return setNotFound(true);
           setError(errorText(e));
-          if (shownRef.current) showToast(`Couldn't refresh: ${errorText(e)}`, "error");
+          if (shownRef.current) notify(`Couldn't refresh: ${errorText(e)}`, "error");
         })
         .finally(() => id === reqId.current && setLoading(false));
     },
-    [client, validRoute, owner, name, number, showToast],
+    [client, validRoute, owner, name, number],
   );
   useEffect(() => {
     if (validating) return;
@@ -242,7 +239,7 @@ export function IssuePage() {
       // Stitch into the CURRENT detail of the same issue (a quiet refresh may have replaced it).
       setLoaded((cur) => (cur && `${cur.repo}#${cur.number}` === key ? withEarlierComments(cur, page) : cur));
     } catch (e) {
-      if (routeRef.current === key) showToast(`Couldn't load earlier comments: ${errorText(e)}`, "error");
+      if (routeRef.current === key) notify(`Couldn't load earlier comments: ${errorText(e)}`, "error");
     } finally {
       if (routeRef.current === key) setLoadingEarlier(false);
     }
@@ -262,11 +259,11 @@ export function IssuePage() {
     setBusy("assign");
     try {
       await client.assign(repo, number, [viewer.login]);
-      showToast("Assigned to you");
+      notify("Assigned to you");
       refresh();
     } catch (e) {
       setLoaded(prev);
-      showToast(`Couldn't assign: ${errorText(e)}`, "error");
+      notify(`Couldn't assign: ${errorText(e)}`, "error");
     } finally {
       setBusy(null);
     }
@@ -285,7 +282,7 @@ export function IssuePage() {
       refresh();
     } catch (e) {
       setLoaded(prev);
-      showToast(`${on ? "Couldn't add" : "Couldn't remove"} ${label.name}: ${errorText(e)}`, "error");
+      notify(`${on ? "Couldn't add" : "Couldn't remove"} ${label.name}: ${errorText(e)}`, "error");
     }
   }
 
@@ -297,11 +294,11 @@ export function IssuePage() {
     setBusy("state");
     try {
       await setIssueState(client, repo, number, next);
-      showToast(next === "closed" ? "Issue closed" : "Issue reopened");
+      notify(next === "closed" ? "Issue closed" : "Issue reopened");
       refresh();
     } catch (e) {
       setLoaded(prev);
-      showToast(`${next === "closed" ? "Couldn't close" : "Couldn't reopen"}: ${errorText(e)}`, "error");
+      notify(`${next === "closed" ? "Couldn't close" : "Couldn't reopen"}: ${errorText(e)}`, "error");
     } finally {
       setBusy(null);
     }
@@ -414,9 +411,9 @@ export function IssuePage() {
           >
             {isOpen ? "Close issue" : "Reopen issue"}
           </Button>
-          <LinkButton href={issue.url} className={`${parts.actionBtn} ${parts.onlyDesktop}`}>
+          <Button href={issue.url} className={`${parts.actionBtn} ${parts.onlyDesktop}`} icon={<IconExternalLink size={15} stroke={1.8} aria-hidden />}>
             Open on GitHub
-          </LinkButton>
+          </Button>
           <span className={`${parts.onlyPhone} ${classes.more}`}>
             <Menu
               label="More actions"
@@ -475,7 +472,6 @@ export function IssuePage() {
         {issue ? <RefreshButton onPress={() => load(true, true)} busy={loading} /> : null}
       </BackRow>
       {content}
-      {toast}
     </GitHubPage>
   );
 }

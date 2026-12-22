@@ -4,7 +4,7 @@ import ReactMarkdown from "react-markdown";
 import { describe, expect, it } from "vitest";
 import { PLUGINS } from "../components/Markdown";
 
-/** The chat's exact plugin chain, minus Mantine (which needs a provider and adds nothing here). */
+/** The chat's exact plugin chain, rendered to markup without the `Markdown` component around it. */
 const render = (md: string) => renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: PLUGINS }, md));
 
 describe("remarkDetails", () => {

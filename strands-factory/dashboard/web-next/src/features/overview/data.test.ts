@@ -411,8 +411,10 @@ describe("header", () => {
     expect(firstName({ login: "srivera", name: "Sam (mock)" })).toBe("Sam");
   });
 
-  it("names the schedules API's actor for a portal user", () => {
-    expect(portalActor("abc")).toBe("portal:abc");
-    expect(portalActor(undefined)).toBeNull();
+  it("names the schedules API's actor for a portal user by their Cognito sub", () => {
+    const identity = { email: "sam@example.com", username: "sam@example.com", sub: "11111111-2222-3333-4444-555555555555" };
+    expect(portalActor(identity)).toBe(ACTOR);
+    expect(portalActor({ ...identity, sub: "" })).toBeNull();
+    expect(portalActor(null)).toBeNull();
   });
 });

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { PLUGINS, REHYPE_PLUGINS } from "./Markdown";
 import classes from "./Markdown.module.css";
 
-/** The chat's exact plugin chain, minus Mantine (which needs a provider and adds nothing here). */
+/** The chat's exact plugin chain, rendered to markup without the `Markdown` component around it. */
 const render = (md: string) =>
   renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: PLUGINS, rehypePlugins: REHYPE_PLUGINS }, md));
 

@@ -43,7 +43,6 @@ import {
   Entry,
   EntryEmpty,
   GitHubPage,
-  LinkButton,
   ListCard,
   ListMessage,
   Person,
@@ -53,15 +52,16 @@ import {
   TextButton,
   partClasses as parts,
   useAskStrandly,
-  useIsPhone,
-  useToast,
+  notify,
 } from "./parts";
+import { useIsPhone } from "../../lib/useIsPhone";
 import {
   checkSummaryText,
   checkTone,
   checkWord,
   errorText,
   isMockUnavailable,
+  isNotFoundError,
   plural,
   reviewerGroups,
   sortChecks,
@@ -261,6 +261,7 @@ function ReviewSheet({
       <div className={classes.sheetBody}>
         <div className={classes.fullSeg}>
           <Segmented<ReviewEvent>
+            fullWidth
             label="Review type"
             value={event}
             onChange={setEvent}
@@ -303,7 +304,6 @@ export function PullPage() {
   const [tab, setTab] = useTab();
   const goBack = useBack(ROUTES.pulls);
   const isPhone = useIsPhone();
-  const [toast, showToast] = useToast();
 
   const [loaded, setLoaded] = useState<PullDetail | null>(null);
   // Only a detail for THIS route is ever rendered or written against. `loaded` may still hold the
@@ -367,11 +367,11 @@ export function PullPage() {
           if (isMockUnavailable(e)) return setUnavailable(true);
           setError(errorText(e));
           // A refresh that fails while the PR is on screen keeps it there and says so.
-          if (shownRef.current) showToast(`Couldn't refresh: ${errorText(e)}`, "error");
+          if (shownRef.current) notify(`Couldn't refresh: ${errorText(e)}`, "error");
         })
         .finally(() => id === reqId.current && setLoading(false));
     },
-    [client, validRoute, repo, number, showToast],
+    [client, validRoute, repo, number],
   );
   useEffect(() => {
     if (validating) return;
@@ -405,31 +405,31 @@ export function PullPage() {
         cur && `${cur.repo}#${cur.number}` === key ? withConversation(cur, withEarlierConversation(cur.conversation, page)) : cur,
       );
     } catch (e) {
-      if (routeRef.current === key) showToast(`Couldn't load earlier comments: ${errorText(e)}`, "error");
+      if (routeRef.current === key) notify(`Couldn't load earlier comments: ${errorText(e)}`, "error");
     } finally {
       // Owned by this PR only: after navigating away the identity effect already reset the flag.
       if (routeRef.current === key) setLoadingEarlier(false);
     }
-  }, [client, pr, loadingEarlier, showToast]);
+  }, [client, pr, loadingEarlier]);
 
   const onComment = useCallback(
     async (body: string) => {
       if (!client || !pr) return;
       await client.postComment(pr.repo, pr.number, body);
-      showToast("Comment posted");
+      notify("Comment posted");
       reload();
     },
-    [client, pr, reload, showToast],
+    [client, pr, reload],
   );
 
   const onReview = useCallback(
     async (event: ReviewEvent, body: string) => {
       if (!client || !pr) return;
       await submitReview(client, pr.repo, pr.number, event, body);
-      showToast(event === "APPROVE" ? "Approved" : event === "REQUEST_CHANGES" ? "Changes requested" : "Review posted");
+      notify(event === "APPROVE" ? "Approved" : event === "REQUEST_CHANGES" ? "Changes requested" : "Review posted");
       reload();
     },
-    [client, pr, reload, showToast],
+    [client, pr, reload],
   );
 
   const headOid = pr?.headOid ?? null;
@@ -438,10 +438,10 @@ export function PullPage() {
       client && canWrite && headOid
         ? async (path: string, line: number, side: "LEFT" | "RIGHT", body: string) => {
             await postLineComment(client, repo, number, { body, commitId: headOid, path, line, side });
-            showToast(`Comment posted on ${splitPath(path).base}, line ${line}`);
+            notify(`Comment posted on ${splitPath(path).base}, line ${line}`);
           }
         : undefined,
-    [canWrite, client, headOid, repo, number, showToast],
+    [canWrite, client, headOid, repo, number],
   );
 
   const noAccess = !client || unavailable;
@@ -454,6 +454,12 @@ export function PullPage() {
   else if (!validRoute)
     content = <ListMessage icon={<IconAlertCircle size={26} stroke={1.6} />} title="This isn't a pull request we can open" />;
   else if (!pr && (loading || validating)) content = <DetailSkeleton label="Loading pull request" />;
+  else if (!pr && error && isNotFoundError(error))
+    content = (
+      <ListMessage icon={<IconAlertCircle size={26} stroke={1.6} />} title="Pull request not found">
+        {`${repo}#${number} isn't a pull request this token can see.`}
+      </ListMessage>
+    );
   else if (!pr)
     content = (
       <ListMessage
@@ -513,10 +519,15 @@ export function PullPage() {
             </Button>
           ) : null}
           <AskStrandlyButton onPress={ask} className={parts.actionBtn} />
-          <LinkButton href={pr.url} className={`${parts.actionBtn} ${parts.onlyDesktop}`}>
+          <Button href={pr.url} className={`${parts.actionBtn} ${parts.onlyDesktop}`} icon={<IconExternalLink size={15} stroke={1.8} aria-hidden />}>
             Open on GitHub
-          </LinkButton>
-          <LinkButton href={pr.url} className={`${parts.actionBtn} ${parts.onlyPhone}`} label="Open on GitHub" />
+          </Button>
+          <Button
+            href={pr.url}
+            aria-label="Open on GitHub"
+            className={`${parts.actionBtn} ${parts.onlyPhone}`}
+            icon={<IconExternalLink size={16} stroke={1.8} aria-hidden />}
+          />
         </div>
         {review ? (
           <TakeCard wp={review}>
@@ -582,7 +593,6 @@ export function PullPage() {
       </BackRow>
       {content}
       <ReviewSheet isOpen={reviewOpen} onOpenChange={setReviewOpen} onSubmit={onReview} />
-      {toast}
     </GitHubPage>
   );
 }

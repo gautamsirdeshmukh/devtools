@@ -404,11 +404,6 @@ export async function fetchEarlierComments(
   return mapCommentsPage(d.repository?.issue?.comments);
 }
 
-/** True when a GraphQL error means "no such issue" (GitHub pairs `issue: null` with this message). */
-export function isNotFoundError(message: string): boolean {
-  return /could not resolve to an issue/i.test(message) || /could not resolve to a repository/i.test(message);
-}
-
 export async function fetchIssueDetail(
   client: GitHubClient,
   owner: string,

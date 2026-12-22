@@ -7,7 +7,7 @@
  * Advisory, not authentication: it never selects a person. "Use my GitHub login" fills it from the
  * GitHub token's viewer, checked in the browser; the token itself never reaches the dashboard API.
  *
- * Set in Settings → Who are you. localStorage-backed with the same get / set / subscribe trio as
+ * Set in Settings → Account. localStorage-backed with the same get / set / subscribe trio as
  * the other settings stores (useSyncExternalStore-friendly).
  */
 

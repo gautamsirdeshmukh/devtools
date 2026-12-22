@@ -40,7 +40,7 @@ function SignInRow() {
         lead={<span className={s.tile}><IconUser size={18} stroke={1.7} aria-hidden /></span>}
         title="Not signed in"
         sub="Sign in to chat with Strandly and see your runs."
-        end={<Button variant="primary" onPress={login} className={s.btn}>Sign in</Button>}
+        end={<Button variant="primary" onPress={login}>Sign in</Button>}
       />
     );
   }
@@ -50,7 +50,7 @@ function SignInRow() {
       lead={<span className={`${s.tile} ${s.avatar}`} aria-hidden>{initial(who)}</span>}
       title="Signed in"
       sub={who || "Your portal account"}
-      end={<Button onPress={logout} className={s.btn}>Sign out</Button>}
+      end={<Button onPress={logout}>Sign out</Button>}
     />
   );
 }
@@ -116,11 +116,11 @@ function PersonBlock() {
           error={invalid ? "That isn't a GitHub login." : null}
           className={s.grow}
         />
-        <Button type="submit" variant="primary" isDisabled={!login || login === saved} className={s.btn}>
+        <Button type="submit" variant="primary" isDisabled={!login || login === saved}>
           Save
         </Button>
         {saved ? (
-          <Button variant="ghost" onPress={() => save("")} className={s.btn}>
+          <Button variant="ghost" onPress={() => save("")}>
             Clear
           </Button>
         ) : null}
@@ -132,7 +132,7 @@ function PersonBlock() {
           size="sm"
           icon={<IconBrandGithub size={14} stroke={1.8} aria-hidden />}
           onPress={() => save(viewer.login)}
-          className={`${s.btn} ${s.useLogin}`}
+          className={s.useLogin}
         >
           Use my GitHub login (@{viewer.login})
         </Button>

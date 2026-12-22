@@ -6,9 +6,9 @@
   overflow-y: auto;
 }
 .inner {
-  max-width: 720px;
+  max-width: 860px;
   margin: 0 auto;
-  padding: 48px 32px 56px;
+  padding: 40px 32px 56px;
 }
 
 /* A section: short title and one-line description above its card. */
@@ -106,8 +106,11 @@
   gap: 8px;
   flex-wrap: wrap;
 }
-.inline > button {
-  min-height: 40px;
+/* As tall as the field beside it; phones use the shared 44 px. */
+@media (min-width: 768px) {
+  .inline > button {
+    min-height: 40px;
+  }
 }
 .endAligned {
   align-items: flex-end;
@@ -314,10 +317,10 @@
   }
 }
 
-/* Phone: one column, full-width inputs, 44 px targets, 16 px text so iOS does not zoom on focus. */
+/* Phone: one column, full-width inputs, 44 px targets. */
 @media (max-width: 767.98px) {
   .inner {
-    padding: 20px 16px 28px;
+    padding: 14px 16px 28px;
   }
   .section + .section {
     margin-top: 28px;
@@ -347,14 +350,9 @@
   .pair {
     grid-template-columns: 1fr;
   }
-  .btn {
-    min-height: 44px;
-  }
-  .page :is(input, textarea) {
+  /* The shared fields already do this; the tag input is a bare input. */
+  .tagInput {
     font-size: 16px;
-  }
-  .page input:not(.tagInput) {
-    min-height: 44px;
   }
   .tagBox {
     min-height: 46px;
@@ -363,8 +361,15 @@
     padding: 6px 6px 6px 12px;
   }
   .tagRemove {
+    position: relative;
     width: 28px;
     height: 28px;
+  }
+  /* A 44 px touch target without making the chip taller. */
+  .tagRemove::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
   }
   .segmented {
     flex: 1;

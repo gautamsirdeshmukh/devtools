@@ -1,6 +1,5 @@
 /** One Needs-you card: where it comes from, why it needs you, one line, and the buttons that handle it. */
 import { Fragment, useId, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
 import { IconClockHour4, IconX } from "@tabler/icons-react";
 import { relTime } from "../../lib/format";
 import { Button, Frog, Spinner } from "../../ui";
@@ -64,25 +63,24 @@ export function NeedCard({
   onAct: (item: NeedItem, action: NeedAction) => void;
   onDismiss: (item: NeedItem) => void;
 }) {
-  const navigate = useNavigate();
   const titleId = useId();
-  const press = (action: NeedAction) => {
-    if (action.type === "open") navigate(action.to);
-    else if (action.type === "external") window.open(action.href, "_blank", "noopener,noreferrer");
-    else onAct(item, action);
-  };
-  const launches = (a: NeedAction) => a.type === "ask" || a.type === "run";
-  const button = (action: NeedAction, variant: "primary" | "secondary") => (
-    <Button
-      variant={variant}
-      className={classes.action}
-      onPress={() => press(action)}
-      isDisabled={pending && launches(action)}
-      icon={pending && launches(action) ? <Spinner label="Sending" /> : undefined}
-    >
-      {action.label}
-    </Button>
-  );
+  // Opening a page or GitHub is a link; asking Strandly or running a job is a button.
+  const button = (action: NeedAction, variant: "primary" | "secondary") =>
+    action.type === "open" || action.type === "external" ? (
+      <Button variant={variant} className={classes.action} href={action.type === "open" ? action.to : action.href}>
+        {action.label}
+      </Button>
+    ) : (
+      <Button
+        variant={variant}
+        className={classes.action}
+        onPress={() => onAct(item, action)}
+        isDisabled={pending}
+        icon={pending ? <Spinner label="Sending" /> : undefined}
+      >
+        {action.label}
+      </Button>
+    );
 
   return (
     <article className={classes.card} aria-labelledby={titleId}>

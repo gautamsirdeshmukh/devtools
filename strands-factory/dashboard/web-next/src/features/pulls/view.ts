@@ -22,6 +22,14 @@ export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/**
+ * True when a GraphQL error means "no such item": GitHub pairs a null issue, pull request or
+ * repository with "Could not resolve to …".
+ */
+export function isNotFoundError(message: string): boolean {
+  return /could not resolve to an? (issue|pullrequest|pull request|repository)\b/i.test(message);
+}
+
 /** True when a read failed only because the demo client has no GitHub data (no token saved). */
 export function isMockUnavailable(e: unknown): boolean {
   return errorText(e) === MOCK_UNAVAILABLE;

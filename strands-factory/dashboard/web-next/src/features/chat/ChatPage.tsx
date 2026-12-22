@@ -2,8 +2,8 @@
  * One chat, full height: a quiet header (the title, the personality picker, a "more" menu), the
  * conversation, and a side panel for a linked PR or issue that opens only when asked and narrows
  * the conversation instead of covering it. Router state carries `viewing` (the GitHub item the
- * user came from; it rides each turn), `firstMessage` (sent once, then stripped from history so a
- * reload can't re-send it) and the personality a new chat started with.
+ * user came from; it rides each turn), `firstMessage` and its `attachments` (sent once, then
+ * stripped from history so a reload can't re-send them) and the personality a new chat started with.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -18,13 +18,14 @@ import { isPortalSession, sessionLabel } from "../../lib/sessionId";
 import { commitTitle, SESSION_TITLE_MAX_LEN } from "../../lib/sessionTitle";
 import { useBack } from "../../lib/useBack";
 import { Button, IconButton, Menu, Sheet, TextField, type PersonalityId } from "../../ui";
+import { showToast } from "../../ui/Toast";
+import { primaryLabel } from "../strandly/filters";
 import { readNavState, type SessionNavState } from "../strandly/navState";
 import { itemPage, ItemPanel } from "./ItemCard";
 import { itemKey, type LinkedItem } from "./items";
 import { initialPersonality, isPersonalityId, latestRunPersonality, storedPersonality, storePersonality } from "./personality";
 import { PersonalityPicker } from "./PersonalityPicker";
-import { useFlash } from "./useFlash";
-import { useIsPhone } from "./useIsPhone";
+import { useIsPhone } from "../../lib/useIsPhone";
 import classes from "./chat.module.css";
 
 /** How often the header re-reads the title while a turn runs (the agent may set it mid-turn). */
@@ -72,6 +73,32 @@ function useSessionTitle(sessionId: string, busy: boolean, report: (message: str
   return { title, rename, runs };
 }
 
+/**
+ * What an untitled chat is called: the sidebar's label (its ask) once the session list has it,
+ * else the first message this page opened with. Re-read whenever a turn ends.
+ */
+function useAskLabel(sessionId: string, busy: boolean, firstMessage: string | undefined): string | null {
+  const api = useApi();
+  const [label, setLabel] = useState<string | null>(null);
+  useEffect(() => {
+    if (busy) return;
+    let live = true;
+    api
+      .listSessions(200)
+      .then((all) => {
+        const s = all.find((row) => row.session_id === sessionId);
+        if (live && s && (s.description?.trim() || s.latest_prompt?.trim())) setLabel(primaryLabel(s));
+      })
+      .catch(() => {
+        // keep the label shown; the next turn's end retries
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, sessionId, busy]);
+  return label ?? firstMessage?.split(/\r?\n/).find((l) => l.trim())?.trim() ?? null;
+}
+
 /** True when a key event comes from an open menu, popover or dialog, which handles its own Escape. */
 function inOverlay(target: EventTarget | null): boolean {
   return target instanceof Element && !!target.closest('[popover], [role="dialog"], [role="menu"], [role="listbox"]');
@@ -94,8 +121,9 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const [busy, setBusy] = useState(false);
   const chat = useRef<AgentChatHandle>(null);
   const titleEditor = useRef<SessionTitleHandle>(null);
-  const [flash, showFlash] = useFlash();
-  const { title, rename, runs } = useSessionTitle(sessionId, busy, showFlash);
+  const { title, rename, runs } = useSessionTitle(sessionId, busy, (message) =>
+    showToast({ id: "chat-rename", tone: "danger", message }),
+  );
 
   // Personality: the new chat's choice, else this browser's for the session, else (once the
   // session is read) its latest run's. A pick is saved for the session and marked in the chat.
@@ -123,7 +151,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
 
   // Strip `firstMessage` from the history entry: AgentChat sends it once; a reload must not repeat it.
   useEffect(() => {
-    if (initial.firstMessage) {
+    if (initial.firstMessage || initial.attachments) {
       const kept: SessionNavState | undefined = viewing ? { viewing } : undefined;
       navigate(location.pathname, { replace: true, state: kept });
     }
@@ -141,24 +169,35 @@ function ChatView({ sessionId }: { sessionId: string }) {
     },
     [navigate],
   );
+  // Closing hands focus back to the card that opened the panel when focus was in the panel (or lost).
+  const closeItem = useCallback(() => {
+    const key = openItem ? itemKey(openItem) : null;
+    const active = document.activeElement;
+    const inPanel = !active || active === document.body || !!active.closest(`[data-item-panel]`);
+    setOpenItem(null);
+    if (key && inPanel) {
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-item-card="${CSS.escape(key)}"]`)?.focus());
+    }
+  }, [openItem]);
   useEffect(() => {
     if (!openItem) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !inOverlay(e.target)) setOpenItem(null);
+      if (e.key === "Escape" && !e.defaultPrevented && !inOverlay(e.target)) closeItem();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [openItem]);
+  }, [openItem, closeItem]);
 
   const [renaming, setRenaming] = useState<string | null>(null);
-  const fallback = isPortalSession(sessionId) ? "New chat" : sessionLabel(sessionId);
+  const ask = useAskLabel(sessionId, busy, initial.firstMessage);
+  const fallback = ask ?? (isPortalSession(sessionId) ? "New chat" : sessionLabel(sessionId));
 
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
-      showFlash("Link copied");
+      showToast({ id: "chat-link", message: "Link copied", timeout: 2600 });
     } catch {
-      showFlash("Couldn't copy the link. Copy it from the address bar instead.");
+      showToast({ id: "chat-link", tone: "warning", message: "Couldn't copy the link. Copy it from the address bar instead." });
     }
   };
   const onMore = (id: string) => {
@@ -176,7 +215,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
         <header className={classes.head}>
           <div className={classes.left}>
             {phone ? (
-              <IconButton label="Back to chats" onPress={goBack} className={classes.headBtn}>
+              <IconButton label="Back to chats" onPress={goBack}>
                 <IconChevronLeft size={22} stroke={1.8} />
               </IconButton>
             ) : (
@@ -189,7 +228,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
               label="Chat actions"
               placement="bottom end"
               trigger={
-                <IconButton label="More" className={classes.headBtn}>
+                <IconButton label="More">
                   <IconDots size={20} stroke={1.8} />
                 </IconButton>
               }
@@ -201,16 +240,12 @@ function ChatView({ sessionId }: { sessionId: string }) {
             />
           </div>
         </header>
-        {flash ? (
-          <div className={classes.flash} role="status">
-            {flash}
-          </div>
-        ) : null}
         <AgentChat
           ref={chat}
           sessionId={sessionId}
           layout="fill"
           initialMessage={initial.firstMessage}
+          initialAttachments={initial.attachments}
           onBusyChange={setBusy}
           invocationContext={{ surface: "maintainer-portal", view: "chat", viewing }}
           personality={persona}
@@ -218,7 +253,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
           openItemKey={openItem ? itemKey(openItem) : null}
         />
       </div>
-      {openItem && !phone ? <ItemPanel item={openItem} onClose={() => setOpenItem(null)} /> : null}
+      {openItem && !phone ? <ItemPanel item={openItem} onClose={closeItem} /> : null}
       <Sheet isOpen={renaming !== null} onOpenChange={(open) => !open && setRenaming(null)} title="Rename chat">
         <form
           className={classes.renameForm}

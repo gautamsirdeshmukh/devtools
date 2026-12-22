@@ -1,23 +1,37 @@
 /**
- * The app chrome: a sidebar on wide screens (New chat, Overview, GitHub, Schedules, recent chats,
- * you and Settings) and a bottom tab bar on phones (Chats, Overview, GitHub, Schedules, Settings).
+ * The app chrome: a sidebar on wide screens (New chat, Overview, GitHub, Schedules, recent chats
+ * and the link to all of them, you and Settings) and a bottom tab bar on phones (Chats, Overview, GitHub, Schedules, Settings).
  * A chat is full screen on a phone, so the tab bar hides there. Pages own their own scrolling, or sit in `ScrollPage`.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import { IconAlertTriangle, IconClockHour4, IconEdit, IconHome, IconLogin, IconSettings } from "@tabler/icons-react";
+import { Link as AriaLink } from "react-aria-components";
+import { IconAlertTriangle, IconChevronRight, IconClockHour4, IconEdit, IconHome, IconInfoCircle, IconLogin, IconSettings } from "@tabler/icons-react";
 import { useApi, useDataSource, useFallback } from "../api/ApiContext";
 import type { SessionSummary } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { useUser } from "../auth/auth";
 import { isOwnedBy, primaryLabel, sortByActivity } from "../features/strandly/filters";
 import { ROUTES, sessionLink } from "../lib/links";
-import { Count, DEFAULT_PERSONALITY, Frog, Wordmark, personality } from "../ui";
+import { Count, DEFAULT_PERSONALITY, Frog, Tip, Wordmark, personality } from "../ui";
 import { useThemeColorSync } from "../features/settings/themeColor";
 import { useNeedsCount } from "./needsCount";
 import classes from "./Shell.module.css";
 
 const RECENT_LIMIT = 8;
+
+const DEMO_EXPLAINER = "No backend is connected. Chats, runs and schedules here are examples.";
+
+/** Says the app is showing example data; it links to Settings, which explains where data comes from. */
+function DemoBadge() {
+  return (
+    <Tip content={DEMO_EXPLAINER}>
+      <AriaLink href={ROUTES.settings} className={classes.demoBadge} aria-label="Demo data">
+        Demo data
+      </AriaLink>
+    </Tip>
+  );
+}
 
 function GitHubMark({ size = 16 }: { size?: number }) {
   return (
@@ -71,6 +85,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const fallback = useFallback();
   const needs = useNeedsCount();
   const recents = useRecentChats(user.login);
+  // A live deployment that fell back to mock shows the misconfiguration alert instead.
+  const demo = dataSource === "mock" && !fallback;
   const inChat = location.pathname.startsWith(`${ROUTES.chat}/`) || location.pathname === ROUTES.chat;
   const activeChat = useMemo(() => decodeURIComponent(location.pathname.slice(ROUTES.chat.length + 1)), [location.pathname]);
 
@@ -85,19 +101,25 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className={`${classes.app} ${inChat ? classes.inChat : ""}`}>
       <nav className={classes.sidebar} aria-label="Primary">
-        <Link to={ROUTES.overview} className={classes.brand} aria-label="Strandly, Overview">
-          <Frog size={22} />
-          <Wordmark height={14} className={classes.wordmark} />
-        </Link>
+        <div className={classes.brandRow}>
+          <Link to={ROUTES.overview} className={classes.brand} aria-label="Strandly, Overview">
+            <Frog size={22} />
+            <Wordmark height={14} className={classes.wordmark} />
+          </Link>
+          {demo ? <DemoBadge /> : null}
+        </div>
         <Link to={ROUTES.chat} className={classes.newChat}>
           <IconEdit size={16} stroke={1.8} />
           New chat
-          <kbd>⌘N</kbd>
         </Link>
         {nav(ROUTES.overview, "overview", <IconHome size={18} stroke={1.7} />, "Overview", needs ? <Count n={needs} /> : null)}
         {nav(ROUTES.pulls, "github", <GitHubMark />, "GitHub")}
         {nav(ROUTES.schedules, "schedules", <IconClockHour4 size={18} stroke={1.7} />, "Schedules")}
-        {recents.length ? <div className={classes.sectionHead}>Recent</div> : null}
+        {recents.length ? (
+          <Link to={ROUTES.chats} className={classes.sectionHead}>
+            Recent
+          </Link>
+        ) : null}
         <div className={classes.recents}>
           {recents.map((s) => (
             <Link
@@ -110,6 +132,10 @@ export function Shell({ children }: { children: ReactNode }) {
               <span>{primaryLabel(s)}</span>
             </Link>
           ))}
+          <Link to={ROUTES.chats} className={`${classes.recent} ${classes.allChats} ${section === "chats" ? classes.on : ""}`}>
+            <span>All chats</span>
+            <IconChevronRight size={14} stroke={1.8} aria-hidden />
+          </Link>
         </div>
         <div className={classes.foot}>
           {authEnabled && !authenticated ? (
@@ -138,6 +164,14 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className={classes.alert} role="alert">
             <IconAlertTriangle size={16} /> Misconfigured: the live backend was requested but no API base is configured, so
             this page shows fake data.
+          </div>
+        ) : null}
+        {demo && !inChat ? (
+          <div className={classes.demoLine}>
+            <IconInfoCircle size={14} stroke={1.8} aria-hidden />
+            <span>
+              <b>Demo data.</b> Chats, runs and schedules are examples.
+            </span>
           </div>
         ) : null}
         {children}
