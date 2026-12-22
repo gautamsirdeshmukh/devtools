@@ -1,4 +1,4 @@
-/* Overview: one centered column; cards for what needs you, compact lists for the rest. */
+/* Overview: greeting and composer, then what needs you beside a sticky rail of working and done. */
 
 .page {
   flex: 1;
@@ -6,20 +6,20 @@
   overflow-y: auto;
 }
 .inner {
-  max-width: 860px;
+  max-width: 1104px;
   margin: 0 auto;
-  padding: 40px 32px 64px;
+  padding: 32px 32px 40px;
 }
 
 /* Header */
 .header {
-  margin-bottom: 20px;
+  margin-bottom: 18px;
 }
 .date {
   font-size: 13px;
   font-weight: 600;
   color: var(--ui-text-3);
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 .greeting {
   margin: 0;
@@ -46,38 +46,101 @@
 
 /* Composer (its box is the shared chat composer's) */
 .composer {
-  margin-bottom: 34px;
+  margin-bottom: 22px;
 }
 
-/* Sections */
-.section {
-  margin-bottom: 30px;
+/* Columns: what needs you, and the rail */
+.cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 28px;
+  align-items: start;
 }
-.sectionTitle {
+.main {
+  min-width: 0;
+}
+.rail {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+.railHead {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 10px 2px;
-  font: 700 13px/1.4 var(--ui-font);
+  min-height: 28px;
+  margin: 0 0 8px 2px;
+}
+.railTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font: 700 14px/1.3 var(--ui-font);
+  color: var(--ui-text);
+}
+.railCount {
+  color: var(--ui-text-3);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.allTasks {
+  margin-left: auto;
+  padding: 4px 6px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text-3);
+  text-decoration: none;
+}
+.allTasks:hover {
+  background: var(--ui-hover);
   color: var(--ui-text-2);
+  text-decoration: none;
+}
+.allTasks:focus-visible {
+  outline: 2px solid var(--ui-brand);
+  outline-offset: 1px;
+}
+.switch,
+.phoneAll {
+  display: none;
+}
+.segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.segmentCount,
+.segmentNeeds {
+  font-weight: 600;
+  color: var(--ui-text-3);
+  font-variant-numeric: tabular-nums;
+}
+:global([data-selected]) > .segment .segmentNeeds {
+  color: var(--ui-needs);
 }
 
 /* Needs-you card */
 .card {
+  position: relative;
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
-  gap: 14px;
-  padding: 16px 18px;
-  margin-bottom: 10px;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 10px 12px 14px;
+  margin-bottom: 8px;
   background: var(--ui-surface);
   border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-l);
+  border-radius: 16px;
   box-shadow: var(--ui-shadow);
 }
 .src {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
 }
@@ -97,33 +160,24 @@
 }
 .cardHead {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
 }
 .cardTitle {
   margin: 0;
   min-width: 0;
-  font: 650 15.5px/1.3 var(--ui-font);
+  flex: 0 0 auto;
+  max-width: 60%;
+  font: 650 14.5px/1.3 var(--ui-font);
   color: var(--ui-text);
-  overflow-wrap: anywhere;
-}
-.time {
-  margin-left: auto;
-  flex: none;
-  font-size: 12px;
-  color: var(--ui-text-3);
   white-space: nowrap;
-}
-.cardMeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  margin-top: 4px;
-  font-size: 12.5px;
-  color: var(--ui-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .why {
+  flex: none;
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
@@ -133,122 +187,75 @@
   line-height: 1.5;
   color: var(--ui-needs);
   background: var(--ui-needs-bg);
+  white-space: nowrap;
+}
+.where {
+  flex: 0 10 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ui-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.whereTime {
+  display: none;
+}
+.time {
+  margin-left: auto;
+  flex: none;
+  padding-right: 4px;
+  font-size: 12px;
+  color: var(--ui-text-3);
+  white-space: nowrap;
+}
+.cardRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  min-width: 0;
 }
 .cardText {
-  margin: 8px 0 0;
-  font-size: 14px;
-  line-height: 1.55;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
   color: var(--ui-text-2);
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
 }
 .cardText code {
   font-family: var(--ui-mono);
-  font-size: 13px;
+  font-size: 12.5px;
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--ui-hover);
 }
-/* The card's grid gap would separate the actions from the text; the footer pulls them back up. */
-.cardFoot {
-  grid-column: 2;
-  min-width: 0;
-  margin-top: -14px;
-}
 .cardActions {
+  flex: none;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-top: 14px;
 }
 .action :global(span[role="status"]) {
   width: 13px;
   height: 13px;
 }
 .dismiss {
-  margin-left: auto;
-  padding: 6px 8px;
-  font-size: 13px;
-}
-.notice {
-  margin: 10px 0 0;
-  font-size: 13px;
-  color: var(--ui-needs);
-}
-
-/* Compact lists */
-.list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  background: var(--ui-surface);
-  border: 1px solid var(--ui-line);
-  border-radius: 16px;
-  overflow: hidden;
-}
-.list li + li,
-.list > .row + .row {
-  border-top: 1px solid var(--ui-line);
-}
-.row {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-  padding: 12px 16px;
-  color: var(--ui-text);
-  text-decoration: none;
-}
-a.row:hover {
-  background: var(--ui-hover);
-  text-decoration: none;
-}
-a.row:focus-visible {
-  outline: 2px solid var(--ui-brand);
-  outline-offset: -2px;
-  border-radius: 16px;
-}
-.rowText {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.rowText b,
-.rowText small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rowText b {
-  font-size: 14px;
-  font-weight: 600;
-}
-.rowText small {
-  margin-top: 2px;
-  font-size: 12.5px;
+  width: 30px;
+  height: 30px;
   color: var(--ui-text-3);
 }
-.row .time {
-  margin-left: 0;
-}
-.more {
-  display: block;
-  margin: 8px 0 0 2px;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ui-brand-text);
-  font: 600 13px var(--ui-font);
-  cursor: pointer;
-}
-.more:hover {
-  background: var(--ui-hover);
+.notice {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ui-needs);
 }
 
 /* Empty, quiet and error states */
@@ -271,10 +278,10 @@ a.row:focus-visible {
 }
 .quiet {
   margin: 0;
-  padding: 14px 16px;
+  padding: 12px 14px;
   border: 1px dashed var(--ui-line-strong);
-  border-radius: 16px;
-  font-size: 13.5px;
+  border-radius: 14px;
+  font-size: 13px;
   color: var(--ui-text-3);
 }
 .note {
@@ -348,7 +355,17 @@ a.row:focus-visible {
   }
 }
 
-/* Phone */
+/* Narrow desktop: the rail moves under what needs you */
+@media (max-width: 1099.98px) and (min-width: 768px) {
+  .cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rail {
+    position: static;
+  }
+}
+
+/* Phone: a switch picks one section instead of one long scroll */
 @media (max-width: 767.98px) {
   .inner {
     padding: 14px 16px 28px;
@@ -357,55 +374,117 @@ a.row:focus-visible {
     display: none;
   }
   .greeting {
-    font-size: 30px;
+    font-size: 28px;
   }
   .lede {
     font-size: 15px;
   }
   .header {
-    margin-bottom: 18px;
+    margin-bottom: 16px;
   }
   .composer {
-    margin-bottom: 26px;
+    margin-bottom: 20px;
   }
-  .cardText {
-    -webkit-line-clamp: 4;
-    line-clamp: 4;
+  .switch {
+    display: flex;
+    margin-bottom: 14px;
+    padding: 3px;
+    border-radius: 12px;
   }
-  .card {
-    grid-template-columns: 34px minmax(0, 1fr);
-    gap: 12px;
-    padding: 14px;
-  }
-  .src {
-    width: 34px;
-    height: 34px;
+  .switch > * {
+    min-height: 44px;
     border-radius: 10px;
+    font-size: 14px;
+    color: var(--ui-text-2);
   }
-  .cardFoot {
-    grid-column: 1 / -1;
-    margin-top: -12px;
+  .cols {
+    display: block;
   }
-  .cardActions {
-    gap: 6px;
-    margin-top: 12px;
+  .rail {
+    position: static;
+    display: block;
   }
-  .action {
-    padding-inline: 13px;
-  }
-  .dismiss {
-    width: 44px;
-    padding: 0;
-    margin-right: -8px;
-  }
-  .dismissText {
+  .cols[data-section="working"] .main,
+  .cols[data-section="working"] .doneSection,
+  .cols[data-section="done"] .main,
+  .cols[data-section="done"] .workSection,
+  .cols[data-section="needs"] .rail {
     display: none;
   }
-  .row {
-    min-height: 60px;
+  .railHead {
+    display: none;
   }
-  .more {
+  .phoneAll {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
     min-height: 44px;
-    padding: 0 8px;
+    margin-top: 6px;
+    border-radius: 12px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ui-text-2);
+    text-decoration: none;
+  }
+  .phoneAll:hover {
+    background: var(--ui-hover);
+    text-decoration: none;
+  }
+  .phoneAll:focus-visible {
+    outline: 2px solid var(--ui-brand);
+  }
+
+  .card {
+    padding: 12px 8px 10px 12px;
+  }
+  .cardHead {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  .cardTitle {
+    flex: 1 1 100%;
+    max-width: none;
+    padding-right: 40px;
+    font-size: 15px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .where {
+    flex: 1 1 0;
+    white-space: normal;
+  }
+  .whereTime {
+    display: inline;
+  }
+  .time {
+    display: none;
+  }
+  .cardRow {
+    flex-wrap: wrap;
+  }
+  .cardText {
+    flex: 1 1 100%;
+    font-size: 14px;
+  }
+  .cardText code {
+    font-size: 13px;
+  }
+  .cardActions {
+    flex-wrap: wrap;
+    margin-top: 4px;
+  }
+  .action {
+    min-height: 44px;
+    padding: 11px 14px;
+    font-size: 14px;
+    border-radius: 11px;
+  }
+  .dismiss {
+    position: absolute;
+    top: 4px;
+    right: 2px;
+    width: 44px;
+    height: 44px;
   }
 }

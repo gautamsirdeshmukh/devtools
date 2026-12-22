@@ -1,8 +1,8 @@
-/** One Needs-you card: where it comes from, why it needs you, one line, and the buttons that handle it. */
+/** One compact Needs-you card: source, title, why and where on one line, then the take beside the buttons that handle it. */
 import { Fragment, useId, type ReactNode } from "react";
 import { IconClockHour4, IconX } from "@tabler/icons-react";
 import { relTime } from "../../lib/format";
-import { Button, Frog, Spinner } from "../../ui";
+import { Button, Frog, IconButton, Spinner } from "../../ui";
 import type { NeedAction, NeedItem } from "./data";
 import classes from "./Overview.module.css";
 
@@ -67,12 +67,13 @@ export function NeedCard({
   // Opening a page or GitHub is a link; asking Strandly or running a job is a button.
   const button = (action: NeedAction, variant: "primary" | "secondary") =>
     action.type === "open" || action.type === "external" ? (
-      <Button variant={variant} className={classes.action} href={action.type === "open" ? action.to : action.href}>
+      <Button variant={variant} size="sm" className={classes.action} href={action.type === "open" ? action.to : action.href}>
         {action.label}
       </Button>
     ) : (
       <Button
         variant={variant}
+        size="sm"
         className={classes.action}
         onPress={() => onAct(item, action)}
         isDisabled={pending}
@@ -90,31 +91,26 @@ export function NeedCard({
           <h3 id={titleId} className={classes.cardTitle}>
             {item.title}
           </h3>
+          <span className={classes.why}>{item.reason}</span>
+          <span className={classes.where}>
+            {item.where}
+            <span className={classes.whereTime}> · {relTime(item.at)}</span>
+          </span>
           <time className={classes.time} dateTime={item.at}>
             {relTime(item.at)}
           </time>
         </div>
-        <div className={classes.cardMeta}>
-          <span className={classes.why}>{item.reason}</span>
-          <span>{item.where}</span>
-        </div>
-        <p className={classes.cardText}>
-          <InlineText text={item.text} />
-        </p>
-      </div>
-      <div className={classes.cardFoot}>
-        <div className={classes.cardActions}>
-          {button(item.primary, "primary")}
-          {button(item.secondary, "secondary")}
-          <Button
-            variant="ghost"
-            className={classes.dismiss}
-            onPress={() => onDismiss(item)}
-            aria-label={`Dismiss: ${item.title}`}
-            icon={<IconX size={14} stroke={2} aria-hidden />}
-          >
-            <span className={classes.dismissText}>Dismiss</span>
-          </Button>
+        <div className={classes.cardRow}>
+          <p className={classes.cardText}>
+            <InlineText text={item.text} />
+          </p>
+          <div className={classes.cardActions}>
+            {button(item.primary, "primary")}
+            {button(item.secondary, "secondary")}
+            <IconButton label={`Dismiss: ${item.title}`} className={classes.dismiss} onPress={() => onDismiss(item)}>
+              <IconX size={15} stroke={2} aria-hidden />
+            </IconButton>
+          </div>
         </div>
         {notice ? (
           <p className={classes.notice} role="status">

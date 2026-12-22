@@ -10,7 +10,7 @@ describe("SearchResults", () => {
         <SearchResults found={{ data: [], loading: false, error: null }} />
       </MemoryRouter>,
     );
-    expect(html).toMatch(/role="region" aria-label="Past session search results" aria-live="polite"/);
+    expect(html).toMatch(/role="region" aria-label="Past task search results" aria-live="polite"/);
     expect(html).toMatch(/<h3[^>]*>Search results<\/h3>/);
   });
 });
