@@ -1,177 +1,145 @@
 /**
- * GitHub: the browser-only token that reads and writes GitHub as you. The token lives in
- * localStorage (src/github/token.ts) and goes only to api.github.com, never to the dashboard API.
+ * GitHub: connect with a token, or the account it's connected to with what it can do, Replace
+ * and Disconnect. The token lives in localStorage (src/github/token.ts) and goes only to
+ * api.github.com, never to the dashboard API.
  */
-import { useState, type FormEvent, type ReactNode } from "react";
-import { Button as AriaButton, Disclosure, DisclosurePanel, Heading } from "react-aria-components";
-import { IconBrandGithub, IconChevronRight } from "@tabler/icons-react";
+import { useState, useSyncExternalStore } from "react";
+import { Avatar, ConnectGitHub } from "../../components/ConnectGitHub";
+import { abilityText, getTokenInfo, kindLabel, setTokenInfo, subscribeTokenInfo, type TokenInfo } from "../../components/githubConnect";
 import { useGitHub } from "../../github/GitHubContext";
-import { Button, Spinner, StatusPill, TextField } from "../../ui";
-import { Block, Row, SettingsSection } from "./parts";
+import { getGithubToken } from "../../github/token";
+import type { GithubViewer } from "../../github/types";
+import { Button, Card, Spinner, StatusPill } from "../../ui";
+import { showToast } from "../../ui/Toast";
+import { Block, Notice, Row } from "./parts";
 import { tokenErrorText, tokenState } from "./settings";
 import s from "./settings.module.css";
 
-const NEW_TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
-
 export function GitHubSection() {
   const gh = useGitHub();
+  const info = useSyncExternalStore(subscribeTokenInfo, getTokenInfo, () => null);
   const state = tokenState(gh);
   const [replacing, setReplacing] = useState(false);
-  const showForm = state === "none" || state === "demo" || state === "rejected" || (state === "connected" && replacing);
-  const clear = (
-    <Button variant="ghost" onPress={gh.clearToken}>
-      Clear token
-    </Button>
-  );
-  const ghTile = (
-    <span className={`${s.tile} ${s.ghTile}`}>
-      <IconBrandGithub size={20} stroke={1.7} aria-hidden />
-    </span>
-  );
+  // The note describes the saved token only while it names the account GitHub resolved.
+  const note = info && (!gh.viewer || gh.viewer.login.toLowerCase() === info.login.toLowerCase()) ? info : null;
+  // Right after a paste, the context checks the saved token again; the note bridges that moment.
+  const viewer: GithubViewer | null =
+    state === "connected" ? gh.viewer : state === "checking" && note ? { login: note.login, name: note.name, avatarUrl: note.avatarUrl } : null;
 
-  let status: ReactNode;
-  if (state === "connected" && gh.viewer) {
-    status = (
+  if (viewer) {
+    return (
+      <div className={s.stackGap}>
+        <Connected viewer={viewer} note={note} replacing={replacing} onReplace={() => setReplacing(true)} />
+        {replacing ? (
+          <Card className={s.connectCard}>
+            <ConnectGitHub
+              onConnected={(info) => {
+                setReplacing(false);
+                announce(info);
+              }}
+              onCancel={() => setReplacing(false)}
+            />
+          </Card>
+        ) : (
+          <p className={s.quiet}>The token stays in this browser and goes only to GitHub.</p>
+        )}
+      </div>
+    );
+  }
+
+  if (state === "checking") {
+    return (
+      <Card padded={false}>
+        <Row lead={<Spinner label="Checking your GitHub token" />} title="Checking your token" sub="Asking GitHub whose token this is." />
+      </Card>
+    );
+  }
+
+  return (
+    <div className={s.stackGap}>
+      {state === "demo" ? (
+        <Notice tone="info" title="You're seeing demo GitHub data" />
+      ) : state === "expired" ? (
+        <Notice tone="needs" title="Your GitHub token stopped working">
+          It has probably expired or been revoked. Create a new one and paste it below.
+        </Notice>
+      ) : state === "rejected" ? (
+        <Notice tone="needs" title="Couldn't use your GitHub token">
+          {tokenErrorText(gh.tokenError ?? "")}
+        </Notice>
+      ) : null}
+      <Card className={s.connectCard}>
+        <ConnectGitHub createLabel={state === "expired" ? "Create a new token on GitHub" : undefined} onConnected={announce} />
+      </Card>
+    </div>
+  );
+}
+
+function announce(info: TokenInfo) {
+  showToast({ id: "github-connected", message: `Connected to GitHub as @${info.login}.`, timeout: 4000 });
+}
+
+function Connected({
+  viewer,
+  note,
+  replacing,
+  onReplace,
+}: {
+  viewer: GithubViewer;
+  note: TokenInfo | null;
+  replacing: boolean;
+  onReplace: () => void;
+}) {
+  const { clearToken, saveToken } = useGitHub();
+  const disconnect = () => {
+    const token = getGithubToken();
+    const kept = getTokenInfo();
+    clearToken();
+    setTokenInfo(null);
+    const undo = token
+      ? {
+          label: "Undo",
+          onPress: () => {
+            setTokenInfo(kept);
+            saveToken(token);
+            showToast({ id: "github-disconnected", message: `Connected to GitHub as @${viewer.login} again.`, timeout: 3000 });
+          },
+        }
+      : undefined;
+    showToast({ id: "github-disconnected", message: "GitHub disconnected. The token is gone from this browser.", timeout: 8000, action: undo });
+  };
+
+  return (
+    <Card padded={false}>
       <Row
         stack
-        lead={ghTile}
-        title={<>@{gh.viewer.login} <StatusPill status="done">Connected</StatusPill></>}
-        sub={gh.viewer.name !== gh.viewer.login ? gh.viewer.name : "Issues and pull requests load with your token."}
+        lead={<Avatar info={viewer} size={44} />}
+        title={
+          <>
+            {viewer.name}
+            <StatusPill status="done">Connected</StatusPill>
+          </>
+        }
+        sub={note && note.kind !== "unknown" ? `@${viewer.login} · ${kindLabel(note.kind)}` : `@${viewer.login}`}
         end={
           replacing ? null : (
             <>
-              <Button onPress={() => setReplacing(true)}>
-                Replace
+              <Button onPress={onReplace}>Replace token</Button>
+              <Button variant="ghost" danger onPress={disconnect}>
+                Disconnect
               </Button>
-              {clear}
             </>
           )
         }
       />
-    );
-  } else if (state === "checking") {
-    status = (
-      <Row
-        stack
-        lead={ghTile}
-        title={<>Checking your token <Spinner label="Checking your token" /></>}
-        sub="Asking GitHub who this token belongs to."
-        end={clear}
-      />
-    );
-  } else if (state === "rejected") {
-    status = (
-      <Row
-        stack
-        lead={ghTile}
-        title={<>Your token didn't work <StatusPill status="failed">Rejected</StatusPill></>}
-        sub={tokenErrorText(gh.tokenError ?? "")}
-        end={clear}
-      />
-    );
-  } else if (state === "demo") {
-    status = (
-      <Row
-        lead={ghTile}
-        title={<>Demo identity <StatusPill status="plain">Demo</StatusPill></>}
-        sub={`You're seeing a demo account${gh.viewer ? ` (@${gh.viewer.login})` : ""}. Add your token to load real GitHub data.`}
-      />
-    );
-  } else {
-    status = <Row lead={ghTile} title="No token" sub="Add a token to see your issues and pull requests here." />;
-  }
-
-  return (
-    <SettingsSection
-      title="GitHub"
-      description="Your token stays in this browser and goes straight to GitHub, never to Strandly's server."
-    >
-      {status}
-      {showForm ? (
-        <TokenForm
-          onSaved={() => setReplacing(false)}
-          onCancel={state === "connected" ? () => setReplacing(false) : undefined}
-        />
+      {note ? (
+        <Block>
+          <div>
+            <div className={s.rowTitle}>What it can do</div>
+            <p className={s.rowSub}>{abilityText(note)}</p>
+          </div>
+        </Block>
       ) : null}
-      <Permissions />
-    </SettingsSection>
-  );
-}
-
-function TokenForm({ onSaved, onCancel }: { onSaved: () => void; onCancel?: () => void }) {
-  const { saveToken } = useGitHub();
-  const [draft, setDraft] = useState("");
-  const onSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    const token = draft.trim();
-    if (!token) return;
-    saveToken(token);
-    setDraft("");
-    onSaved();
-  };
-  return (
-    <Block>
-      <form className={`${s.inline} ${s.endAligned}`} onSubmit={onSubmit}>
-        <TextField
-          label="Personal access token"
-          type="password"
-          name="github-token"
-          placeholder="github_pat_… or ghp_…"
-          value={draft}
-          onChange={setDraft}
-          autoFocus={Boolean(onCancel)}
-          className={s.grow}
-        />
-        <Button type="submit" variant="primary" isDisabled={!draft.trim()}>
-          Save token
-        </Button>
-        {onCancel ? (
-          <Button variant="ghost" onPress={onCancel}>
-            Cancel
-          </Button>
-        ) : null}
-      </form>
-    </Block>
-  );
-}
-
-/** The token's recommended permissions, folded away until asked for. */
-function Permissions() {
-  return (
-    <Disclosure className={`${s.block} ${s.disclosure}`}>
-      <Heading level={3} className={s.disclosureHead}>
-        <AriaButton slot="trigger" className={s.disclosureButton}>
-          <IconChevronRight size={16} stroke={2} className={s.chevron} aria-hidden />
-          Which permissions to give the token
-        </AriaButton>
-      </Heading>
-      <DisclosurePanel>
-        <div className={s.panel}>
-          <p>
-            Create a{" "}
-            <a href={NEW_TOKEN_URL} target="_blank" rel="noreferrer">
-              fine-grained token
-            </a>{" "}
-            for one owner and only the repositories you need. A fine-grained token can't span several owners, so match it to
-            the organizations under Scope. Give it the narrowest permissions that let you review and triage:
-          </p>
-          <ul>
-            <li>
-              <b>Pull requests:</b> read and write, for diffs, reviews and your comments
-            </li>
-            <li>
-              <b>Issues:</b> read and write, for triage, comments, closing and reopening
-            </li>
-            <li>
-              <b>Metadata:</b> read, for search
-            </li>
-            <li>
-              <b>Organization members:</b> read, for the maintainers team (optional)
-            </li>
-          </ul>
-          <p>Any script on this site could read the token, so keep its permissions narrow and clear it on shared computers.</p>
-        </div>
-      </DisclosurePanel>
-    </Disclosure>
+    </Card>
   );
 }

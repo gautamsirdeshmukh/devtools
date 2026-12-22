@@ -4,11 +4,11 @@ import { Button as AriaButton, Input, Tag, TagGroup, TagList, TextField as AriaT
 import { IconRefresh, IconX } from "@tabler/icons-react";
 import { DEFAULT_SCOPE, getScope, resetScope, setScope, subscribeScope } from "../../lib/scope";
 import { Button, TextField } from "../../ui";
-import { SavedNote, SettingsSection, useSavedFlash } from "./parts";
+import { Group, SavedNote, useSavedFlash } from "./parts";
 import { addOrgs } from "./settings";
 import s from "./settings.module.css";
 
-export function ScopeSection() {
+export function ScopeGroup() {
   const scope = useSyncExternalStore(subscribeScope, getScope, getScope);
   const [orgs, setOrgs] = useState<readonly string[]>(scope.orgs);
   const [mOrg, setMOrg] = useState(scope.maintainersOrg);
@@ -31,10 +31,7 @@ export function ScopeSection() {
   };
 
   return (
-    <SettingsSection
-      title="Scope"
-      description="The GitHub organizations to search, and the team whose members count as maintainers."
-    >
+    <Group title="Organizations and team" hint="Where pull requests and issues come from, and the team whose members count as maintainers.">
       <form className={s.block} onSubmit={onSubmit}>
         <OrgsField value={orgs} onChange={setOrgs} />
         <div className={s.pair}>
@@ -55,7 +52,7 @@ export function ScopeSection() {
           </Button>
         </div>
       </form>
-    </SettingsSection>
+    </Group>
   );
 }
 

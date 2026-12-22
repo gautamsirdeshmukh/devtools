@@ -50,7 +50,7 @@ export function App() {
         <Route path={`${ROUTES.pulls}/:owner/:repo/:number`} element={<PullPage />} />
         <Route path={ROUTES.schedules} element={<ScrollPage><SchedulesPage /></ScrollPage>} />
         <Route path={`${ROUTES.schedules}/:id`} element={<ScrollPage><SchedulePage /></ScrollPage>} />
-        <Route path={ROUTES.settings} element={<SettingsPage />} />
+        <Route path={`${ROUTES.settings}/*`} element={<SettingsPage />} />
         {/* Older bookmarks. */}
         <Route path="/today" element={<Navigate to={ROUTES.overview} replace />} />
         <Route path="/strandly" element={<Navigate to={ROUTES.chats} replace />} />

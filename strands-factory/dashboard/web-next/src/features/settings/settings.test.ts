@@ -1,72 +1,50 @@
 import { describe, expect, it } from "vitest";
-import { addOrgs, initial, tokenErrorText, tokenState } from "./settings";
+import type { GithubViewer } from "../../github/types";
+import { sectionFromPath, settingsPath } from "./sections";
+import { addOrgs, tokenErrorText, tokenState, type TokenState } from "./settings";
 
-const base = { isMock: false, hasToken: true, viewer: null, validating: false, tokenError: null };
+type Gh = Parameters<typeof tokenState>[0];
+const base: Gh = { isMock: false, hasToken: true, viewer: null, validating: false, tokenError: null };
+const octo: GithubViewer = { login: "octocat", name: "Octo" };
 
-describe("tokenState", () => {
-  it("is the demo identity on mock data without a token", () => {
-    expect(tokenState({ ...base, isMock: true, viewer: { login: "demo", name: "Demo" } })).toBe("demo");
+describe("settings", () => {
+  it("derives the token state from the GitHub context", () => {
+    const cases: [Partial<Gh>, TokenState][] = [
+      [{ isMock: true, viewer: octo }, "demo"],
+      [{ hasToken: false }, "none"],
+      [{ validating: true }, "checking"],
+      [{}, "checking"],
+      [{ tokenError: 'GitHub GraphQL 401: {"message":"Bad credentials"}' }, "expired"],
+      [{ tokenError: "TypeError: Failed to fetch" }, "rejected"],
+      [{ viewer: octo }, "connected"],
+    ];
+    for (const [patch, want] of cases) expect(tokenState({ ...base, ...patch })).toBe(want);
   });
 
-  it("is none on live data without a token", () => {
-    expect(tokenState({ ...base, hasToken: false })).toBe("none");
+  it("adds typed organizations once each, keeping the list when nothing is new", () => {
+    const current = ["Example-Org"];
+    const cases: [readonly string[], string, readonly string[]][] = [
+      [[], " a-org, b-org  c-org\n", ["a-org", "b-org", "c-org"]],
+      [current, "example-org, other", ["Example-Org", "other"]],
+      [[], "x, X", ["x"]],
+    ];
+    for (const [list, raw, want] of cases) expect(addOrgs(list, raw)).toEqual(want);
+    expect(addOrgs(current, "  ,EXAMPLE-org ")).toBe(current);
   });
 
-  it("is checking while a saved token is validated, or before its viewer arrives", () => {
-    expect(tokenState({ ...base, validating: true })).toBe("checking");
-    expect(tokenState(base)).toBe("checking");
-  });
-
-  it("is rejected when validation failed", () => {
-    expect(tokenState({ ...base, tokenError: "Bad credentials" })).toBe("rejected");
-  });
-
-  it("is connected once the viewer resolves", () => {
-    expect(tokenState({ ...base, viewer: { login: "octocat", name: "Octo" } })).toBe("connected");
-  });
-});
-
-describe("addOrgs", () => {
-  it("splits on commas and whitespace and trims", () => {
-    expect(addOrgs([], " a-org, b-org  c-org\n")).toEqual(["a-org", "b-org", "c-org"]);
-  });
-
-  it("skips organizations already listed, ignoring case", () => {
-    expect(addOrgs(["Example-Org"], "example-org, other")).toEqual(["Example-Org", "other"]);
-    expect(addOrgs([], "x, X")).toEqual(["x"]);
-  });
-
-  it("returns the same list when nothing is new", () => {
-    const current = ["a"];
-    expect(addOrgs(current, "  ,A ")).toBe(current);
-    expect(addOrgs(current, "")).toBe(current);
-  });
-});
-
-describe("initial", () => {
-  it("takes the first letter or digit, uppercased", () => {
-    expect(initial("sam@example.com")).toBe("S");
-    expect(initial("  _9lives")).toBe("9");
-    expect(initial("élodie")).toBe("É");
-  });
-
-  it("falls back to a question mark", () => {
-    expect(initial("")).toBe("?");
-    expect(initial("@-")).toBe("?");
-  });
-});
-
-describe("tokenErrorText", () => {
-  it("explains a refused or unreachable token in words", () => {
-    expect(tokenErrorText('GitHub GraphQL 401: {"message":"Bad credentials"}')).toMatch(/didn't accept/);
-    expect(tokenErrorText("GitHub GraphQL 403: forbidden")).toMatch(/refused/);
+  it("explains a saved token GitHub refused in words", () => {
+    expect(tokenErrorText("GitHub GraphQL 403: API rate limit exceeded")).toMatch(/limiting requests/);
+    expect(tokenErrorText("GitHub GraphQL 403: forbidden")).toMatch(/approval/);
     expect(tokenErrorText("TypeError: Failed to fetch")).toMatch(/Couldn't reach GitHub/);
+    expect(tokenErrorText("GitHub GraphQL: Something odd.")).toBe("GitHub said: GitHub GraphQL: Something odd.");
   });
 
-  it("keeps any other message, ending it once", () => {
-    expect(tokenErrorText("GitHub GraphQL: Something odd.")).toBe(
-      "GitHub GraphQL: Something odd. Check the value and its permissions, then save it again.",
-    );
-    expect(tokenErrorText("  ")).toBe("Check the value and its permissions, then save it again.");
+  it("routes /settings/<section> to its panel and anything else back to /settings", () => {
+    expect(sectionFromPath(undefined)).toBe("index");
+    expect(sectionFromPath("appearance")).toBe("appearance");
+    expect(sectionFromPath("GitHub/")).toBe("github");
+    expect(sectionFromPath("themes")).toBeNull();
+    expect(sectionFromPath("github/extra")).toBeNull();
+    expect(settingsPath("advanced")).toBe("/settings/advanced");
   });
 });

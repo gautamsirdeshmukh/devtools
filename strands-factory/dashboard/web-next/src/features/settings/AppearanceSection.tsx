@@ -1,10 +1,10 @@
 /**
  * Appearance: light, dark or the system's; the color theme, as small previews in the current
- * mode; the accent; interface and code fonts; chat and code text sizes; a live preview; and
- * installing the portal as an app. Every choice is this browser's and applies at once.
+ * mode; the accent; interface and code fonts; chat and code text sizes; and a live preview. Every
+ * choice is this browser's and applies at once.
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { IconCheck, IconChevronDown, IconDownload, IconList } from "@tabler/icons-react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { IconCheck, IconChevronDown, IconList } from "@tabler/icons-react";
 import {
   Button as AriaButton,
   ListBox,
@@ -15,8 +15,7 @@ import {
   ToggleButtonGroup,
 } from "react-aria-components";
 import { setColorScheme, setLook, useColorScheme, useLook, type ColorScheme, type Look } from "../../lib/colorScheme";
-import { useInstallPrompt } from "../../lib/useInstallPrompt";
-import { Button, Card, Frog, Segmented, Sheet, StatusPill, TextField } from "../../ui";
+import { Button, Frog, Segmented, Sheet, StatusPill, TextField } from "../../ui";
 import {
   FONT_OPTIONS,
   SYSTEM_MONO,
@@ -33,7 +32,7 @@ import {
 import { FAMILIES, THEMES, adjustsAccent, ownAccent, themeTokens, type Theme } from "../../ui/palettes";
 import { Stepper } from "../../ui/Stepper";
 import { SIZE_RANGES, STANDARD_SIZES, chatIsStandard, codeIsStandard, multiple, px, type TextSizes } from "../../ui/textSizes";
-import { Row } from "./parts";
+import { Group, Row } from "./parts";
 import a from "./appearance.module.css";
 import s from "./settings.module.css";
 
@@ -44,19 +43,13 @@ const MODES: readonly { value: ColorScheme; label: string }[] = [
 ];
 
 export function AppearanceSection() {
-  const id = useId();
   const look = useLook();
   const { colorScheme } = useColorScheme();
   const sizes = look.sizes;
   const setSizes = (patch: Partial<TextSizes>) => setLook({ sizes: { ...sizes, ...patch } }, { fade: false });
 
   return (
-    <section className={s.section} aria-labelledby={id}>
-      <div className={s.sectionHead}>
-        <h2 id={id}>Appearance</h2>
-        <p>How Strandly looks on this device.</p>
-      </div>
-
+    <>
       <Group title="Look">
         <Row
           stack
@@ -110,23 +103,7 @@ export function AppearanceSection() {
       <Group title="Preview">
         <Preview />
       </Group>
-
-      <InstallGroup />
-    </section>
-  );
-}
-
-/** A titled group: a small heading (with an optional action at its right) over a card of rows. */
-function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
-  const id = useId();
-  return (
-    <section className={a.group} aria-labelledby={id}>
-      <div className={a.groupHead}>
-        <h3 id={id}>{title}</h3>
-        {action}
-      </div>
-      <Card padded={false}>{children}</Card>
-    </section>
+    </>
   );
 }
 
@@ -490,30 +467,5 @@ function Preview() {
         <StatusPill status="failed">Failed</StatusPill>
       </div>
     </figure>
-  );
-}
-
-// App
-
-function InstallGroup() {
-  const { canInstall, install, installed: isApp } = useInstallPrompt();
-  if (!isApp && !canInstall) return null;
-  return (
-    <Group title="App">
-      {isApp ? (
-        <Row title={<>App <StatusPill status="done">Installed</StatusPill></>} sub="Strandly is running as an app on this device." />
-      ) : (
-        <Row
-          stack
-          title="Install app"
-          sub="Open Strandly from your dock or home screen. On Android, GitHub links you share open in it."
-          end={
-            <Button icon={<IconDownload size={16} stroke={1.8} aria-hidden />} onPress={install} className={a.installButton}>
-              Install
-            </Button>
-          }
-        />
-      )}
-    </Group>
   );
 }

@@ -1,18 +1,21 @@
-/** Layout pieces shared by the Settings sections: a titled card, its rows and a "Saved" note. */
+/** Layout pieces the Settings panels share: a titled group, its rows, a notice and a "Saved" note. */
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { IconCheck } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconInfoCircle } from "@tabler/icons-react";
 import { Card } from "../../ui";
 import s from "./settings.module.css";
 
-/** A short title and one-line description above a card of rows. */
-export function SettingsSection({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+/** A small heading (with an optional action at its right, and one line under it) over a card of rows. */
+export function Group({ title, hint, action, children }: { title?: string; hint?: string; action?: ReactNode; children: ReactNode }) {
   const id = useId();
   return (
-    <section className={s.section} aria-labelledby={id}>
-      <div className={s.sectionHead}>
-        <h2 id={id}>{title}</h2>
-        <p>{description}</p>
-      </div>
+    <section className={s.group} aria-labelledby={title ? id : undefined}>
+      {title ? (
+        <div className={s.groupHead}>
+          <h3 id={id}>{title}</h3>
+          {action}
+        </div>
+      ) : null}
+      {hint ? <p className={s.groupHint}>{hint}</p> : null}
       <Card padded={false}>{children}</Card>
     </section>
   );
@@ -48,8 +51,22 @@ export function Row({
 }
 
 /** A card section that holds a form or other full-width content. */
-export function Block({ children }: { children: ReactNode }) {
-  return <div className={s.block}>{children}</div>;
+export function Block({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={`${s.block} ${className ?? ""}`}>{children}</div>;
+}
+
+/** A line above a panel's cards: something to know (`info`) or to fix (`needs`). */
+export function Notice({ tone, title, children }: { tone: "info" | "needs"; title: string; children?: ReactNode }) {
+  const Icon = tone === "needs" ? IconAlertTriangle : IconInfoCircle;
+  return (
+    <div className={`${s.notice} ${tone === "needs" ? s.noticeNeeds : ""}`} role={tone === "needs" ? "alert" : undefined}>
+      <Icon size={17} stroke={1.8} aria-hidden />
+      <div>
+        <b>{title}</b>
+        {children ? <p>{children}</p> : null}
+      </div>
+    </div>
+  );
 }
 
 /** True for a moment after `flash()`; reading it shows a "Saved" note. */
