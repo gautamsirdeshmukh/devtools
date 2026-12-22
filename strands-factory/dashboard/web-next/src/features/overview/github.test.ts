@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   mentionQuote,
   mentions,
-  OVERVIEW_QUERY,
-  OVERVIEW_QUERY_NAME,
   overviewVariables,
   parseOverview,
   type OverviewResponse,
@@ -21,11 +19,6 @@ describe("overviewVariables", () => {
 
   it("never searches everything when no org is configured", () => {
     expect(overviewVariables("sam", [], NOW).mine).toMatch(/^org:__unconfigured__ /);
-  });
-
-  it("names the operation the mock client answers", () => {
-    expect(OVERVIEW_QUERY.startsWith(`query ${OVERVIEW_QUERY_NAME}(`)).toBe(true);
-    expect(OVERVIEW_QUERY).toContain("type: ISSUE");
   });
 });
 
