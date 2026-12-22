@@ -18,6 +18,15 @@ export const MOCK_UNAVAILABLE = "Not available in demo mode — add a GitHub tok
 export interface GithubViewer {
   login: string;
   name: string;
+  /** The account's avatar image, when GitHub returned one. */
+  avatarUrl?: string;
+}
+
+/** What checking a token found: whose it is and, for a classic or OAuth token, its scopes. */
+export interface TokenCheck {
+  viewer: GithubViewer;
+  /** The `X-OAuth-Scopes` list, or null when GitHub sent none (a fine-grained token). */
+  scopes: string[] | null;
 }
 
 export interface GitHubClient {

@@ -1,10 +1,14 @@
 /** Pure helpers for the Settings screen. */
 import type { GithubViewer } from "../../github/types";
 
-/** What the GitHub card says about the browser's token. */
-export type TokenState = "demo" | "none" | "checking" | "connected" | "rejected";
+/** What the GitHub panel says about the browser's token. */
+export type TokenState = "demo" | "none" | "checking" | "connected" | "expired" | "rejected";
 
-/** The token state from the GitHub context: demo identity, no token, or a saved token's check. */
+/**
+ * The token state from the GitHub context: demo identity, no token, or a saved token's check. A
+ * pasted token is checked before it is saved, so a saved one GitHub no longer accepts (401) has
+ * expired or been revoked; any other failure is "rejected".
+ */
 export function tokenState(gh: {
   isMock: boolean;
   hasToken: boolean;
@@ -15,7 +19,7 @@ export function tokenState(gh: {
   if (gh.isMock) return "demo";
   if (!gh.hasToken) return "none";
   if (gh.validating) return "checking";
-  if (gh.tokenError) return "rejected";
+  if (gh.tokenError) return /\b401\b|bad credentials/i.test(gh.tokenError) ? "expired" : "rejected";
   return gh.viewer ? "connected" : "checking";
 }
 
@@ -35,23 +39,11 @@ export function addOrgs(current: readonly string[], raw: string): readonly strin
   return added.length ? [...current, ...added] : current;
 }
 
-/** The letter shown in an avatar: the first letter or digit of a name or address, else "?". */
-export function initial(text: string): string {
-  const m = /[\p{L}\p{N}]/u.exec(text);
-  return m ? m[0].toUpperCase() : "?";
-}
-
-/** A sentence for a token GitHub refused, from the client's error message. */
+/** A sentence for a saved token GitHub refused for a reason other than expiry. */
 export function tokenErrorText(message: string): string {
-  if (/\b401\b|bad credentials/i.test(message)) {
-    return "GitHub didn't accept it. It may be mistyped, expired or revoked.";
-  }
-  if (/\b403\b/.test(message)) {
-    return "GitHub refused it. It may lack a permission, or have hit a rate limit.";
-  }
-  if (/failed to fetch|networkerror|load failed/i.test(message)) {
-    return "Couldn't reach GitHub. Check your connection, then save it again.";
-  }
+  if (/rate limit/i.test(message)) return "GitHub is limiting requests right now. Reload in a minute.";
+  if (/\b403\b/.test(message)) return "GitHub refused it. It may lack a permission, or still need an organization owner's approval.";
+  if (/failed to fetch|networkerror|load failed/i.test(message)) return "Couldn't reach GitHub to check it. Check your connection, then reload.";
   const text = message.trim().replace(/[.\s]+$/, "");
-  return text ? `${text}. Check the value and its permissions, then save it again.` : "Check the value and its permissions, then save it again.";
+  return text ? `GitHub said: ${text}.` : "GitHub couldn't check it.";
 }

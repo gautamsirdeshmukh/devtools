@@ -11,7 +11,7 @@
  * switching tabs doesn't refetch; `opts.fresh` bypasses it and every write clears it.
  */
 import { graphqlKey, isCacheableGraphql, ReadCache, restKey } from "./readCache";
-import type { GitHubClient, GithubViewer, ReadOptions } from "./types";
+import type { GitHubClient, GithubViewer, ReadOptions, TokenCheck } from "./types";
 
 const GITHUB_API = "https://api.github.com";
 
@@ -59,6 +59,10 @@ export class LiveGitHubClient implements GitHubClient {
   }
 
   private async graphqlRaw<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+    return (await this.graphqlResponse<T>(query, variables)).data;
+  }
+
+  private async graphqlResponse<T>(query: string, variables: Record<string, unknown>): Promise<{ data: T; headers: Headers }> {
     const r = await fetch(`${GITHUB_API}/graphql`, {
       method: "POST",
       headers: this.headers({ "content-type": "application/json" }),
@@ -69,7 +73,7 @@ export class LiveGitHubClient implements GitHubClient {
     }
     const j = (await r.json()) as { data?: T; errors?: { message: string }[] };
     if (j.errors?.length) throw new Error(`GitHub GraphQL: ${j.errors.map((e) => e.message).join("; ")}`);
-    return j.data as T;
+    return { data: j.data as T, headers: r.headers };
   }
 
   /** Generic REST call (see {@link GitHubClient.rest}): JSON body in/out, `undefined` on 204. */
@@ -126,11 +130,21 @@ export class LiveGitHubClient implements GitHubClient {
 
   /** Token validation — once per client and live by design, so it skips the read cache. */
   async viewer(): Promise<GithubViewer> {
-    const d = await this.graphqlRaw<{ viewer: { login: string; name: string | null } }>(
-      `query { viewer { login name } }`,
+    return (await this.check()).viewer;
+  }
+
+  /** {@link viewer} plus the token's scopes, which GitHub reports only for classic and OAuth tokens. */
+  async check(): Promise<TokenCheck> {
+    const { data, headers } = await this.graphqlResponse<{ viewer: { login: string; name: string | null; avatarUrl: string | null } }>(
+      `query { viewer { login name avatarUrl(size: 96) } }`,
       {},
     );
-    return { login: d.viewer.login, name: d.viewer.name || d.viewer.login };
+    const v = data.viewer;
+    const raw = headers.get("x-oauth-scopes");
+    return {
+      viewer: { login: v.login, name: v.name || v.login, ...(v.avatarUrl ? { avatarUrl: v.avatarUrl } : {}) },
+      scopes: raw === null ? null : raw.split(",").map((scope) => scope.trim()).filter(Boolean),
+    };
   }
 
   async assign(repo: string, number: number, assignees: string[]): Promise<void> {

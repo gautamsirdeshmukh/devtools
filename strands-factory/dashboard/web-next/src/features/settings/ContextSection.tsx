@@ -2,7 +2,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { getUserContext, setUserContext, subscribeUserContext, USER_CONTEXT_MAX_CHARS } from "../../lib/userContext";
 import { Button, TextField } from "../../ui";
-import { Block, SavedNote, SettingsSection, useSavedFlash } from "./parts";
+import { Block, Group, SavedNote, useSavedFlash } from "./parts";
 import s from "./settings.module.css";
 
 export function ContextSection() {
@@ -13,13 +13,11 @@ export function ContextSection() {
   const dirty = draft.trim() !== saved;
 
   return (
-    <SettingsSection
-      title="Strandly context"
-      description="Sent with every message you send Strandly, as background about you rather than an instruction."
-    >
+    <Group>
       <Block>
         <TextField
           multiline
+          rows={6}
           aria-label="What Strandly should know about you"
           placeholder="For example: I maintain the Python SDK's model providers. I like short answers with links. My timezone is CET."
           value={draft}
@@ -47,6 +45,6 @@ export function ContextSection() {
           </Button>
         </div>
       </Block>
-    </SettingsSection>
+    </Group>
   );
 }
