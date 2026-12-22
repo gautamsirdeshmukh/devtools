@@ -1111,22 +1111,44 @@ export class MockApi implements PortalApi {
   async listScheduleRuns(id: string, opts: { days?: number; limit?: number } = {}): Promise<ScheduleRuns> {
     await delay(120);
     const job = this.schedules.find((j) => j.id === id);
-    const session = job?.last_run ? mockConversations().find((s) => s.session_id === job.last_run?.session_id) : undefined;
-    const runs = job?.last_run
-      ? [
-          {
-            task_id: `mock-${id}-1`,
-            session_id: job.last_run.session_id,
-            status: session?.last_status ?? (job.last_run.status === "busy" ? "cancelled" : "completed"),
-            ...(session?.error ? { error: session.error } : {}),
-            started_at: job.last_run.time,
-            ended_at: new Date(Date.parse(job.last_run.time) + 4 * 60_000).toISOString(),
-            duration_ms: 240_000,
-            trigger_source: `scheduled:${id}${job.last_run.trigger === "manual" ? ":manual" : ""}`,
-          },
-        ]
-      : [];
-    return { runs: runs.slice(0, opts.limit ?? 50), days: opts.days ?? 30, scanned: runs.length, complete: true };
+    const days = opts.days ?? 30;
+    if (!job?.last_run) return { runs: [], days, scanned: 0, complete: true };
+    // A canned history per job, newest first (o done, x failed, s skipped, c stopped), one run per
+    // cadence step back from the last launch; a launch the job skipped (busy) has no ledger row.
+    const HISTORY: Record<string, string> = {
+      "daily-parity-sync": "oosxoooooosooo",
+      "weekly-test-simplify": "osoooossooosoo",
+      "weekly-dependency-report": "xooooooooooooo",
+    };
+    const ERRORS = ["GitHub API returned 502", "The sandbox timed out after 15 minutes", "Bedrock throttled the request 5 times"];
+    const p = presetFor(job.expression);
+    const step = p.preset === "weekly" ? 7 * 86_400_000 : p.preset === "hours" ? Number(p.everyHours) * 3_600_000 : 86_400_000;
+    const launch = job.last_run;
+    const anchor = Date.parse(launch.time) - (launch.status === "busy" ? step : 0);
+    const session = mockConversations().find((s) => s.session_id === launch.session_id);
+    const pattern = HISTORY[id] ?? "o";
+    const runs: ScheduleRuns["runs"] = [...pattern].map((c, i) => {
+      const start = anchor - i * step;
+      const sessionId =
+        i === 0 && launch.status !== "busy" ? launch.session_id : `sched-${id}-${new Date(start).toISOString().slice(0, 10).replace(/-/g, "")}`;
+      const latest = i === 0 && launch.status !== "busy";
+      const status = latest && session?.last_status ? session.last_status : { o: "completed", x: "failed", s: "rejected", c: "cancelled" }[c] ?? "completed";
+      const duration = status === "rejected" ? 0 : (3 + ((i * 7) % 5)) * 60_000 + ((i * 13) % 50) * 1000;
+      const error = status === "failed" ? (latest && session?.error ? session.error : ERRORS[i % ERRORS.length]) : undefined;
+      return {
+        task_id: `mock-${id}-${i + 1}`,
+        session_id: sessionId,
+        status,
+        started_at: new Date(start).toISOString(),
+        ...(status === "running" ? {} : { ended_at: new Date(start + duration).toISOString(), duration_ms: duration }),
+        trigger_source: `scheduled:${id}${latest && launch.trigger === "manual" ? ":manual" : ""}`,
+        ...(error ? { error } : {}),
+      };
+    });
+    const since = Date.now() - days * 86_400_000;
+    const inWindow = runs.filter((r) => Date.parse(r.started_at) >= since);
+    const limit = opts.limit ?? 50;
+    return { runs: inWindow.slice(0, limit), days, scanned: inWindow.length, complete: inWindow.length <= limit };
   }
 }
 
