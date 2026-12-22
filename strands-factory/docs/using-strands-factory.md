@@ -82,6 +82,14 @@ A chat turn can run for many minutes. The portal launches it detached and polls 
 
 The model chip in the message box chooses the model and effort for your next turns. Leave the model empty, or pick **Default**, to run the deployment's model, or type any [harness model string](architecture.md#models); the suggestions are examples, not a list. Leave **Effort** on **Default** for the model's default. When the harness cannot build your choice, the chat shows its reason and no turn starts. The browser remembers your choice. You can switch models between turns of one session: the next turn replays the conversation to the new model, which starts with a cold prompt cache. Each run records its model and effort, and the chip's panel shows the newest run's model.
 
+### Follow a task's artifact
+
+For multi-step work, or work that produces something (a port, a fix with a pull request, an investigation, a report), the agent keeps a live status page for the task with its `update_artifact` tool. Quick questions stay chat-only; the agent decides. When a chat has an artifact, the page shows it as the main surface with the conversation in a panel beside it, which you can hide. On a phone the artifact fills the screen and **Chat** opens the conversation as a sheet. Chats without an artifact look as before.
+
+Each update stores a new version. **Artifact · v12** opens the list of versions; an older one opens with **Back to latest**. The page refreshes about every 10 seconds while a run is going, and the transcript shows each update as **Updated the artifact**. The agent may offer up to four buttons with the newest version, such as **Retry with more disk**. A button only sends its message to this chat as you, and never interrupts a running turn.
+
+An artifact is static HTML, CSS and inline SVG. The portal removes scripts, event handlers, forms, frames and link targets before it shows the page, and shows it in a sandboxed frame whose content security policy blocks every request except inline styles and `data:` images, so links inside open nothing. The page follows the portal's light or dark look and theme. Versions live with the session in the session store, under `session/<session id>/artifact/` ([dashboard API](../dashboard/README.md#api)).
+
 ### Choose a personality
 
 The personality picker at the top of a chat sets the voice of the agent's replies to you, from your next turn on. Overview and **New chat** offer the same choice for a new chat. The chat marks each switch, and this browser keeps your choice for that conversation.
