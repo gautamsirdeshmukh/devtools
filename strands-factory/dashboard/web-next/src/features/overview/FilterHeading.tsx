@@ -50,6 +50,7 @@ export function FilterHeading({
               <Count n={counts[f]} />
             </span>
           ),
+          textValue: filterLabel(f),
           selected: f === value,
         }))}
         trigger={

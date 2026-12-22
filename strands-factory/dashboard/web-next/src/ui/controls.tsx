@@ -328,6 +328,8 @@ export interface MenuAction {
   icon?: ReactNode;
   /** Shows a check (the current choice). */
   selected?: boolean;
+  /** What type-to-select matches, when `label` isn't plain text. */
+  textValue?: string;
   danger?: boolean;
   isDisabled?: boolean;
 }
@@ -361,7 +363,7 @@ export function Menu({
                 key={it.id}
                 id={it.id}
                 isDisabled={it.isDisabled}
-                textValue={typeof it.label === "string" ? it.label : it.id}
+                textValue={it.textValue ?? (typeof it.label === "string" ? it.label : it.id)}
                 className={`${classes.menuItem} ${it.danger ? classes.danger : ""}`}
               >
                 {it.icon ? <span className={classes.menuIcon}>{it.icon}</span> : null}
