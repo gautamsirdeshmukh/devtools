@@ -1,6 +1,6 @@
 # Strands Maintainer Portal (web-next)
 
-The maintainer's workspace with the Strandly agent: **Today · Strandly · Issues · PRs · Schedules · Settings**.
+The maintainer's workspace with the Strandly agent: **Today · Strandly · Issues · PRs · Schedules · Pipelines · Settings**.
 React 18 + Vite + TypeScript (strict) + Mantine v7, mobile-first, installable as a PWA.
 
 It is a standalone npm package under `dashboard/web-next/` (not wired into pytest / ruff / CDK
@@ -32,6 +32,7 @@ paths with `src/lib/links.ts` — never by hand.
 | **Issues** | `#/issues`, `#/issues/:owner/:repo/:number` | Open issues across the scoped orgs with filters (All / Involved / Assigned / Mine / Mentioned / Untriaged), text search, repo facets; detail with Markdown body, comments, assign / labels / close-reopen / comment, **Open in Strandly**, "Strandly's take" card. |
 | **PRs** | `#/pulls`, `#/pulls/:owner/:repo/:number` | Open PRs with filters (All / Mine / Review requested / Strandly / Involved / Mentioned), draft / decision / CI chips; detail with **Conversation · Files · Checks**, a mobile-friendly unified diff (own parser, syntax colors by file extension, wrap toggle, collapsible files, inline line comments), review drawer (Approve / Request changes / Comment), **Open in Strandly**. |
 | **Schedules** | `#/schedules`, `#/schedules/:id` | Strandly's scheduled jobs (`/api/schedules*`, see [dashboard/README.md](../README.md#scheduled-jobs)): each job's schedule in words, next run, last run (linked to its session), creator, sync state and an enabled switch; **New schedule** / edit with a live preview of the next 5 runs (once at a date + time, or daily / weekly / every N hours / raw `cron`/`rate`, in any timezone), skill, session mode and an optional Slack / GitHub notify target. The job page has run now, pause / resume, delete, past runs and the revision history with revert. |
+| **Pipelines** | `#/pipelines`, `#/pipelines/:runId` | The factory's pipeline runs (`/api/pipelines/*`, owner only: anyone else sees an "only the owner" state). The list is newest first with pipeline, subject, trigger, status and a **Needs your decision** button on a run that waits on you. The run page opens on `?packet=<seq>`, else the packet the run waits on, else the newest; it shows the packet's verdict and headline, the items that need you (one choice each), what Approve publishes in plain words, the details (changes, checks, findings by tier, issue drafts, the drafted review, diff link) and the run's event timeline. An awaiting packet has **Approve** (confirms the publish list), **Send back** (notes required) and **Discard** (confirmed); each sends the packet's `digest`. A decision that lost the race (409) shows the one that won; a run that stopped waiting (410) says so. Packet text is agent-written: one-liners render as plain text, longer fields through `Markdown`. |
 | **Settings** | `#/settings` | GitHub token, **Strandly context**, Scope (orgs, maintainers team), Appearance (dark / light / auto, install), Account (portal sign-in). |
 
 Older bookmarked routes (`/chat/:id`, `/sessions`, `/reviews`, `/triage`, …) redirect to these tabs
@@ -50,7 +51,7 @@ src/
     LabelPill.tsx             GitHub label pills (dot / filled)
     Section.tsx, StateBlock.tsx, Markdown.tsx
   features/
-    today/   strandly/   issues/   pulls/   schedules/   settings/     page + data.ts (pure, tested) + CSS module
+    today/   strandly/   issues/   pulls/   schedules/   pipelines/   settings/     page + data.ts (pure, tested) + CSS module
   github/   GitHubClient (viewer + generic graphql/rest seams + the human writes), token store, context
   api/      PortalApi (dashboard API: sessions, chat, work-product lookups, schedules) — live + mock
   lib/      links, scope, sessionId, userContext, format, labelColor, chat (stream protocol), …
@@ -136,6 +137,8 @@ an unbounded set; every list is a fixed page or a window of what was fetched.
 | PR diff syntax colors | — (`features/pulls/highlight.ts`, lowlight `common` grammars already bundled for Markdown) | each side highlighted as one document, then split per line; a side over **200 K chars** or any line over **2 000 chars** stays plain; computed once per patch (`useMemo`), only for expanded files |
 | Strandly sessions | `GET /api/sessions[?cursor=]` — 200 ledger rows (`SESSIONS_WINDOW`) grouped into sessions + `next_cursor`; a session split across pages is merged (`mergeSessionPages`) | renders **50** more each time the list's end scrolls into view (or "Show N more"); filters run on every loaded page; while they match fewer rows than the window, older pages load, at most **5** per step (`MAX_PAGES_PER_STEP`), then "Load older sessions" |
 | Strandly chat | `GET /api/sessions/{id}?limit=50` → newest 50 + `next_cursor` + `history_boundary` | "Load older messages" (button + near-top auto-load, throttled 800 ms, stops after an error) prepends the page before the cursor with the reader's scroll position anchored; pages dedup by server message id; 409 `cursor_expired` → "History changed — reload". Server clamp 1–200; no params = the full transcript |
+| Pipelines list | `GET /api/pipelines/runs?limit=20[&cursor=]` | "Load more" (cursor), pages merged by `run_id` |
+| Pipeline run | `GET /api/pipelines/runs/{id}` (events + packet summaries) + one `GET …/packets/{seq}` | the timeline shows the newest **50** events with "Show N earlier events" |
 | Strandly's take / review card | `GET /api/workproducts?session_id=…&limit=20` (newest-first; handler clamps to 100) | newest draft only |
 | Chat polling | `GET /api/chat?since=<seq>` deltas | never refetches the transcript |
 | Tool rows in chat | — | collapsed preview reads ≤ 2 KB → 96 chars; expanded detail clipped at 32 KB with a size note; rows are `React.memo` |

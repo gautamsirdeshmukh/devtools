@@ -88,14 +88,44 @@ def test_orchestrator_may_checkpoint_itself_and_invoke_only_its_two_runtimes(
     ]
 
 
-def test_orchestrator_writes_run_events_but_cannot_read_or_delete_them(template: Template) -> None:
-    dynamo_actions = {
-        action
-        for st in _orchestrator_statements(template).values()
-        for action in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])
-        if action.startswith("dynamodb:")
+def _dynamo_actions_by_table(t: Template) -> dict[str, set[str]]:
+    tables = {
+        logical: res["Properties"]["TableName"]
+        for logical, res in t.find_resources("AWS::DynamoDB::Table").items()
     }
-    assert dynamo_actions == {"dynamodb:PutItem"}
+    out: dict[str, set[str]] = {}
+    for st in _orchestrator_statements(t).values():
+        actions = st["Action"] if isinstance(st["Action"], list) else [st["Action"]]
+        resources = st["Resource"] if isinstance(st["Resource"], list) else [st["Resource"]]
+        for resource in resources:
+            logical = resource.get("Fn::GetAtt", [None])[0] if isinstance(resource, dict) else None
+            if logical in tables:
+                out.setdefault(tables[logical], set()).update(
+                    a for a in actions if a.startswith("dynamodb:")
+                )
+    return out
+
+
+def test_orchestrator_writes_run_events_and_packets_but_cannot_read_run_events(
+    template: Template,
+) -> None:
+    assert _dynamo_actions_by_table(template) == {
+        "example-agent-dev-pipeline-runs": {"dynamodb:PutItem"},
+        # A packet's conditional put, and the read that tells its own retried write apart.
+        "example-agent-dev-pipelines-control": {"dynamodb:PutItem", "dynamodb:GetItem"},
+    }
+
+
+def test_orchestrator_checkpoints_itself_by_its_real_function_arn(template: Template) -> None:
+    resources = _orchestrator_statements(template)["DurableExecution"]["Resource"]
+    rendered = [
+        "".join(p if isinstance(p, str) else "<partition>" for p in r["Fn::Join"][1])
+        for r in resources
+    ]
+    assert rendered == [
+        "arn:<partition>:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-orchestrator",
+        "arn:<partition>:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-orchestrator:*",
+    ]
 
 
 def test_desktop_jobs_go_to_a_dlq_after_three_receives(template: Template) -> None:

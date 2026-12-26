@@ -7,7 +7,7 @@
  * `strands-agents/harness-sdk`, plus `tools` / `samples` and the `strands-labs` org.
  */
 import type { WorkProduct } from "../types/workProduct";
-import type { Schedule, SessionSearchHit } from "./types";
+import type { Packet, PacketView, RunEvent, RunSummary, Schedule, SessionSearchHit } from "./types";
 
 function iso(minutesAgo: number): string {
   return new Date(Date.now() - minutesAgo * 60_000).toISOString();
@@ -381,4 +381,350 @@ export function mockSchedules(): Schedule[] {
       last_run: null,
     },
   ];
+}
+
+// --- Pipelines ---------------------------------------------------------------------------------------
+
+/** A run as the mock factory stores it: its summary, event log and full packets. */
+interface MockPipelineRun {
+  run: RunSummary;
+  events: RunEvent[];
+  packets: PacketView[];
+}
+
+const HARNESS = "strands-agents/harness-sdk";
+const TOOLS = "strands-agents/tools";
+
+/** A stable 64-hex stand-in for the factory's packet sha256. */
+function mockDigest(runId: string, seq: number): string {
+  let h = 0x811c9dc5;
+  for (const c of `${runId}/${seq}`) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0").repeat(8);
+}
+
+function packetView(packet: Packet, seq: number, minutesAgo: number, decided?: Pick<PacketView, "decision" | "decided_at">): PacketView {
+  return {
+    run_id: packet.run_id,
+    seq,
+    created_at: iso(minutesAgo),
+    packet,
+    digest: mockDigest(packet.run_id, seq),
+    state: decided ? "decided" : "awaiting",
+    decision: decided?.decision ?? null,
+    decided_at: decided?.decided_at ?? null,
+  };
+}
+
+const NO_DETAILS: Packet["details"] = { changes: [], checks: [], findings: [], issue_drafts: [], review: null, diff_url: null };
+
+function events(rows: [kind: string, job: string | null, detail?: Record<string, unknown>][]): RunEvent[] {
+  return rows.map(([kind, job, detail], seq) => ({ seq, kind, job, detail: detail ?? {} }));
+}
+
+function awaitingImplement(): MockPipelineRun {
+  const run_id = "r-20261226-implement-4230";
+  const packet: Packet = {
+    run_id,
+    pipeline: "implement",
+    subject: { repo: HARNESS, number: 4230, title: "Session manager drops the last message on shutdown", url: `https://github.com/${HARNESS}/issues/4230` },
+    verdict: "needs_decision",
+    headline: "Flushes pending messages before the session manager closes; one reviewer dispute left",
+    needs_you: [
+      {
+        id: "dispute-1",
+        kind: "dispute",
+        summary: "Should close() wait for an in-flight model call, or cancel it?",
+        detail:
+          "**Reviewer:** waiting can hang shutdown for the full model timeout (up to 10 minutes).\n\n" +
+          "**Fixer:** cancelling loses the reply the user is waiting for; `close(timeout=...)` already bounds the wait.",
+        choices: ["side with reviewer", "side with fixer"],
+      },
+      {
+        id: "question-1",
+        kind: "open_question",
+        summary: "Keep the old `flush_on_exit` flag as a deprecated alias?",
+        detail: "Nothing in the org uses it, but it is public API since 1.4.",
+        choices: ["keep as deprecated alias", "remove it"],
+      },
+    ],
+    details: {
+      changes: [
+        "`SessionManager.close()` flushes the pending queue before it releases the store",
+        "A shutdown test covers the last-message race",
+        "Changelog entry under Fixed",
+      ],
+      checks: ["unit tests: 1 482 passed", "lint: clean", "type check: clean", "integration (bedrock): skipped, no credentials"],
+      findings: [
+        { id: "f1", tier: "red", title: "Last assistant message lost when close() races the writer", status: "fixed" },
+        { id: "f2", tier: "yellow", title: "close() can wait for the full model timeout", status: "disputed" },
+        { id: "f3", tier: "white", title: "Docstring still mentions flush_on_exit", status: "open" },
+      ],
+      issue_drafts: [
+        {
+          repo: HARNESS,
+          title: "FileSessionStore writes are not atomic",
+          body: "Found while fixing #4230: `FileSessionStore.save()` writes in place, so a crash mid-write leaves a truncated session file.\n\nWrite to a temp file and rename instead.",
+        },
+      ],
+      review: null,
+      diff_url: `https://github.com/example-bot/harness-sdk/compare/main...fix-4230-flush-on-close`,
+    },
+    on_approve: [
+      {
+        kind: "open_pull_request",
+        repo: HARNESS,
+        head: "example-bot:fix-4230-flush-on-close",
+        base: "main",
+        title: "fix(session): flush pending messages before close",
+        body: "Fixes #4230.\n\n- `close()` flushes the pending queue first\n- new shutdown race test",
+      },
+      {
+        kind: "file_issue",
+        issue: { repo: HARNESS, title: "FileSessionStore writes are not atomic", body: "Found while fixing #4230." },
+      },
+    ],
+  };
+  return {
+    run: {
+      run_id,
+      pipeline: "implement",
+      subject: { repo: HARNESS, number: 4230, pull_request: false },
+      trigger: "github:labeled",
+      notes: null,
+      created_at: iso(95),
+      status: "RUNNING",
+      awaiting: 7,
+    },
+    events: events([
+      ["dispatched", "plan/planner"],
+      ["completed", "plan/planner", { plan: `s3://artifacts/${run_id}/plan.md` }],
+      ["dispatched", "implement/fixer"],
+      ["completed", "implement/fixer", { commit: "4f9a2c1" }],
+      ["dispatched", "review/reviewer"],
+      ["gate_failed", "review/reviewer", { gate: "findings", open_red: 0, disputed: 1 }],
+      ["completed", "review/reviewer"],
+      ["awaiting_owner", null, { packet: 7 }],
+    ]),
+    packets: [packetView(packet, 7, 12)],
+  };
+}
+
+function awaitingReview(): MockPipelineRun {
+  const run_id = "r-20261226-review-others-331";
+  const review = {
+    event: "request_changes",
+    body: "Thanks for the retry wrapper. Two things before this can merge: the backoff has no ceiling, and the new option is missing from the README table.",
+    comments: [
+      { path: "src/strands_tools/http_request.py", line: 88, body: "`delay *= 2` with no cap: after 12 retries this sleeps over an hour. Cap it (for example `min(delay * 2, 30)`)." },
+      { path: "README.md", line: 142, body: "Add `max_retries` to the options table." },
+    ],
+  };
+  const packet: Packet = {
+    run_id,
+    pipeline: "review-others",
+    subject: { repo: TOOLS, number: 331, title: "http_request: retry on 5xx", url: `https://github.com/${TOOLS}/pull/331` },
+    verdict: "review_ready",
+    headline: "Request changes: unbounded backoff and an undocumented option",
+    needs_you: [],
+    details: {
+      ...NO_DETAILS,
+      checks: ["CI: 14 of 14 checks passed"],
+      findings: [
+        { id: "f1", tier: "yellow", title: "Retry backoff has no ceiling", status: "open" },
+        { id: "f2", tier: "white", title: "max_retries missing from README", status: "open" },
+      ],
+      review,
+      diff_url: `https://github.com/${TOOLS}/pull/331/files`,
+    },
+    on_approve: [{ kind: "post_review", repo: TOOLS, number: 331, review }],
+  };
+  return {
+    run: {
+      run_id,
+      pipeline: "review-others",
+      subject: { repo: TOOLS, number: 331, pull_request: true },
+      trigger: "github:review_requested",
+      notes: null,
+      created_at: iso(240),
+      status: "RUNNING",
+      awaiting: 4,
+    },
+    events: events([
+      ["dispatched", "review/reviewer"],
+      ["completed", "review/reviewer"],
+      ["dispatched", "review/critic"],
+      ["completed", "review/critic"],
+      ["awaiting_owner", null, { packet: 4 }],
+    ]),
+    packets: [packetView(packet, 4, 200)],
+  };
+}
+
+function decidedReviewOwn(): MockPipelineRun {
+  const run_id = "r-20261225-review-own-4212";
+  const base: Packet = {
+    run_id,
+    pipeline: "review-own",
+    subject: { repo: HARNESS, number: 4212, title: "Cap retry backoff so Bedrock 429s don't hang the turn", url: `https://github.com/${HARNESS}/pull/4212` },
+    verdict: "ready",
+    headline: "Answered both review threads and pushed the overflow fix",
+    needs_you: [],
+    details: {
+      ...NO_DETAILS,
+      changes: ["Backoff is capped at 30 s", "Overflow test for the 10th attempt"],
+      checks: ["unit tests: 1 479 passed", "lint: clean"],
+      findings: [{ id: "f1", tier: "red", title: "Backoff overflows on the 10th attempt", status: "fixed" }],
+      diff_url: `https://github.com/${HARNESS}/pull/4212/files`,
+    },
+    on_approve: [
+      { kind: "push_branch", repo: HARNESS, branch: "cap-retry-backoff", commit: "b7e1d09c4a2f" },
+      { kind: "reply_to_thread", repo: HARNESS, number: 4212, comment_id: 1904417, body: "Capped at 30 s in b7e1d09, with a test for the 10th attempt." },
+      { kind: "comment", repo: HARNESS, number: 4212, body: "Both threads are addressed; ready for another look." },
+    ],
+  };
+  const first: Packet = { ...base, verdict: "needs_decision", headline: "Fix pushed locally; the reviewer's naming suggestion is unresolved", on_approve: base.on_approve.slice(0, 1) };
+  return {
+    run: {
+      run_id,
+      pipeline: "review-own",
+      subject: { repo: HARNESS, number: 4212, pull_request: true },
+      trigger: "desktop",
+      notes: "Address the open review threads; keep the public API unchanged.",
+      created_at: iso(60 * 26),
+      status: "SUCCEEDED",
+      awaiting: null,
+    },
+    events: events([
+      ["dispatched", "fix/fixer"],
+      ["completed", "fix/fixer"],
+      ["awaiting_owner", null, { packet: 2 }],
+      ["owner_decided", null, { packet: 2, decision: "send_back" }],
+      ["dispatched", "fix/fixer"],
+      ["completed", "fix/fixer"],
+      ["awaiting_owner", null, { packet: 6 }],
+      ["owner_decided", null, { packet: 6, decision: "approve" }],
+      ["published", null, { actions: 3 }],
+    ]),
+    packets: [
+      packetView(first, 2, 60 * 25, {
+        decision: { decision: { kind: "send_back", notes: "Also answer the naming thread: keep `max_backoff`." }, items: [], decided_by: "slack:U0EXAMPLE" },
+        decided_at: iso(60 * 24),
+      }),
+      packetView(base, 6, 60 * 22, {
+        decision: { decision: { kind: "approve" }, items: [], decided_by: "portal:example-maintainer" },
+        decided_at: iso(60 * 21),
+      }),
+    ],
+  };
+}
+
+function timedOutPort(): MockPipelineRun {
+  const run_id = "r-20261224-port-57";
+  const packet: Packet = {
+    run_id,
+    pipeline: "port",
+    subject: { repo: "strands-labs/agent-builder", number: 57, title: "Port the tool registry to TypeScript", url: "https://github.com/strands-labs/agent-builder/issues/57" },
+    verdict: "stopped",
+    headline: "Stopped: the registry depends on Python entry points with no TypeScript equivalent",
+    needs_you: [
+      {
+        id: "stuck-1",
+        kind: "stuck",
+        summary: "No way to discover tools at runtime without entry points",
+        detail: "Tried a manifest file and package.json `exports`; both need every tool package to change.",
+        choices: ["require a manifest", "drop runtime discovery"],
+      },
+    ],
+    details: { ...NO_DETAILS, checks: ["type check: 3 errors"] },
+    on_approve: [],
+  };
+  return {
+    run: {
+      run_id,
+      pipeline: "port",
+      subject: { repo: "strands-labs/agent-builder", number: 57, pull_request: false },
+      trigger: "desktop",
+      notes: null,
+      created_at: iso(60 * 60),
+      status: "TIMED_OUT",
+      awaiting: null,
+    },
+    events: events([
+      ["dispatched", "port/porter"],
+      ["gate_failed", "port/porter", { gate: "typecheck", errors: 3 }],
+      ["awaiting_owner", null, { packet: 2 }],
+      ["timed_out", null],
+    ]),
+    packets: [packetView(packet, 2, 60 * 58)],
+  };
+}
+
+function failedImplement(): MockPipelineRun {
+  const run_id = "r-20261223-implement-4188";
+  return {
+    run: {
+      run_id,
+      pipeline: "implement",
+      subject: { repo: HARNESS, number: 4188, pull_request: false },
+      trigger: "github:labeled",
+      notes: null,
+      created_at: iso(60 * 75),
+      status: "FAILED",
+      awaiting: null,
+    },
+    events: events([
+      ["dispatched", "plan/planner"],
+      ["failed", "plan/planner", { error: "sandbox exited with code 137" }],
+    ]),
+    packets: [],
+  };
+}
+
+/** Older finished runs, so the list has a second page. */
+function finishedRuns(count: number): MockPipelineRun[] {
+  return Array.from({ length: count }, (_, i) => {
+    const number = 4100 - i * 3;
+    const run_id = `r-202612-implement-${number}`;
+    const packet: Packet = {
+      run_id,
+      pipeline: "implement",
+      subject: { repo: HARNESS, number, title: `Fix #${number}`, url: `https://github.com/${HARNESS}/issues/${number}` },
+      verdict: "ready",
+      headline: "Fix and test ready; every gate passed",
+      needs_you: [],
+      details: { ...NO_DETAILS, checks: ["unit tests: passed", "lint: clean"] },
+      on_approve: [{ kind: "open_pull_request", repo: HARNESS, head: `example-bot:fix-${number}`, base: "main", title: `Fix #${number}`, body: `Fixes #${number}.` }],
+    };
+    const minutesAgo = 60 * 24 * (4 + i);
+    return {
+      run: {
+        run_id,
+        pipeline: "implement",
+        subject: { repo: HARNESS, number, pull_request: false },
+        trigger: "github:labeled",
+        notes: null,
+        created_at: iso(minutesAgo),
+        status: "SUCCEEDED",
+        awaiting: null,
+      },
+      events: events([
+        ["dispatched", "implement/fixer"],
+        ["completed", "implement/fixer"],
+        ["awaiting_owner", null, { packet: 2 }],
+        ["owner_decided", null, { packet: 2, decision: "approve" }],
+        ["published", null, { actions: 1 }],
+      ]),
+      packets: [
+        packetView(packet, 2, minutesAgo - 30, {
+          decision: { decision: { kind: "approve" }, items: [], decided_by: "portal:example-maintainer" },
+          decided_at: iso(minutesAgo - 40),
+        }),
+      ],
+    };
+  });
+}
+
+/** Runs in every state: two waiting on the owner, a decided one, one no longer waiting, a failure. */
+export function mockPipelineRuns(): MockPipelineRun[] {
+  return [awaitingImplement(), awaitingReview(), decidedReviewOwn(), timedOutPort(), failedImplement(), ...finishedRuns(22)];
 }

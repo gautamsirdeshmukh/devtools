@@ -16,7 +16,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from aws_cdk import AssetHashType, CfnOutput, Duration, RemovalPolicy, Stack
+from aws_cdk import ArnFormat, AssetHashType, CfnOutput, Duration, RemovalPolicy, Stack
 from aws_cdk import aws_apigatewayv2 as apigw
 from aws_cdk import aws_apigatewayv2_authorizers as authorizers
 from aws_cdk import aws_apigatewayv2_integrations as integrations
@@ -46,6 +46,13 @@ from .common import (
     session_upload_statements,
 )
 from .lambda_sdk import TZDATA_REQUIREMENT, sdk_layer_dir
+from .pipelines_stack import (
+    CONTROL_KIND_INDEX,
+    artifacts_bucket_name,
+    control_table_name,
+    orchestrator_name,
+    run_table_name,
+)
 from .runtime_common import bounded_log_group
 
 # infra/stacks/dashboard_stack.py -> repo root -> dashboard/
@@ -91,9 +98,11 @@ class DashboardStack(Stack):
         portal_identity: dict[str, object] | None = None,
         actions: ActionsIngress | None = None,
         dev_callbacks: bool = False,
+        pipelines_owner_github: str | None = None,
         **kwargs: object,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
+        self._pipelines_owner = pipelines_owner_github
         self._schedules_enabled = schedules_enabled
         self._schedules_cap = schedules_cap_environment(schedules_max_active)
         self._actions = actions
@@ -547,6 +556,10 @@ class DashboardStack(Stack):
             self._schedules_api(http_api, authorizer, naming, runtime_arn, table, user_pool)
         if runtime_arn and self._actions is not None:
             self._actions_api(http_api, runtime_arn, sdk_layer, self._actions)
+        if self._pipelines_owner:
+            self._pipelines_api(
+                http_api, authorizer, naming, user_pool, sdk_layer, portal_url, self._pipelines_owner
+            )
         return http_api
 
     def _upload_cors(self, bucket: str, origins: list[str]) -> None:
@@ -640,6 +653,112 @@ class DashboardStack(Stack):
             integration=integrations.HttpLambdaIntegration("ActionsApiIntegration", fn),
             authorizer=authorizer,
         )
+
+    def _pipelines_api(
+        self,
+        http_api: apigw.HttpApi,
+        authorizer: authorizers.HttpUserPoolAuthorizer,
+        naming: Naming,
+        user_pool: cognito.UserPool,
+        sdk_layer: lambda_.LayerVersion,
+        portal_url: str,
+        owner_github: str,
+    ) -> lambda_.Function:
+        """The portal's ``/api/pipelines*`` routes (``strandly.ops.pipelines.api.portal_handler``).
+
+        Its own function and role. Only the owner's person (the people-directory row bound to the
+        caller's Cognito user, with the owner's GitHub login) may read pipeline runs or decide a
+        packet; a decision names the digest of the packet the owner saw. It reads the Pipelines
+        stack's tables, artifacts and execution statuses and completes packet callbacks, by
+        deterministic name, and cannot start runs (no ``InvokeFunction``) or mint decision tokens.
+        """
+        control = control_table_name(naming)
+        runs = run_table_name(naming)
+        orchestrator = self.format_arn(
+            service="lambda",
+            resource="function",
+            resource_name=orchestrator_name(naming),
+            arn_format=ArnFormat.COLON_RESOURCE_NAME,
+        )
+        artifacts = artifacts_bucket_name(naming, self.account)
+        fn = lambda_.Function(
+            self,
+            "PipelinesApiFn",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            handler="strandly.ops.pipelines.api.portal_handler",
+            code=lambda_.Code.from_asset(str(_SRC_DIR), exclude=["**/__pycache__", "**/*.pyc"]),
+            layers=[sdk_layer],
+            timeout=Duration.seconds(29),
+            memory_size=256,
+            log_group=bounded_log_group(self, "PipelinesApiLogGroup"),
+            environment={
+                "PIPELINES_CONTROL_TABLE": control,
+                "PIPELINES_RUN_TABLE": runs,
+                "PIPELINES_ORCHESTRATOR": orchestrator_name(naming),
+                "PIPELINES_ARTIFACTS_BUCKET": artifacts,
+                "PIPELINES_OWNER_GITHUB": owner_github.lower(),
+                "PIPELINES_PORTAL_URL": portal_url,
+                "STRANDLY_PEOPLE_TABLE": naming.people_table,
+                "COGNITO_ISSUER": f"https://cognito-idp.{self.region}.{self.url_suffix}/{user_pool.user_pool_id}",
+            },
+        )
+        control_arn = dynamodb_table_arn(control, region=self.region, account=self.account)
+        fn.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="PipelineRecords",
+                actions=["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Query"],
+                resources=[control_arn, f"{control_arn}/index/{CONTROL_KIND_INDEX}"],
+            )
+        )
+        fn.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="RunEvents",
+                actions=["dynamodb:Query"],
+                resources=[dynamodb_table_arn(runs, region=self.region, account=self.account)],
+            )
+        )
+        fn.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="RunStatus",
+                actions=["lambda:ListDurableExecutionsByFunction"],
+                resources=[orchestrator],
+            )
+        )
+        fn.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="CompletePacketCallbacks",
+                actions=["lambda:SendDurableExecutionCallbackSuccess"],
+                resources=[orchestrator, f"{orchestrator}:*"],
+            )
+        )
+        fn.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="RunArtifacts",
+                actions=["s3:GetObject"],
+                resources=[f"arn:{self.partition}:s3:::{artifacts}/*"],
+            )
+        )
+        people_arn = dynamodb_table_arn(naming.people_table, region=self.region, account=self.account)
+        fn.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="PeopleByCognito",
+                actions=["dynamodb:Query"],
+                resources=[f"{people_arn}/index/{PEOPLE_COGNITO_GSI}"],
+            )
+        )
+        integration = integrations.HttpLambdaIntegration("PipelinesApiIntegration", fn)
+        for path, method in (
+            ("/api/pipelines/runs", apigw.HttpMethod.GET),
+            ("/api/pipelines/runs/{run_id}", apigw.HttpMethod.GET),
+            ("/api/pipelines/runs/{run_id}/artifacts", apigw.HttpMethod.GET),
+            ("/api/pipelines/runs/{run_id}/packets/{seq}", apigw.HttpMethod.GET),
+            ("/api/pipelines/runs/{run_id}/packets/{seq}/decision", apigw.HttpMethod.POST),
+        ):
+            http_api.add_routes(
+                path=path, methods=[method], integration=integration, authorizer=authorizer
+            )
+        return fn
 
     def _schedules_api(
         self,

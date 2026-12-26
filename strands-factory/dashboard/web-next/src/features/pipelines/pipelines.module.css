@@ -1,0 +1,64 @@
+/* Pipelines — run rows, the run page and its packet. Tone + spacing, no borders. */
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-radius: var(--mantine-radius-lg);
+  background: var(--portal-surface);
+}
+.rowTitle {
+  overflow-wrap: anywhere;
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-dimmed);
+  overflow-wrap: anywhere;
+}
+
+.plain {
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--mantine-font-size-sm);
+  margin: 0;
+}
+
+.item {
+  border-radius: var(--mantine-radius-md);
+  background: var(--portal-surface-2);
+}
+
+.publish {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.publish summary {
+  cursor: pointer;
+  font-size: var(--mantine-font-size-sm);
+  overflow-wrap: anywhere;
+}
+.publishBody {
+  margin: 4px 0 0 16px;
+}
+
+.timeline {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  font-size: var(--mantine-font-size-sm);
+}
+.timeline dt {
+  color: var(--mantine-color-dimmed);
+  font-variant-numeric: tabular-nums;
+}
+.timeline dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

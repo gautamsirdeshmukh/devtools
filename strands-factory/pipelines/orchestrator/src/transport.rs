@@ -90,6 +90,39 @@ impl Transport for AgentCoreTransport {
     }
 }
 
+/// Invokes a Lambda function asynchronously with the job envelope as its event. Publish jobs reach
+/// the publish executor this way; the function completes the callback itself.
+#[derive(Clone, Debug)]
+pub struct LambdaTransport {
+    client: aws_sdk_lambda::Client,
+    function: String,
+}
+
+impl LambdaTransport {
+    /// A transport that invokes `function` (a name or ARN).
+    #[must_use]
+    pub fn new(client: aws_sdk_lambda::Client, function: impl Into<String>) -> Self {
+        Self {
+            client,
+            function: function.into(),
+        }
+    }
+}
+
+impl Transport for LambdaTransport {
+    async fn send(&self, envelope: JobEnvelope) -> Result<(), BoxError> {
+        let payload = serde_json::to_vec(&envelope)?;
+        self.client
+            .invoke()
+            .function_name(&self.function)
+            .invocation_type(aws_sdk_lambda::types::InvocationType::Event)
+            .payload(payload.into())
+            .send()
+            .await?;
+        Ok(())
+    }
+}
+
 /// Routes each job to the transport of its executor.
 #[derive(Clone, Debug)]
 pub struct Transports<D, S, H> {

@@ -14,6 +14,7 @@ aws-config = "1.15.0"
 aws-durable-execution-sdk = "1.2.0"
 aws-sdk-bedrockagentcore = "1.97.0"
 aws-sdk-dynamodb = "1.145.0"
+aws-sdk-lambda = "1.168.0"
 aws-sdk-sqs = "1.127.0"
 lambda_runtime = "1.5.1"
 pipelines-protocol = { version = "0.1.0", path = "../protocol" }

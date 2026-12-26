@@ -1426,6 +1426,7 @@ dependencies = [
  "aws-durable-execution-sdk",
  "aws-sdk-bedrockagentcore",
  "aws-sdk-dynamodb",
+ "aws-sdk-lambda",
  "aws-sdk-sqs",
  "lambda_runtime",
  "pipelines-protocol",

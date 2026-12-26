@@ -9,8 +9,13 @@ import type {
   ChatLaunch,
   ChatMessage,
   ChatPoll,
+  DecisionOutcome,
+  DecisionRequest,
   NotifyTarget,
+  PacketView,
   PortalApi,
+  RunDetail,
+  RunsPage,
   Schedule,
   ScheduleChanges,
   ScheduleDetail,
@@ -36,6 +41,7 @@ import {
   MOCK_SCHEDULE_SKILLS,
   MOCK_SESSION_SEARCH,
   MOCK_WORK_PRODUCTS,
+  mockPipelineRuns,
   mockSchedules,
 } from "./fixtures";
 import { ApiError, CursorExpiredError } from "./errors";
@@ -604,6 +610,7 @@ export class MockApi implements PortalApi {
   private chatRuns = new Map<string, SessionRun[]>();
   private titles = new Map<string, string>();
   private schedules: Schedule[] = mockSchedules();
+  private pipelineRuns = mockPipelineRuns();
   private scheduleRevisions = new Map<string, ScheduleRevision[]>(
     this.schedules.map((j) => [j.id, [{ rev: j.version, action: j.version === 1 ? "create" : "update", actor: j.updated_by, at: j.updated_at, snapshot: snapshotOf(j) }]]),
   );
@@ -970,6 +977,77 @@ export class MockApi implements PortalApi {
         ]
       : [];
     return { runs: runs.slice(0, opts.limit ?? 50), days: opts.days ?? 30, scanned: runs.length, complete: true };
+  }
+
+  // --- Pipelines (in memory; the demo viewer is the owner) -----------------------------------------
+
+  private findRun(runId: string, method = "GET", path = `/api/pipelines/runs/${runId}`) {
+    const found = this.pipelineRuns.find((r) => r.run.run_id === runId);
+    if (!found) throw scheduleError(method, path, 404, "not_found", `no run '${runId}'`);
+    return found;
+  }
+
+  private findPacket(runId: string, seq: number, method = "GET") {
+    const path = `/api/pipelines/runs/${runId}/packets/${seq}`;
+    const found = this.findRun(runId, method, path);
+    const packet = found.packets.find((p) => p.seq === seq);
+    if (!packet) throw scheduleError(method, path, 404, "not_found", `run '${runId}' has no packet ${seq}`);
+    return { found, packet };
+  }
+
+  async listPipelineRuns(limit: number, cursor?: string): Promise<RunsPage> {
+    await delay(120);
+    const runs = this.pipelineRuns.map((r) => r.run).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const start = cursor ? Number(cursor) : 0;
+    const end = start + limit;
+    return { runs: clone(runs.slice(start, end)), next_cursor: end < runs.length ? String(end) : null };
+  }
+
+  async getPipelineRun(runId: string): Promise<RunDetail> {
+    await delay(120);
+    const { run, events, packets } = this.findRun(runId);
+    return clone({
+      run,
+      events,
+      packets: packets.map((p) => ({
+        seq: p.seq,
+        created_at: p.created_at,
+        verdict: p.packet.verdict,
+        headline: p.packet.headline,
+        state: p.state,
+        decision: p.decision,
+      })),
+    });
+  }
+
+  async getPipelinePacket(runId: string, seq: number): Promise<PacketView> {
+    await delay(80);
+    return clone(this.findPacket(runId, seq).packet);
+  }
+
+  async decidePipelinePacket(runId: string, seq: number, request: DecisionRequest): Promise<DecisionOutcome> {
+    await delay(300);
+    const path = `/api/pipelines/runs/${runId}/packets/${seq}/decision`;
+    const { found, packet } = this.findPacket(runId, seq, "POST");
+    if (packet.decision) return { accepted: false, reason: "already_decided", decision: clone(packet.decision) };
+    if (found.run.awaiting !== seq) return { accepted: false, reason: "not_waiting" };
+    if (request.digest !== packet.digest) throw scheduleError("POST", path, 400, "invalid", "digest does not match this packet");
+    const { decision } = request;
+    if (decision.kind === "send_back" && !(decision.notes.trim().length >= 1 && decision.notes.length <= 4000))
+      throw scheduleError("POST", path, 400, "invalid", "send_back notes must be 1-4000 characters");
+    const items = request.items.map(({ item, choice }) => {
+      const need = packet.packet.needs_you[item];
+      const option = need?.choices[choice];
+      if (option === undefined) throw scheduleError("POST", path, 400, "invalid", `no choice ${choice} on item ${item}`);
+      return { id: need.id, choice: option };
+    });
+    packet.state = "decided";
+    packet.decision = { decision, items, decided_by: "portal:example-maintainer" };
+    packet.decided_at = new Date().toISOString();
+    found.run.awaiting = null;
+    if (decision.kind === "discard") found.run.status = "STOPPED";
+    found.events.push({ seq: found.events.length, kind: "owner_decided", job: null, detail: { packet: seq, decision: decision.kind } });
+    return { accepted: true, decision: clone(packet.decision) };
   }
 }
 

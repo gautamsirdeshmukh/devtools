@@ -1,5 +1,5 @@
 /**
- * AppShell — the tab chrome: Today · Strandly · Issues · PRs · Schedules · Settings.
+ * AppShell — the tab chrome: Today · Strandly · Issues · PRs · Schedules · Pipelines · Settings.
  *
  * Desktop (≥ sm): a slim left rail with icon + label. Mobile (< sm): the rail is hidden and a fixed
  * bottom tab bar (safe-area aware, blurred) takes over — the PWA-on-Android shape. The header is
@@ -11,6 +11,7 @@ import { useSyncExternalStore, type ReactNode } from "react";
 import { Alert, AppShell as MantineAppShell, Badge, Button, Group, Tooltip } from "@mantine/core";
 import {
   IconAlertTriangle,
+  IconBuildingFactory2,
   IconCircleDot,
   IconClockHour4,
   IconGitPullRequest,
@@ -33,6 +34,7 @@ export const NAV = [
   { to: ROUTES.issues, label: "Issues", icon: IconCircleDot },
   { to: ROUTES.pulls, label: "PRs", icon: IconGitPullRequest },
   { to: ROUTES.schedules, label: "Schedules", icon: IconClockHour4 },
+  { to: ROUTES.pipelines, label: "Pipelines", icon: IconBuildingFactory2 },
   { to: ROUTES.settings, label: "Settings", icon: IconSettings },
 ] as const;
 
