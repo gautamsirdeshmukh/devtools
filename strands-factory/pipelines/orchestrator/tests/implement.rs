@@ -49,7 +49,10 @@ async fn the_happy_path_plans_tests_first_implements_reviews_and_publishes_on_ap
     // Test first: the tests commit gets the test-first and anti-slop gates before anything is
     // implemented, and the implementer starts from the tests commit.
     let RoleInput::Gates {
-        gates, workspace, ..
+        gates,
+        workspace,
+        tests_commit,
+        ..
     } = run.input("round-1/gates")
     else {
         panic!("gates input");
@@ -59,18 +62,27 @@ async fn the_happy_path_plans_tests_first_implements_reviews_and_publishes_on_ap
         [Gate::TestsFailFirst, Gate::ChangeMap, Gate::Dependencies]
     );
     assert_eq!(workspace.head, "tests1");
+    assert_eq!(tests_commit.as_deref(), Some("tests1"));
     let RoleInput::Implementer { workspace, .. } = run.input("build/implementer") else {
         panic!("implementer input");
     };
     assert_eq!(workspace.head, "tests1");
     let RoleInput::Gates {
-        gates, workspace, ..
+        gates,
+        workspace,
+        tests_commit,
+        ..
     } = run.input("round-2/gates")
     else {
         panic!("gates input");
     };
     assert_eq!(gates.len(), 15, "every gate runs on the change");
     assert_eq!(workspace.head, "impl1");
+    assert_eq!(
+        tests_commit.as_deref(),
+        Some("tests1"),
+        "the fail-first gate still runs on the tests commit"
+    );
 
     let packet = run.packet(1);
     assert_eq!(packet.verdict, Verdict::Ready);

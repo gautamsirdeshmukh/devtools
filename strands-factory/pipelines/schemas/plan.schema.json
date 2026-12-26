@@ -190,7 +190,7 @@
           "description": "The kind of case."
         },
         "name": {
-          "description": "The test's name as it will appear in the suite.",
+          "description": "The test's canonical id, `<repository-relative file>::<name within the file>`, which the\ngates select and match results by. pytest: `pkg/tests/test_a.py::TestA::test_b[p]`.\nVitest: `pkg/src/__tests__/a.test.ts::Agent > streams`. Rust:\n`crates/x/src/models/tests.rs::maps`.",
           "type": "string"
         },
         "source_test": {
@@ -402,7 +402,7 @@
       "description": "What the change must do."
     },
     "critical_rust": {
-      "description": "Rust code the plan declares critical (unsafe, or a correctness core), which requires Kani\nproofs. Empty when none.",
+      "description": "Rust code the plan declares critical (unsafe, or a correctness core), which requires Kani\nproofs: a repository-relative file (`crates/x/src/parse.rs`), for which every harness in\nit counts, or a file and an item (`crates/x/src/parse.rs::Parser::next`), for which a\nharness that names the item counts. Empty when none.",
       "items": {
         "type": "string"
       },
@@ -413,7 +413,7 @@
       "type": "boolean"
     },
     "new_dependencies": {
-      "description": "Dependencies the change adds. Any dependency not listed here fails the gates.",
+      "description": "Dependencies the change adds, one package each, as its manifest names it: `httpx`,\n`@scope/name`, `serde`. A version or extras after the name (`httpx>=0.27`) and an\necosystem prefix (`pypi:`, `npm:`, `cargo:`) are allowed and ignored. Any dependency not\nlisted here fails the gates.",
       "items": {
         "type": "string"
       },

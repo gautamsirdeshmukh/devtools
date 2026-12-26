@@ -127,13 +127,18 @@ pub struct Plan {
     pub reuse: Vec<CodeRef>,
     /// Public API the change adds, changes or removes. Breaking entries must be listed here.
     pub public_api_changes: Vec<ApiChange>,
-    /// Dependencies the change adds. Any dependency not listed here fails the gates.
+    /// Dependencies the change adds, one package each, as its manifest names it: `httpx`,
+    /// `@scope/name`, `serde`. A version or extras after the name (`httpx>=0.27`) and an
+    /// ecosystem prefix (`pypi:`, `npm:`, `cargo:`) are allowed and ignored. Any dependency not
+    /// listed here fails the gates.
     pub new_dependencies: Vec<String>,
     /// Whether the change touches a pure function, parser or state machine, which requires
     /// property-based tests.
     pub needs_property_tests: bool,
     /// Rust code the plan declares critical (unsafe, or a correctness core), which requires Kani
-    /// proofs. Empty when none.
+    /// proofs: a repository-relative file (`crates/x/src/parse.rs`), for which every harness in
+    /// it counts, or a file and an item (`crates/x/src/parse.rs::Parser::next`), for which a
+    /// harness that names the item counts. Empty when none.
     pub critical_rust: Vec<String>,
     /// Languages the feature also exists in that this change deliberately leaves untouched.
     pub parity_out_of_scope: Vec<String>,
@@ -175,7 +180,10 @@ pub struct RejectedClaim {
 pub struct PlannedTest {
     /// The acceptance criterion it proves (index into `acceptance_criteria`).
     pub criterion: usize,
-    /// The test's name as it will appear in the suite.
+    /// The test's canonical id, `<repository-relative file>::<name within the file>`, which the
+    /// gates select and match results by. pytest: `pkg/tests/test_a.py::TestA::test_b[p]`.
+    /// Vitest: `pkg/src/__tests__/a.test.ts::Agent > streams`. Rust:
+    /// `crates/x/src/models/tests.rs::maps`.
     pub name: String,
     /// The kind of case.
     pub kind: TestKind,

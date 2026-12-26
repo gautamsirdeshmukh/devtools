@@ -131,6 +131,8 @@ pub(crate) struct Work {
     pub plan: Option<String>,
     /// The implementer's report, once it has run.
     implementation: Option<String>,
+    /// The commit the implementer started from, which holds only the plan's tests.
+    tests_commit: Option<String>,
     /// Items the fixer answers once: review threads, CI failures, the owner's notes.
     pending: Vec<Item>,
     /// The measured items a stuck loop left open, for a send-back to resume from.
@@ -159,6 +161,7 @@ impl Work {
             workspace,
             plan,
             implementation: None,
+            tests_commit: None,
             pending,
             carry: Vec::new(),
             withdrawn: BTreeSet::new(),
@@ -406,6 +409,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         loop {
             let converged = self.converge(brief, &mut work, stage, resume).await?;
             if matches!(converged, Converged::Clean) && stage == Stage::Tests {
+                work.tests_commit = Some(work.workspace.head.clone());
                 let input = RoleInput::Implementer {
                     workspace: work.workspace.clone(),
                     plan: work.plan.clone().unwrap_or_default(),
@@ -525,6 +529,10 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         let input = RoleInput::Gates {
             workspace: workspace.clone(),
             plan: work.plan.clone(),
+            tests_commit: match stage {
+                Stage::Tests => Some(workspace.head.clone()),
+                _ => work.tests_commit.clone(),
+            },
             gates: gates(stage, work.plan.is_some()),
         };
         let mut jobs = vec![self.job(&step, "gates", Executor::Sandbox, &input)?];

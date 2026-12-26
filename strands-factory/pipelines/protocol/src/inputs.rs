@@ -168,6 +168,11 @@ pub enum RoleInput {
         workspace: Workspace,
         /// The accepted plan, which the change-map, dependency, API, property and proof gates read.
         plan: Option<ArtifactUri>,
+        /// The last commit before implementation, which holds only the plan's tests:
+        /// `TestsFailFirst` runs them there and expects them to fail. In the tests stage it is the
+        /// head. `None` when the run wrote no tests.
+        #[serde(default)]
+        tests_commit: Option<String>,
         /// The gates to run.
         gates: Vec<Gate>,
     },

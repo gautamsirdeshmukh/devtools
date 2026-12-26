@@ -803,6 +803,14 @@
           "const": "gates",
           "type": "string"
         },
+        "tests_commit": {
+          "default": null,
+          "description": "The last commit before implementation, which holds only the plan's tests:\n`TestsFailFirst` runs them there and expects them to fail. In the tests stage it is the\nhead. `None` when the run wrote no tests.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "workspace": {
           "$ref": "#/$defs/Workspace",
           "description": "The code."
