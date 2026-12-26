@@ -142,6 +142,132 @@ def test_grant_callbacks_scopes_executors_to_the_orchestrator(tmp_path: Path) ->
     assert len(statement["Resource"]) == 2
 
 
+def test_artifact_bucket_is_private_encrypted_ssl_only_kept_and_aged_out(
+    template: Template,
+) -> None:
+    template.has_resource(
+        "AWS::S3::Bucket",
+        {
+            "DeletionPolicy": "Retain",
+            "Properties": {
+                "BucketName": "example-agent-dev-pipelines-artifacts-111111111111",
+                "BucketEncryption": {
+                    "ServerSideEncryptionConfiguration": [
+                        {"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}
+                    ]
+                },
+                "PublicAccessBlockConfiguration": {
+                    "BlockPublicAcls": True,
+                    "BlockPublicPolicy": True,
+                    "IgnorePublicAcls": True,
+                    "RestrictPublicBuckets": True,
+                },
+                "LifecycleConfiguration": {
+                    "Rules": [
+                        {
+                            "Id": "age-out-run-artifacts",
+                            "Status": "Enabled",
+                            "Transitions": [
+                                {"StorageClass": "STANDARD_IA", "TransitionInDays": 30}
+                            ],
+                            "ExpirationInDays": 365,
+                            "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7},
+                        }
+                    ]
+                },
+            },
+        },
+    )
+    template.has_resource_properties(
+        "AWS::S3::BucketPolicy",
+        {
+            "PolicyDocument": {
+                "Statement": Match.array_with(
+                    [
+                        Match.object_like(
+                            {
+                                "Effect": "Deny",
+                                "Condition": {"Bool": {"aws:SecureTransport": "false"}},
+                            }
+                        )
+                    ]
+                )
+            }
+        },
+    )
+
+
+def test_agent_token_secret_is_kept(template: Template) -> None:
+    template.has_resource(
+        "AWS::SecretsManager::Secret",
+        {
+            "DeletionPolicy": "Retain",
+            "Properties": {"Name": "example-agent-dev-pipelines-agent-github-token"},
+        },
+    )
+
+
+def _worker_statements(t: Template) -> dict[str, dict[str, Any]]:
+    (policy,) = t.find_resources(
+        "AWS::IAM::ManagedPolicy",
+        {"Properties": {"ManagedPolicyName": "example-agent-dev-pipelines-worker"}},
+    ).values()
+    return {st["Sid"]: st for st in policy["Properties"]["PolicyDocument"]["Statement"]}
+
+
+def _ref(t: Template, resource_type: str, props: dict[str, Any] | None = None) -> str:
+    (logical_id,) = t.find_resources(resource_type, {"Properties": props or {}}).keys()
+    return logical_id
+
+
+def test_worker_policy_grants_exactly_what_the_worker_uses(template: Template) -> None:
+    statements = _worker_statements(template)
+    assert set(statements) == {
+        "Callbacks",
+        "DesktopJobs",
+        "Artifacts",
+        "RunRecord",
+        "AskHarnessRoles",
+        "AgentToken",
+    }
+    orchestrator = _ref(
+        template,
+        "AWS::Lambda::Function",
+        {"FunctionName": "example-agent-dev-pipelines-orchestrator"},
+    )
+    assert statements["Callbacks"]["Action"] == list(CALLBACK_ACTIONS)
+    assert statements["Callbacks"]["Resource"] == [
+        {"Fn::GetAtt": [orchestrator, "Arn"]},
+        {"Fn::Join": ["", [{"Fn::GetAtt": [orchestrator, "Arn"]}, ":*"]]},
+    ]
+    queue = _ref(template, "AWS::SQS::Queue", {"QueueName": "example-agent-dev-pipelines-desktop"})
+    assert statements["DesktopJobs"]["Action"] == [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:ChangeMessageVisibility",
+    ]
+    assert statements["DesktopJobs"]["Resource"] == {"Fn::GetAtt": [queue, "Arn"]}
+    bucket = _ref(template, "AWS::S3::Bucket")
+    assert statements["Artifacts"]["Action"] == ["s3:GetObject", "s3:PutObject"]
+    assert statements["Artifacts"]["Resource"] == {
+        "Fn::Join": ["", [{"Fn::GetAtt": [bucket, "Arn"]}, "/runs/*"]]
+    }
+    table = _ref(template, "AWS::DynamoDB::Table")
+    assert statements["RunRecord"]["Action"] == "dynamodb:PutItem"
+    assert statements["RunRecord"]["Resource"] == {"Fn::GetAtt": [table, "Arn"]}
+    assert statements["AskHarnessRoles"]["Action"] == "bedrock-agentcore:InvokeAgentRuntime"
+    assert statements["AskHarnessRoles"]["Resource"] == [HARNESS, f"{HARNESS}/*"]
+    secret = _ref(template, "AWS::SecretsManager::Secret")
+    assert statements["AgentToken"]["Action"] == "secretsmanager:GetSecretValue"
+    assert statements["AgentToken"]["Resource"] == {"Ref": secret}
+
+
+def test_worker_policy_and_its_resources_are_outputs(template: Template) -> None:
+    outputs = template.find_outputs("*")
+    for name in ("WorkerPolicyArn", "ArtifactBucketName", "AgentTokenSecretArn"):
+        assert name in outputs
+
+
 @pytest.mark.parametrize("missing", ["sandbox_runtime_arn", "harness_runtime_arn"])
 def test_required_runtime_arns(tmp_path: Path, missing: str) -> None:
     with pytest.raises(ValueError, match=missing):

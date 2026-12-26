@@ -12,6 +12,11 @@ the executor completes the callback.
 
 Executors complete callbacks with ``lambda:SendDurableExecutionCallback*`` on the orchestrator.
 The executor-side grants live with each executor.
+
+- The artifact bucket holds every job's outputs, transcripts and asks under ``runs/<run_id>/``.
+- The agent token secret holds the agents' fine-grained GitHub token; its value is set by hand.
+- The desktop worker runs as an identity outside this stack (a role on the cloud desktop), so its
+  grants are a managed policy, ``WorkerPolicy``, that the owner attaches to that role.
 """
 
 from __future__ import annotations
@@ -21,6 +26,8 @@ from aws_cdk import aws_dynamodb as dynamodb
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
+from aws_cdk import aws_s3 as s3
+from aws_cdk import aws_secretsmanager as secretsmanager
 from aws_cdk import aws_sqs as sqs
 from constructs import Construct
 
@@ -34,6 +41,9 @@ EXECUTION_RETENTION = Duration.days(30)
 DESKTOP_VISIBILITY_TIMEOUT = Duration.minutes(5)
 #: Receives before a desktop job goes to the DLQ.
 DESKTOP_MAX_RECEIVES = 3
+#: Artifacts move to infrequent access after this long, and expire after the retention period.
+ARTIFACT_INFREQUENT_ACCESS = Duration.days(30)
+ARTIFACT_RETENTION = Duration.days(365)
 
 CALLBACK_ACTIONS = (
     "lambda:SendDurableExecutionCallbackSuccess",
@@ -155,14 +165,94 @@ class PipelinesStack(Stack):
         self.desktop_jobs.grant_send_messages(self.orchestrator)
         self.runs.grant(self.orchestrator, "dynamodb:PutItem")
 
+        self.artifacts = s3.Bucket(
+            self,
+            "Artifacts",
+            bucket_name=f"{naming.hyphen}-pipelines-artifacts-{self.account}",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            object_ownership=s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            removal_policy=RemovalPolicy.RETAIN,
+            lifecycle_rules=[
+                s3.LifecycleRule(
+                    id="age-out-run-artifacts",
+                    transitions=[
+                        s3.Transition(
+                            storage_class=s3.StorageClass.INFREQUENT_ACCESS,
+                            transition_after=ARTIFACT_INFREQUENT_ACCESS,
+                        )
+                    ],
+                    expiration=ARTIFACT_RETENTION,
+                    abort_incomplete_multipart_upload_after=Duration.days(7),
+                )
+            ],
+        )
+        self.agent_token = secretsmanager.Secret(
+            self,
+            "AgentGitHubToken",
+            secret_name=f"{naming.hyphen}-pipelines-agent-github-token",
+            description="The agents' fine-grained GitHub token (Contents read/write, Metadata "
+            "read). Set its value by hand.",
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        self.worker_policy = iam.ManagedPolicy(
+            self,
+            "WorkerPolicy",
+            managed_policy_name=f"{naming.hyphen}-pipelines-worker",
+            description="What the pipelines desktop worker needs. Attach to its role.",
+            statements=[
+                self._callback_statement("Callbacks"),
+                iam.PolicyStatement(
+                    sid="DesktopJobs",
+                    actions=[
+                        "sqs:ReceiveMessage",
+                        "sqs:DeleteMessage",
+                        "sqs:ChangeMessageVisibility",
+                    ],
+                    resources=[self.desktop_jobs.queue_arn],
+                ),
+                iam.PolicyStatement(
+                    sid="Artifacts",
+                    actions=["s3:GetObject", "s3:PutObject"],
+                    resources=[self.artifacts.arn_for_objects("runs/*")],
+                ),
+                iam.PolicyStatement(
+                    sid="RunRecord",
+                    actions=["dynamodb:PutItem"],
+                    resources=[self.runs.table_arn],
+                ),
+                iam.PolicyStatement(
+                    sid="AskHarnessRoles",
+                    actions=["bedrock-agentcore:InvokeAgentRuntime"],
+                    resources=[harness_runtime_arn, f"{harness_runtime_arn}/*"],
+                ),
+                iam.PolicyStatement(
+                    sid="AgentToken",
+                    actions=["secretsmanager:GetSecretValue"],
+                    resources=[self.agent_token.secret_arn],
+                ),
+            ],
+        )
+
         CfnOutput(self, "OrchestratorArn", value=self.orchestrator.function_arn)
         CfnOutput(self, "DesktopJobsQueueUrl", value=self.desktop_jobs.queue_url)
         CfnOutput(self, "RunTableName", value=self.runs.table_name)
+        CfnOutput(self, "ArtifactBucketName", value=self.artifacts.bucket_name)
+        CfnOutput(self, "AgentTokenSecretArn", value=self.agent_token.secret_arn)
+        CfnOutput(self, "WorkerPolicyArn", value=self.worker_policy.managed_policy_arn)
+
+    def _callback_statement(self, sid: str | None = None) -> iam.PolicyStatement:
+        return iam.PolicyStatement(
+            sid=sid,
+            actions=list(CALLBACK_ACTIONS),
+            resources=[self.orchestrator.function_arn, f"{self.orchestrator.function_arn}:*"],
+        )
 
     def grant_callbacks(self, grantee: iam.IGrantable) -> iam.Grant:
         """Let ``grantee`` heartbeat, complete and fail the orchestrator's callbacks."""
+        statement = self._callback_statement()
         return iam.Grant.add_to_principal(
-            grantee=grantee,
-            actions=list(CALLBACK_ACTIONS),
-            resource_arns=[self.orchestrator.function_arn, f"{self.orchestrator.function_arn}:*"],
+            grantee=grantee, actions=statement.actions, resource_arns=statement.resources
         )
