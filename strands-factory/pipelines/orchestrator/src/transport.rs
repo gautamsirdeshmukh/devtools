@@ -1,6 +1,6 @@
 //! How a job reaches its executor.
 //!
-//! AgentCore runtimes are invoked directly. The cloud desktop takes no inbound traffic, so its
+//! `AgentCore` runtimes are invoked directly. The cloud desktop takes no inbound traffic, so its
 //! jobs go on an SQS queue that the desktop worker long-polls.
 
 use std::future::Future;
@@ -49,7 +49,7 @@ impl Transport for SqsTransport {
     }
 }
 
-/// Invokes an AgentCore runtime with the job envelope as its payload.
+/// Invokes an `AgentCore` runtime with the job envelope as its payload.
 #[derive(Clone, Debug)]
 pub struct AgentCoreTransport {
     client: aws_sdk_bedrockagentcore::Client,
@@ -67,8 +67,8 @@ impl AgentCoreTransport {
     }
 }
 
-/// The AgentCore session a job runs in: one per run and role, so a role's later jobs in the same
-/// run resume its session. AgentCore requires at least 33 characters.
+/// The `AgentCore` session a job runs in: one per run and role, so a role's later jobs in the same
+/// run resume its session. `AgentCore` requires at least 33 characters.
 #[must_use]
 pub fn runtime_session_id(run_id: &str, role: &str) -> String {
     format!("{:-<33}", format!("pipeline-{run_id}-{role}"))
