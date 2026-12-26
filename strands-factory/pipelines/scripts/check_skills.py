@@ -281,8 +281,6 @@ def main(argv: list[str] | None = None) -> int:
     problems = check_fresh(PIPELINES / "schemas") if args.fresh else []
     found, skills = check_skills(PIPELINES / "skills", PIPELINES / "schemas")
     problems += found
-    if ARBITER not in skills:
-        problems.append("skills/arbiter: missing; arbiter jobs run it")
     problems += check_agents(PIPELINES / "agents", skills)
     for directory in args.agents:
         problems += check_agents(directory, skills, complete=True)

@@ -510,4 +510,13 @@ effort = "xhigh"
         assert!(error.to_string().contains("arbiter skill"), "{error}");
         Ok(())
     }
+
+    #[test]
+    fn loads_the_shipped_examples() -> Result<(), Box<dyn std::error::Error>> {
+        let pipelines = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let agents = load(&pipelines.join("agents"), &pipelines.join("skills"))?;
+        let planner = agents.get("planner").ok_or("planner")?;
+        assert_eq!(planner.on_other_family()?.harness, Harness::Codex);
+        Ok(())
+    }
 }

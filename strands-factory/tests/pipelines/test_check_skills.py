@@ -42,7 +42,9 @@ def test_shipped_skills_and_agent_examples_pass() -> None:
 def test_every_agent_role_and_lens_has_exactly_one_skill() -> None:
     _, found = check_skills.check_skills(PIPELINES / "skills", PIPELINES / "schemas")
     variants, lenses, _ = check_skills.load_protocol(PIPELINES / "schemas")
-    assert {meta["input"] for meta in found.values()} == set(variants) - {"gates"}
+    assert {meta["input"] for meta in found.values()} == set(
+        variants
+    ) - check_skills.NON_AGENT_ROLES
     assert sorted(m["lens"] for m in found.values() if m["input"] == "lens") == sorted(lenses)
 
 
@@ -71,10 +73,10 @@ def test_every_agent_role_and_lens_has_exactly_one_skill() -> None:
             ["skills/verifier: schema `verdict.schema.json` is not in schemas/"],
         ),
         (
-            "fixer",
+            "implementer",
+            "output: implementation.schema.json",
             "output: fix.schema.json",
-            "output: commit",
-            ["skills/fixer: the `fixer` variant outputs JSON, not a commit"],
+            ["skills/implementer: the `implementer` variant does not output `FixReport`"],
         ),
         (
             "lens-reviewer",
@@ -126,7 +128,7 @@ def test_a_missing_skill_is_reported(skills: Path) -> None:
 
 _AGENT = """
 role = "{role}"
-harness = "claude"
+harness = "{harness}"
 skill = "{skill}"
 tools = ["read", "shell"]
 timeout_secs = {timeout}
@@ -135,50 +137,112 @@ heartbeat_secs = 300
 [[chain]]
 model = "{model}"
 account = "shared"
-effort = "xhigh"
+effort = "{effort}"
+"""
+
+_ALTERNATE = """
+[alternate]
+harness = "{harness}"
+
+[[alternate.chain]]
+model = "other-family"
+account = "shared"
+effort = "{effort}"
 """
 
 
-def _agents(tmp_path: Path, **definitions: dict[str, object]) -> list[str]:
-    for file, fields in definitions.items():
-        values = {"timeout": 3600, "model": "model-a", **fields}
-        (tmp_path / f"{file}.toml").write_text(_AGENT.format(**values))
-    _, found = check_skills.check_skills(PIPELINES / "skills", PIPELINES / "schemas")
-    return check_skills.check_agents(tmp_path, found)
+def _write(directory: Path, role: str, **fields: object) -> None:
+    values = {
+        "role": role,
+        "skill": check_skills.roles(_skills()).get(role, role),
+        "harness": "claude",
+        "timeout": 3600,
+        "model": "model-a",
+        "effort": "xhigh",
+        **fields,
+    }
+    text = _AGENT.format(**values)
+    if alternate := values.get("alternate"):
+        text += _ALTERNATE.format(**alternate)
+    (directory / f"{values.pop('file', role)}.toml").write_text(text)
+
+
+def _skills() -> dict[str, dict[str, str]]:
+    return check_skills.check_skills(PIPELINES / "skills", PIPELINES / "schemas")[1]
+
+
+def _agents(
+    tmp_path: Path, *, complete: bool = False, **definitions: dict[str, object]
+) -> list[str]:
+    for role, fields in definitions.items():
+        _write(tmp_path, role.replace("_", "-"), **fields)
+    return check_skills.check_agents(tmp_path, _skills(), complete=complete)
+
+
+def test_the_roles_come_from_the_skills() -> None:
+    assert check_skills.roles(_skills()) == {
+        "planner": "planner",
+        "plan-critic-correctness": "plan-critic",
+        "plan-critic-buildability": "plan-critic",
+        "test-writer": "test-writer",
+        "implementer": "implementer",
+        "fixer": "fixer",
+        "lens-reviewer": "lens-reviewer",
+        "lens-api-bar-raiser": "lens-api-bar-raiser",
+        "lens-adversarial-tester": "lens-adversarial-tester",
+        "verifier": "verifier",
+        "port-validator": "port-validator",
+        "review-drafter": "review-drafter",
+    }
 
 
 def test_valid_agent_definitions_pass(tmp_path: Path) -> None:
     assert (
         _agents(
             tmp_path,
-            correctness={"role": "plan-critic-correctness", "skill": "plan-critic"},
-            implementer={"role": "implementer", "skill": "implementer"},
-            validator={"role": "port-validator", "skill": "port-validator", "model": "model-b"},
+            plan_critic_correctness={},
+            planner={"alternate": {"harness": "codex", "effort": "high"}},
+            implementer={"harness": "codex", "effort": "minimal"},
+            port_validator={"model": "model-b"},
         )
         == []
     )
 
 
 def test_agent_definition_problems_are_reported(tmp_path: Path) -> None:
-    problems = _agents(
-        tmp_path,
-        a_unknown_skill={"role": "planner", "skill": "plannr"},
-        b_bad_focus={"role": "plan-critic-style", "skill": "plan-critic"},
-        c_bad_limits={"role": "planner", "skill": "planner", "timeout": 300},
-        implementer={"role": "implementer", "skill": "implementer"},
-        validator={"role": "port-validator", "skill": "port-validator"},
-    )
+    _write(tmp_path, "planner", skill="plannr")
+    _write(tmp_path, "plan-critic-style", skill="plan-critic")
+    _write(tmp_path, "fixer", timeout=300)
+    _write(tmp_path, "verifier", file="verify")
+    _write(tmp_path, "lens-reviewer", harness="codex", effort="max")
+    _write(tmp_path, "test-writer", alternate={"harness": "claude", "effort": "xhigh"})
+    _write(tmp_path, "implementer")
+    _write(tmp_path, "port-validator")
+    problems = check_skills.check_agents(tmp_path, _skills())
     name = tmp_path.name
     assert problems == [
-        f"{name}/a_unknown_skill.toml: skill `plannr` does not exist",
-        f"{name}/b_bad_focus.toml: role `plan-critic-style` must be one of"
-        " ['plan-critic-buildability', 'plan-critic-correctness']",
-        f"{name}/c_bad_limits.toml: need 0 < heartbeat_secs < timeout_secs",
+        f"{name}/fixer.toml: need 0 < heartbeat_secs < timeout_secs",
+        f"{name}/lens-reviewer.toml: chain[0].effort must be one of"
+        " ['high', 'low', 'medium', 'minimal', 'xhigh'] for codex",
+        f"{name}/plan-critic-style.toml: role `plan-critic-style` is not a pipelines role"
+        f" ({sorted(check_skills.roles(_skills()))})",
+        f"{name}/planner.toml: role `planner` runs skill `planner`, not `plannr`",
+        f"{name}/test-writer.toml: alternate must be the other model family's harness",
+        f"{name}/verify.toml: role `verifier` must match the file name",
         f"{name}: port-validator shares models with implementer: {{'model-a'}}",
     ]
 
 
-def test_the_arbiter_must_not_carry_its_own_runtime(tmp_path: Path) -> None:
-    assert _agents(tmp_path, arbiter={"role": "arbiter", "skill": "arbiter"}) == [
-        f"{tmp_path.name}/arbiter.toml: `arbiter` runs on the raising role's harness and chain"
+def test_a_deployment_defines_every_role(tmp_path: Path) -> None:
+    problems = _agents(tmp_path, complete=True, planner={})
+    assert problems == [
+        f"{tmp_path.name}: no definition for role `{role}`"
+        for role in sorted(set(check_skills.roles(_skills())) - {"planner"})
+    ]
+
+
+def test_the_arbiter_has_no_definition(tmp_path: Path) -> None:
+    assert _agents(tmp_path, arbiter={"skill": "arbiter"}) == [
+        f"{tmp_path.name}/arbiter.toml: the arbiter has no definition:"
+        " it runs on the raising role's definition"
     ]
