@@ -47,6 +47,7 @@ A deployment is a profile JSON file plus a set of AWS CDK stacks. Follow [Deploy
 | [Deploy your own](docs/deploy.md) | Stand up Strands Factory in your AWS account |
 | [Operations](docs/operations.md) | Run the sandbox, watch alarms, and fix common failures |
 | [Security model](docs/security.md) | Decide what to give the agent, see what it stores, and know how to shut it off |
+| [Pipelines API](docs/pipelines-api.md) | Start pipeline runs, read their packets and decide them, and see how triggers, delivery and publishing work |
 
 Every page stands alone. Point your coding agent at this folder and ask it questions.
 

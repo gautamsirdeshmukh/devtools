@@ -11,6 +11,7 @@ pub mod artifacts;
 pub mod contract;
 pub mod dispatch;
 mod items;
+pub mod owner;
 mod packet;
 pub mod pipelines;
 mod progress;

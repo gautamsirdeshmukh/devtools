@@ -25,6 +25,7 @@ from stacks.data_stack import DataStack
 from stacks.ingress_stack import IngressStack
 from stacks.monitoring_stack import MonitoringStack
 from stacks.oidc_stack import OidcStack
+from stacks.pipelines_edges import PipelinesEdges
 from stacks.pipelines_stack import PipelinesStack
 from stacks.provider_federation import load_provider_federation
 from stacks.runtime_access_stack import RuntimeAccessStack
@@ -186,6 +187,8 @@ dashboard = DashboardStack(
     # transcript falls back to the ledger reconstruction.
     memory_id=ctx("memory_id"),
     actions=actions_ingress,
+    # The portal's pipelines pages, for the owner only (Pipelines stack, by name).
+    pipelines_owner_github=ctx("pipelines_owner_github") if ctx_bool("pipelines_enabled", False) else None,
     env=env,
 )
 # Deploy order only (no exports): the Dashboard stack sets the sessions bucket's CORS rule, so it
@@ -393,10 +396,29 @@ if ctx_bool("workflows_enabled", False):
         env=env,
     )
 
-# Pipelines: the durable orchestrator, its desktop job queue and run table. Opt-in
-# (-c pipelines_enabled=true). Needs the orchestrator binary (cargo lambda build in pipelines/,
-# default pipelines/target/lambda/pipelines-orchestrator) and the two runtimes it dispatches to.
+# Pipelines: the durable orchestrator, its desktop job queue, run and control tables, and its edges
+# (API, delivery, publish, GitHub triggers). Opt-in (-c pipelines_enabled=true). Needs the
+# orchestrator binary (cargo lambda build in pipelines/, default
+# pipelines/target/lambda/pipelines-orchestrator), the two runtimes it dispatches to, and the edges'
+# pipelines_* keys (docs/pipelines-api.md).
 if ctx_bool("pipelines_enabled", False):
+    _edge_keys = ("pipelines_repos", "pipelines_publish_repos", "pipelines_owner_github",
+                  "pipelines_owner_slack_user", "pipelines_relay_function_arn",
+                  "pipelines_relay_principals", "pipelines_owner_principals")
+    _missing_edges = [key for key in _edge_keys if not ctx(key)]
+    if _missing_edges:
+        raise SystemExit(f"the Pipelines stack needs -c {', '.join(_missing_edges)}")
+    pipelines_edges = PipelinesEdges(
+        repos=tuple(ctx_list("pipelines_repos") or ()),
+        publish_repos=tuple(ctx_list("pipelines_publish_repos") or ()),
+        owner_github=ctx("pipelines_owner_github") or "",
+        owner_slack_user=ctx("pipelines_owner_slack_user") or "",
+        relay_function_arn=ctx("pipelines_relay_function_arn") or "",
+        agent_principals=tuple(ctx_list("pipelines_agent_principals") or ()),
+        relay_principals=tuple(ctx_list("pipelines_relay_principals") or ()),
+        owner_principals=tuple(ctx_list("pipelines_owner_principals") or ()),
+        portal_url=ctx("pipelines_portal_url"),
+    )
     _pipelines_asset = Path(
         ctx("pipelines_code_asset")
         or Path(__file__).resolve().parents[1] / "pipelines" / "target" / "lambda" / "pipelines-orchestrator"
@@ -413,6 +435,7 @@ if ctx_bool("pipelines_enabled", False):
         code_asset_dir=str(_pipelines_asset),
         sandbox_runtime_arn=ctx("pipelines_sandbox_runtime_arn") or "",
         harness_runtime_arn=ctx("pipelines_harness_runtime_arn") or "",
+        edges=pipelines_edges,
         env=env,
     )
 

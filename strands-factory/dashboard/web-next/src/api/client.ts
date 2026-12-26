@@ -10,7 +10,12 @@ import type { WorkProduct, WorkProductKind } from "../types/workProduct";
 import type {
   ChatLaunch,
   ChatPoll,
+  DecisionOutcome,
+  DecisionRequest,
+  PacketView,
   PortalApi,
+  RunDetail,
+  RunsPage,
   Schedule,
   ScheduleChanges,
   ScheduleDetail,
@@ -79,10 +84,21 @@ export function presignedPost(
   });
 }
 
+/** 409 already decided and 410 not waiting carry `accepted: false`; any other 409 is an error. */
+function isDecisionOutcome(status: number, body: string): boolean {
+  if (status !== 409 && status !== 410) return false;
+  try {
+    return (JSON.parse(body) as { accepted?: unknown }).accepted === false;
+  } catch {
+    return false;
+  }
+}
+
 export class LiveApi implements PortalApi {
   constructor(private readonly apiBase: string) {}
 
-  private async req<T>(path: string, init?: RequestInit): Promise<T> {
+  /** `isAnswer`: a non-2xx response whose body is a result, not a failure. */
+  private async req<T>(path: string, init?: RequestInit, isAnswer?: (status: number, body: string) => boolean): Promise<T> {
     // The advisory "who are you" login (src/lib/person.ts) rides on every request.
     const headers: Record<string, string> = { "content-type": "application/json", ...personHeaders() };
     // Dashboard bearer only (Cognito/JWT). Never the GitHub token — see module header.
@@ -96,6 +112,7 @@ export class LiveApi implements PortalApi {
     const r = await fetch(this.apiBase + path, { ...init, headers: { ...headers, ...(init?.headers ?? {}) } });
     if (!r.ok) {
       const body = await r.text().catch(() => "");
+      if (isAnswer?.(r.status, body)) return JSON.parse(body) as T;
       const code = errorCode(body);
       const message = `${init?.method ?? "GET"} ${path} → ${r.status}: ${body.slice(0, 300)}`;
       if (r.status === 409 && code === "cursor_expired") throw new CursorExpiredError();
@@ -299,5 +316,31 @@ export class LiveApi implements PortalApi {
 
   listScheduleRuns(id: string, opts: { days?: number; limit?: number } = {}): Promise<ScheduleRuns> {
     return this.req<ScheduleRuns>(`${this.schedulePath(id, "runs")}${qs({ days: opts.days, limit: opts.limit })}`);
+  }
+
+  // --- Pipelines (/api/pipelines*) ----------------------------------------------------------------
+
+  private runPath(runId: string, rest = ""): string {
+    return `/api/pipelines/runs/${encodeURIComponent(runId)}${rest}`;
+  }
+
+  listPipelineRuns(limit: number, cursor?: string): Promise<RunsPage> {
+    return this.req<RunsPage>(`/api/pipelines/runs${qs({ limit, cursor })}`);
+  }
+
+  getPipelineRun(runId: string): Promise<RunDetail> {
+    return this.req<RunDetail>(this.runPath(runId));
+  }
+
+  getPipelinePacket(runId: string, seq: number): Promise<PacketView> {
+    return this.req<PacketView>(this.runPath(runId, `/packets/${seq}`));
+  }
+
+  decidePipelinePacket(runId: string, seq: number, request: DecisionRequest): Promise<DecisionOutcome> {
+    return this.req<DecisionOutcome>(
+      this.runPath(runId, `/packets/${seq}/decision`),
+      { method: "POST", body: JSON.stringify(request) },
+      isDecisionOutcome,
+    );
   }
 }

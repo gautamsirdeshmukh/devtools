@@ -6,7 +6,7 @@ access: it long-polls the Pipelines stack's desktop queue and calls AWS and GitH
 ## Before you start
 
 - The `Pipelines` stack is deployed (`-c pipelines_enabled=true`). Note its outputs:
-  `DesktopJobsQueueUrl`, `RunTableName`, `ArtifactBucketName`, `AgentTokenSecretArn` and
+  `DesktopJobsQueueUrl`, `RunTableName`, `ArtifactsBucketName`, `AgentTokenSecretArn` and
   `WorkerPolicyArn`.
 - The agents' fine-grained GitHub token (Contents read/write, Metadata read on the forks) is
   stored as the value of the `AgentTokenSecretArn` secret, or in a file readable only by you.

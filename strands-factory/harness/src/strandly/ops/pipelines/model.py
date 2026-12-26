@@ -1,0 +1,155 @@
+"""The shapes the edges accept, validated at the boundary, and how runs and packets are keyed.
+
+They mirror ``pipelines/protocol`` (``inputs::StartRun``, ``inputs::OwnerDecision``,
+``packet::Packet``): what is written here, the orchestrator deserializes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import datetime, timezone
+from typing import Any
+
+#: ``inputs::Pipeline``, serialized kebab-case.
+PIPELINES = ("implement", "port", "review-own", "review-others")
+#: Pipelines whose subject must be a pull request, and the one whose subject must be an issue.
+PR_PIPELINES = frozenset({"review-own", "review-others"})
+ISSUE_PIPELINES = frozenset({"implement"})
+#: Pipelines that publish to a pull request and then watch it.
+WATCHING_PIPELINES = frozenset({"implement", "port", "review-own"})
+
+REPO_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+RUN_ID_RE = re.compile(r"^r-[0-9a-f]{32}$")
+DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+NOTES_MAX = 4000
+
+
+class InvalidRequest(ValueError):
+    """A request the edges refuse: the message is safe to return to the caller."""
+
+
+def now_iso(now: datetime | None = None) -> str:
+    """UTC, second precision, ``Z``: sorts lexically in time order."""
+    return (
+        (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+
+
+def run_id_for(dedup_key: str) -> str:
+    """The run id of a trigger, derived from its dedup key so the same trigger is the same run.
+
+    It is also the durable execution name (at most 64 of ``[a-zA-Z0-9-_]``).
+    """
+    return "r-" + hashlib.sha256(dedup_key.encode()).hexdigest()[:32]
+
+
+def run_pk(run_id: str) -> str:
+    return f"run#{run_id}"
+
+
+def packet_sk(seq: int) -> str:
+    return f"packet#{seq:010d}"
+
+
+def canonical_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def digest(packet_json: str) -> str:
+    """The packet's identity for decisions: the SHA-256 of the stored packet text."""
+    return hashlib.sha256(packet_json.encode()).hexdigest()
+
+
+def repo_name(value: Any) -> str:
+    if not isinstance(value, str) or not REPO_RE.match(value):
+        raise InvalidRequest("repo must be owner/repo")
+    return value.lower()
+
+
+def positive_int(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise InvalidRequest(f"{name} must be a positive integer")
+    return value
+
+
+def index(value: Any, name: str, size: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < size:
+        raise InvalidRequest(f"{name} is out of range")
+    return value
+
+
+def notes_text(value: Any, *, required: bool) -> str | None:
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        if required:
+            raise InvalidRequest("notes are required")
+        raise InvalidRequest("notes must be text")
+    if len(value) > NOTES_MAX:
+        raise InvalidRequest(f"notes must be at most {NOTES_MAX} characters")
+    return value.strip()
+
+
+def start_run(
+    *, pipeline: Any, subject: Any, notes: Any, trigger: str, dedup_key: str
+) -> dict[str, Any]:
+    """A validated ``inputs::StartRun``. Raises :class:`InvalidRequest`."""
+    if pipeline not in PIPELINES:
+        raise InvalidRequest(f"pipeline must be one of {', '.join(PIPELINES)}")
+    if not isinstance(subject, dict):
+        raise InvalidRequest("subject must be {repo, number, pull_request}")
+    pull_request = subject.get("pull_request")
+    if not isinstance(pull_request, bool):
+        raise InvalidRequest("subject.pull_request must be true or false")
+    if pipeline in PR_PIPELINES and not pull_request:
+        raise InvalidRequest(f"{pipeline} runs on a pull request")
+    if pipeline in ISSUE_PIPELINES and pull_request:
+        raise InvalidRequest(f"{pipeline} runs on an issue")
+    return {
+        "run_id": run_id_for(dedup_key),
+        "pipeline": pipeline,
+        "subject": {
+            "repo": repo_name(subject.get("repo")),
+            "number": positive_int(subject.get("number"), "subject.number"),
+            "pull_request": pull_request,
+        },
+        "notes": notes_text(notes, required=False),
+        "trigger": trigger,
+        "dedup_key": dedup_key,
+    }
+
+
+def owner_decision(body: dict[str, Any], packet: dict[str, Any], decided_by: str) -> dict[str, Any]:
+    """An ``inputs::OwnerDecision`` from a decision request against ``packet``.
+
+    ``items`` name needs-you entries and their choices by index into the packet the owner saw
+    (bound by its digest), so the decision carries the exact ids and choice strings.
+    """
+    raw = body.get("decision")
+    kind = raw.get("kind") if isinstance(raw, dict) else None
+    if kind in ("approve", "discard"):
+        decision: dict[str, Any] = {"kind": kind}
+    elif kind == "send_back":
+        decision = {"kind": kind, "notes": notes_text(raw.get("notes"), required=True)}
+    else:
+        raise InvalidRequest("decision.kind must be approve, send_back or discard")
+    needs_you = packet.get("needs_you") or []
+    raw_items = body.get("items", [])
+    if not isinstance(raw_items, list) or len(raw_items) > len(needs_you):
+        raise InvalidRequest("items must be a list of {item, choice}, one per needs-you item")
+    items: list[dict[str, str]] = []
+    seen: set[int] = set()
+    for raw_item in raw_items:
+        if not isinstance(raw_item, dict):
+            raise InvalidRequest("items must be a list of {item, choice}")
+        i = index(raw_item.get("item"), "item", len(needs_you))
+        if i in seen:
+            raise InvalidRequest("each needs-you item takes one choice")
+        seen.add(i)
+        entry = needs_you[i]
+        choice = index(raw_item.get("choice"), "choice", len(entry.get("choices") or []))
+        items.append({"id": entry["id"], "choice": entry["choices"][choice]})
+    return {"decision": decision, "items": items, "decided_by": decided_by}

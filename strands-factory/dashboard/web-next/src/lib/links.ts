@@ -9,6 +9,7 @@
  *   /issues  · /issues/:owner/:repo/:n  issues list · issue detail
  *   /pulls   · /pulls/:owner/:repo/:n   PRs list · PR detail (conversation + files)
  *   /schedules · /schedules/:id         scheduled jobs · one job (runs, revisions)
+ *   /pipelines · /pipelines/:runId      factory runs · one run (`?packet=<seq>` picks its packet)
  *   /settings
  */
 import { itemToSessionId, type SessionKind } from "./sessionId";
@@ -19,6 +20,7 @@ export const ROUTES = {
   issues: "/issues",
   pulls: "/pulls",
   schedules: "/schedules",
+  pipelines: "/pipelines",
   settings: "/settings",
 } as const;
 
@@ -38,6 +40,11 @@ export function sessionLink(sessionId: string): string {
 /** Deep link to a scheduled job's page. */
 export function scheduleLink(id: string): string {
   return `${ROUTES.schedules}/${encodeURIComponent(id)}`;
+}
+
+/** Deep link to a pipeline run, optionally on one of its packets. */
+export function pipelineRunLink(runId: string, packet?: number): string {
+  return `${ROUTES.pipelines}/${encodeURIComponent(runId)}${packet === undefined ? "" : `?packet=${packet}`}`;
 }
 
 /** Deep link to an issue's detail page. `repo` is `owner/repo`. */

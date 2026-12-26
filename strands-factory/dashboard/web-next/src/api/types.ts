@@ -432,6 +432,163 @@ export interface ScheduleRuns {
   complete: boolean;
 }
 
+// --- Pipelines (/api/pipelines/*): the factory's runs and the packets that wait on the owner ------
+
+export type PipelineName = "implement" | "port" | "review-own" | "review-others";
+export type RunStatus = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "TIMED_OUT" | "STOPPED";
+
+/** The issue or PR a run works on. */
+export interface RunSubject {
+  /** "owner/repo" */
+  repo: string;
+  number: number;
+  pull_request: boolean;
+}
+
+export interface RunSummary {
+  run_id: string;
+  pipeline: PipelineName;
+  subject: RunSubject;
+  /** Who started it, such as `github:labeled` or `desktop`. */
+  trigger: string;
+  notes: string | null;
+  created_at: string;
+  status: RunStatus;
+  /** The seq of the packet waiting for the owner, or null when the run waits on nobody. */
+  awaiting: number | null;
+}
+
+/** GET /api/pipelines/runs: newest first. */
+export interface RunsPage {
+  runs: RunSummary[];
+  next_cursor: string | null;
+}
+
+/** One thing that happened in a run, such as `dispatched`, `gate_failed` or `awaiting_owner`. */
+export interface RunEvent {
+  seq: number;
+  kind: string;
+  /** The step and role it is about (`plan/planner`), if any. */
+  job: string | null;
+  detail: Record<string, unknown>;
+}
+
+type PacketState = "awaiting" | "decided";
+export type PacketVerdict = "ready" | "needs_decision" | "stopped" | "review_ready";
+
+/** The owner's overall decision on a packet. */
+export type PacketDecision = { kind: "approve" } | { kind: "send_back"; notes: string } | { kind: "discard" };
+
+/** A recorded decision: the needs-you choices by item id and option text, and who decided. */
+export interface OwnerDecision {
+  decision: PacketDecision;
+  items: { id: string; choice: string }[];
+  /** `portal:<login>`, `slack:<user>` or `iam:<role>`. */
+  decided_by: string;
+}
+
+export interface PacketSummary {
+  seq: number;
+  created_at: string;
+  verdict: PacketVerdict;
+  headline: string;
+  state: PacketState;
+  decision: OwnerDecision | null;
+}
+
+/** GET /api/pipelines/runs/{run_id}. */
+export interface RunDetail {
+  run: RunSummary;
+  events: RunEvent[];
+  packets: PacketSummary[];
+}
+
+export interface NeedsYouItem {
+  id: string;
+  kind: "dispute" | "open_question" | "unverified_risk" | "stuck";
+  summary: string;
+  /** Both sides of it. */
+  detail: string;
+  choices: string[];
+}
+
+export type FindingTier = "red" | "yellow" | "white";
+
+export interface PacketFinding {
+  id: string;
+  tier: FindingTier;
+  title: string;
+  /** open | fixed | withdrawn | disputed */
+  status: string;
+}
+
+interface IssueDraft {
+  repo: string;
+  title: string;
+  body: string;
+}
+
+interface ReviewDraft {
+  /** approve | request_changes | comment */
+  event: string;
+  body: string;
+  comments: { path: string; line: number; body: string }[];
+}
+
+/** One thing Approve publishes. */
+export type PublishAction =
+  | { kind: "push_branch"; repo: string; branch: string; commit: string }
+  | { kind: "open_pull_request"; repo: string; head: string; base: string; title: string; body: string }
+  | { kind: "post_review"; repo: string; number: number; review: ReviewDraft }
+  | { kind: "reply_to_thread"; repo: string; number: number; comment_id: number; body: string }
+  | { kind: "comment"; repo: string; number: number; body: string }
+  | { kind: "file_issue"; issue: IssueDraft };
+
+/** What a run hands the owner. Every text field is agent-written. */
+export interface Packet {
+  run_id: string;
+  pipeline: PipelineName;
+  subject: { repo: string; number: number; title: string; url: string };
+  verdict: PacketVerdict;
+  headline: string;
+  needs_you: NeedsYouItem[];
+  details: {
+    changes: string[];
+    checks: string[];
+    findings: PacketFinding[];
+    issue_drafts: IssueDraft[];
+    review: ReviewDraft | null;
+    diff_url: string | null;
+  };
+  on_approve: PublishAction[];
+}
+
+/** GET /api/pipelines/runs/{run_id}/packets/{seq}. */
+export interface PacketView {
+  run_id: string;
+  seq: number;
+  created_at: string;
+  packet: Packet;
+  /** Sent back with a decision: proves which packet the owner saw. */
+  digest: string;
+  state: PacketState;
+  decision: OwnerDecision | null;
+  decided_at: string | null;
+}
+
+/** POST .../decision: `items` index `packet.needs_you` and each item's `choices`. */
+export interface DecisionRequest {
+  decision: PacketDecision;
+  items: { item: number; choice: number }[];
+  digest: string;
+}
+
+/** 200 accepted, 409 already decided (the first decision wins), 410 the run no longer waits on it. */
+export type DecisionOutcome =
+  | { accepted: true; decision: OwnerDecision }
+  | { accepted: false; reason: "already_decided"; decision: OwnerDecision }
+  | { accepted: false; reason: "not_waiting" };
+
 /**
  * The one interface every view programs against. `live` (src/api/client.ts) and `mock`
  * (src/api/mock.ts) both implement it; src/api/index.ts picks one from RuntimeConfig.dataSource.
@@ -509,4 +666,13 @@ export interface PortalApi {
   previewSchedule(spec: ScheduleSpec & { id?: string }): Promise<SchedulePreview>;
   /** Past runs: the ledger rows of the job's sessions, newest first. */
   listScheduleRuns(id: string, opts?: { days?: number; limit?: number }): Promise<ScheduleRuns>;
+
+  // Pipelines. Only the deployment's owner may read or decide: anyone else gets ApiError 403.
+  /** One page of runs, newest first, and the cursor for the next (null at the end). */
+  listPipelineRuns(limit: number, cursor?: string): Promise<RunsPage>;
+  /** A run with its event log and its packets. */
+  getPipelineRun(runId: string): Promise<RunDetail>;
+  getPipelinePacket(runId: string, seq: number): Promise<PacketView>;
+  /** Decide an awaiting packet; 409 and 410 resolve as outcomes, other failures reject with ApiError. */
+  decidePipelinePacket(runId: string, seq: number, request: DecisionRequest): Promise<DecisionOutcome>;
 }
