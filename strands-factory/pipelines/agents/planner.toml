@@ -1,0 +1,23 @@
+# Placeholder example. Real definitions, with real model ids, live outside this repo.
+role = "planner"
+harness = "claude"
+skill = "planner"
+tools = ["read", "shell", "ask", "web"]
+timeout_secs = 5400
+heartbeat_secs = 300
+
+# Tried in order: a 403 or 404 moves to the next hop at once; a 429 retries, then moves on.
+[[chain]]
+model = "example-frontier-model"
+account = "shared"
+effort = "xhigh"
+
+[[chain]]
+model = "example-frontier-model"
+account = "byoa"
+effort = "xhigh"
+
+[[chain]]
+model = "example-fallback-model"
+account = "shared"
+effort = "xhigh"

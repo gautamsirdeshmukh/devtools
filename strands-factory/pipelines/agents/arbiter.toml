@@ -1,0 +1,7 @@
+# Placeholder example. The arbiter has no harness or chain of its own: it runs as the role that
+# raised the disputed item, on that role's definition, resuming its session when possible.
+role = "arbiter"
+skill = "arbiter"
+tools = ["read", "shell", "ask"]
+timeout_secs = 1800
+heartbeat_secs = 300

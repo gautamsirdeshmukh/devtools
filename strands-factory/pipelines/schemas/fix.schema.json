@@ -1,0 +1,207 @@
+{
+  "$defs": {
+    "CodeRef": {
+      "description": "A place in the code.",
+      "properties": {
+        "line": {
+          "description": "1-based line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Repository-relative path.",
+          "type": "string"
+        },
+        "quote": {
+          "description": "The quoted code or text at that place.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "quote"
+      ],
+      "type": "object"
+    },
+    "Evidence": {
+      "description": "Concrete evidence for a claim.",
+      "oneOf": [
+        {
+          "description": "The code shows it.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/CodeRef",
+              "description": "Where."
+            },
+            "kind": {
+              "const": "code",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A probe shows it.",
+          "properties": {
+            "kind": {
+              "const": "probe",
+              "type": "string"
+            },
+            "probe": {
+              "$ref": "#/$defs/Probe",
+              "description": "What ran."
+            }
+          },
+          "required": [
+            "kind",
+            "probe"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The contract or thread shows it.",
+          "properties": {
+            "kind": {
+              "const": "contract",
+              "type": "string"
+            },
+            "quote": {
+              "description": "The quoted text and its source.",
+              "type": "string"
+            },
+            "source": {
+              "description": "Where the quote comes from.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "quote",
+            "source"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FixAction": {
+      "description": "How the fixer handled an item.",
+      "oneOf": [
+        {
+          "description": "Fixed, with the test that would have caught it.",
+          "properties": {
+            "kind": {
+              "const": "fixed",
+              "type": "string"
+            },
+            "test": {
+              "description": "The test's name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "test"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The item is wrong, or the mutant is equivalent.",
+          "properties": {
+            "argument": {
+              "description": "The argument.",
+              "type": "string"
+            },
+            "evidence": {
+              "$ref": "#/$defs/Evidence",
+              "description": "Why, with evidence."
+            },
+            "kind": {
+              "const": "disputed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "evidence",
+            "argument"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FixResponse": {
+      "description": "The fixer's response to one finding.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/FixAction",
+          "description": "Fixed, or disputed."
+        },
+        "item": {
+          "description": "The finding, a gate failure id, or a surviving mutant id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "action"
+      ],
+      "type": "object"
+    },
+    "Probe": {
+      "description": "A command that was run, and what it did.",
+      "properties": {
+        "command": {
+          "description": "The exact command.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "The commit it ran against.",
+          "type": "string"
+        },
+        "exit_code": {
+          "description": "The process exit code.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "expected": {
+          "description": "What should happen.",
+          "type": "string"
+        },
+        "observed": {
+          "description": "What did happen.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "commit",
+        "expected",
+        "observed",
+        "exit_code"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The fixer's answer to each finding it was given.",
+  "properties": {
+    "responses": {
+      "description": "One response per finding.",
+      "items": {
+        "$ref": "#/$defs/FixResponse"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "responses"
+  ],
+  "title": "FixReport",
+  "type": "object"
+}

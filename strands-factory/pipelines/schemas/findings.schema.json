@@ -1,0 +1,283 @@
+{
+  "$defs": {
+    "CodeRef": {
+      "description": "A place in the code.",
+      "properties": {
+        "line": {
+          "description": "1-based line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Repository-relative path.",
+          "type": "string"
+        },
+        "quote": {
+          "description": "The quoted code or text at that place.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "quote"
+      ],
+      "type": "object"
+    },
+    "Finding": {
+      "description": "One finding.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/CodeRef",
+          "description": "Where."
+        },
+        "category": {
+          "description": "correctness, scope, safety, test, llm-context, docs, maintainability, api, bug, coverage.",
+          "type": "string"
+        },
+        "explanation": {
+          "description": "Caller and input, expected versus observed, and the consequence.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable within the run, such as `reviewer-3`.",
+          "type": "string"
+        },
+        "pre_existing": {
+          "description": "Whether it is already true on the base commit.",
+          "type": "boolean"
+        },
+        "reach": {
+          "$ref": "#/$defs/Reach",
+          "description": "How a user reaches it."
+        },
+        "repro": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FindingRepro"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A runnable reproduction, required for adversarial-tester bugs."
+        },
+        "suggestion": {
+          "description": "A fix for the cause.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "One-line title naming what breaks.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "title",
+        "at",
+        "explanation",
+        "reach",
+        "pre_existing"
+      ],
+      "type": "object"
+    },
+    "FindingRepro": {
+      "description": "A base-versus-head reproduction.",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/Probe",
+          "description": "The probe on the base commit."
+        },
+        "head": {
+          "$ref": "#/$defs/Probe",
+          "description": "The probe on the head commit."
+        },
+        "repeats": {
+          "description": "Attempts and failures, for timing-sensitive results.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "base",
+        "head"
+      ],
+      "type": "object"
+    },
+    "Lens": {
+      "description": "The review lenses.",
+      "oneOf": [
+        {
+          "const": "reviewer",
+          "description": "Correctness, scope, safety, tests, model-facing surface, docs, maintainability.",
+          "type": "string"
+        },
+        {
+          "const": "api-bar-raiser",
+          "description": "Public API design.",
+          "type": "string"
+        },
+        {
+          "const": "adversarial-tester",
+          "description": "Runnable repros against the change.",
+          "type": "string"
+        }
+      ]
+    },
+    "Probe": {
+      "description": "A command that was run, and what it did.",
+      "properties": {
+        "command": {
+          "description": "The exact command.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "The commit it ran against.",
+          "type": "string"
+        },
+        "exit_code": {
+          "description": "The process exit code.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "expected": {
+          "description": "What should happen.",
+          "type": "string"
+        },
+        "observed": {
+          "description": "What did happen.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "commit",
+        "expected",
+        "observed",
+        "exit_code"
+      ],
+      "type": "object"
+    },
+    "Reach": {
+      "description": "How a real caller reaches a behavior through the public surface.",
+      "oneOf": [
+        {
+          "description": "A public caller with realistic input reaches it.",
+          "properties": {
+            "caller": {
+              "description": "The public entry point, such as `Agent(...)` or an exported function.",
+              "type": "string"
+            },
+            "input": {
+              "description": "The input a real caller would produce.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "reachable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "caller",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Only an internal call, impossible input, or input the upstream API rejects reaches it.",
+          "properties": {
+            "kind": {
+              "const": "unreachable",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why no user gets there.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not established.",
+          "properties": {
+            "kind": {
+              "const": "unclear",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One lens's report.",
+  "properties": {
+    "base": {
+      "description": "The base it was compared with.",
+      "type": "string"
+    },
+    "checked": {
+      "description": "What the lens checked, so \"nothing found\" is auditable.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "findings": {
+      "description": "Findings, most severe first.",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "type": "array"
+    },
+    "head": {
+      "description": "The commit reviewed.",
+      "type": "string"
+    },
+    "held": {
+      "description": "Attacks or checks that held.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "lens": {
+      "$ref": "#/$defs/Lens",
+      "description": "The lens."
+    },
+    "questions": {
+      "description": "Design or intent questions with no code defect.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "lens",
+    "head",
+    "base",
+    "findings",
+    "checked",
+    "held",
+    "questions"
+  ],
+  "title": "LensReport",
+  "type": "object"
+}

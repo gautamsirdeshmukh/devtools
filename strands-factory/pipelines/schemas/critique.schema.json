@@ -1,0 +1,309 @@
+{
+  "$defs": {
+    "BugAssessment": {
+      "description": "The planner's assessment of a reported bug.",
+      "properties": {
+        "legitimate": {
+          "description": "Whether the bug is worth fixing: reproduced and reachable with realistic input.",
+          "type": "boolean"
+        },
+        "reach": {
+          "$ref": "#/$defs/Reach",
+          "description": "How a real caller reaches the bug."
+        },
+        "reasoning": {
+          "description": "The reasoning behind `legitimate`.",
+          "type": "string"
+        },
+        "repro": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Probe"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The reproduction on the current code. `None` when it could not be reproduced."
+        }
+      },
+      "required": [
+        "reach",
+        "legitimate",
+        "reasoning"
+      ],
+      "type": "object"
+    },
+    "CodeRef": {
+      "description": "A place in the code.",
+      "properties": {
+        "line": {
+          "description": "1-based line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Repository-relative path.",
+          "type": "string"
+        },
+        "quote": {
+          "description": "The quoted code or text at that place.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "quote"
+      ],
+      "type": "object"
+    },
+    "CritiqueVerdict": {
+      "description": "A critic's verdict.",
+      "oneOf": [
+        {
+          "const": "accept",
+          "description": "The plan can be implemented as written.",
+          "type": "string"
+        },
+        {
+          "const": "revise",
+          "description": "The plan must change.",
+          "type": "string"
+        }
+      ]
+    },
+    "Evidence": {
+      "description": "Concrete evidence for a claim.",
+      "oneOf": [
+        {
+          "description": "The code shows it.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/CodeRef",
+              "description": "Where."
+            },
+            "kind": {
+              "const": "code",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A probe shows it.",
+          "properties": {
+            "kind": {
+              "const": "probe",
+              "type": "string"
+            },
+            "probe": {
+              "$ref": "#/$defs/Probe",
+              "description": "What ran."
+            }
+          },
+          "required": [
+            "kind",
+            "probe"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The contract or thread shows it.",
+          "properties": {
+            "kind": {
+              "const": "contract",
+              "type": "string"
+            },
+            "quote": {
+              "description": "The quoted text and its source.",
+              "type": "string"
+            },
+            "source": {
+              "description": "Where the quote comes from.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "quote",
+            "source"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Objection": {
+      "description": "An objection to a plan.",
+      "properties": {
+        "blocking": {
+          "description": "Whether it blocks the plan.",
+          "type": "boolean"
+        },
+        "claim": {
+          "description": "What is wrong.",
+          "type": "string"
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Evidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The evidence. A blocking objection without evidence is treated as a suggestion."
+        },
+        "section": {
+          "description": "The plan section it concerns: contract, tests, change_map, reuse, risks, bug.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "blocking",
+        "section",
+        "claim"
+      ],
+      "type": "object"
+    },
+    "Probe": {
+      "description": "A command that was run, and what it did.",
+      "properties": {
+        "command": {
+          "description": "The exact command.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "The commit it ran against.",
+          "type": "string"
+        },
+        "exit_code": {
+          "description": "The process exit code.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "expected": {
+          "description": "What should happen.",
+          "type": "string"
+        },
+        "observed": {
+          "description": "What did happen.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "commit",
+        "expected",
+        "observed",
+        "exit_code"
+      ],
+      "type": "object"
+    },
+    "Reach": {
+      "description": "How a real caller reaches a behavior through the public surface.",
+      "oneOf": [
+        {
+          "description": "A public caller with realistic input reaches it.",
+          "properties": {
+            "caller": {
+              "description": "The public entry point, such as `Agent(...)` or an exported function.",
+              "type": "string"
+            },
+            "input": {
+              "description": "The input a real caller would produce.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "reachable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "caller",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Only an internal call, impossible input, or input the upstream API rejects reaches it.",
+          "properties": {
+            "kind": {
+              "const": "unreachable",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why no user gets there.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not established.",
+          "properties": {
+            "kind": {
+              "const": "unclear",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A plan critic's verdict.",
+  "properties": {
+    "bug_check": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BugAssessment"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "For a bug the planner couldn't reproduce or judged contrived: the critic's own attempt."
+    },
+    "objections": {
+      "description": "Objections. Only blocking ones with evidence force a revision.",
+      "items": {
+        "$ref": "#/$defs/Objection"
+      },
+      "type": "array"
+    },
+    "suggestions": {
+      "description": "Non-blocking suggestions for the planner.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "verdict": {
+      "$ref": "#/$defs/CritiqueVerdict",
+      "description": "Accept the plan, or require a revision."
+    }
+  },
+  "required": [
+    "verdict",
+    "objections",
+    "suggestions"
+  ],
+  "title": "Critique",
+  "type": "object"
+}

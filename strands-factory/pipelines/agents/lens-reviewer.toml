@@ -1,0 +1,12 @@
+# Placeholder example. Real definitions, with real model ids, live outside this repo.
+role = "lens-reviewer"
+harness = "codex"
+skill = "lens-reviewer"
+tools = ["read", "shell", "ask", "search_memory", "web"]
+timeout_secs = 3600
+heartbeat_secs = 300
+
+[[chain]]
+model = "example-other-family-model"
+account = "shared"
+effort = "xhigh"

@@ -1,0 +1,630 @@
+{
+  "$defs": {
+    "FixItem": {
+      "description": "One item for the fixer.",
+      "properties": {
+        "description": {
+          "description": "What must be addressed.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "The artifact with full detail.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The finding, gate failure or mutant id.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Where it came from: a lens, `gates`, `review-thread`, `ci`, or `owner`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "description"
+      ],
+      "type": "object"
+    },
+    "Gate": {
+      "description": "Every hard gate, in the order the runner evaluates them.",
+      "oneOf": [
+        {
+          "const": "repo-ci",
+          "description": "The repository's CI: tests, lint, format, types, security audit, build, for every package\nthe change affects.",
+          "type": "string"
+        },
+        {
+          "const": "version-matrix",
+          "description": "The full supported Python and Node version matrix.",
+          "type": "string"
+        },
+        {
+          "const": "integration",
+          "description": "Integration tests against real models.",
+          "type": "string"
+        },
+        {
+          "const": "changed-line-coverage",
+          "description": "Every changed executable line is executed by a test.",
+          "type": "string"
+        },
+        {
+          "const": "mutation",
+          "description": "Mutants of changed code are killed by the tests.",
+          "type": "string"
+        },
+        {
+          "const": "suite-diff",
+          "description": "The full suite on base and head: nothing newly failing, skipped or deleted.",
+          "type": "string"
+        },
+        {
+          "const": "api-diff",
+          "description": "The public API diff: breaking changes only where the plan declared them.",
+          "type": "string"
+        },
+        {
+          "const": "security",
+          "description": "Security and secret scan of the diff.",
+          "type": "string"
+        },
+        {
+          "const": "test-quality",
+          "description": "Test-quality lint of changed tests.",
+          "type": "string"
+        },
+        {
+          "const": "change-map",
+          "description": "The diff touches only files in the accepted change map.",
+          "type": "string"
+        },
+        {
+          "const": "dependencies",
+          "description": "No dependency the plan didn't call for.",
+          "type": "string"
+        },
+        {
+          "const": "tests-fail-first",
+          "description": "The plan's tests fail on base (test-first, before implementation).",
+          "type": "string"
+        },
+        {
+          "const": "tests-pass",
+          "description": "The plan's tests pass on head.",
+          "type": "string"
+        },
+        {
+          "const": "property-tests",
+          "description": "Property-based tests exist where the plan requires them.",
+          "type": "string"
+        },
+        {
+          "const": "proofs",
+          "description": "Kani proofs pass for the code the plan declared critical.",
+          "type": "string"
+        }
+      ]
+    },
+    "Lens": {
+      "description": "The review lenses.",
+      "oneOf": [
+        {
+          "const": "reviewer",
+          "description": "Correctness, scope, safety, tests, model-facing surface, docs, maintainability.",
+          "type": "string"
+        },
+        {
+          "const": "api-bar-raiser",
+          "description": "Public API design.",
+          "type": "string"
+        },
+        {
+          "const": "adversarial-tester",
+          "description": "Runnable repros against the change.",
+          "type": "string"
+        }
+      ]
+    },
+    "PortInput": {
+      "description": "What a port works from.",
+      "properties": {
+        "source_language": {
+          "description": "The source language.",
+          "type": "string"
+        },
+        "source_paths": {
+          "description": "Source implementation and test paths.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target_language": {
+          "description": "The target language.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_language",
+        "target_language",
+        "source_paths"
+      ],
+      "type": "object"
+    },
+    "Revision": {
+      "description": "A plan revision request.",
+      "properties": {
+        "angle": {
+          "description": "The angle this revision takes, when the planning loop is stalled.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "critiques": {
+          "description": "The critiques it must answer.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "description": "The previous plan.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "plan",
+        "critiques"
+      ],
+      "type": "object"
+    },
+    "SubjectRef": {
+      "description": "The item a run is about.",
+      "properties": {
+        "number": {
+          "description": "The issue or PR number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pull_request": {
+          "description": "Whether it is a pull request.",
+          "type": "boolean"
+        },
+        "repo": {
+          "description": "`owner/repo`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "pull_request"
+      ],
+      "type": "object"
+    },
+    "Workspace": {
+      "description": "The code a job works on.",
+      "properties": {
+        "base": {
+          "description": "The commit the change is measured against.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch on the fork that holds this run's work.",
+          "type": "string"
+        },
+        "fork": {
+          "description": "The fork the agents push to, `owner/repo`.",
+          "type": "string"
+        },
+        "head": {
+          "description": "The commit the job starts from.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "The upstream repository, `owner/repo`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "fork",
+        "branch",
+        "base",
+        "head"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The input of each role, tagged by role.",
+  "oneOf": [
+    {
+      "description": "Write or revise a plan. Output: [`Plan`](crate::roles::Plan).",
+      "properties": {
+        "notes": {
+          "description": "The owner's notes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port_target": {
+          "description": "For a port: the target language.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Revision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a revision: the previous plan and the critiques it must answer."
+        },
+        "role": {
+          "const": "planner",
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "#/$defs/SubjectRef",
+          "description": "The issue, or the source feature for a port."
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code."
+        }
+      },
+      "required": [
+        "role",
+        "workspace",
+        "subject"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Critique a plan. Output: [`Critique`](crate::roles::Critique).",
+      "properties": {
+        "check_bug": {
+          "description": "When the planner couldn't reproduce or judged the bug contrived: check it independently.",
+          "type": "boolean"
+        },
+        "focus": {
+          "description": "Which critique: `correctness` or `buildability`.",
+          "type": "string"
+        },
+        "plan": {
+          "description": "The plan to critique.",
+          "type": "string"
+        },
+        "role": {
+          "const": "plan-critic",
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "#/$defs/SubjectRef",
+          "description": "The issue."
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code."
+        }
+      },
+      "required": [
+        "role",
+        "workspace",
+        "subject",
+        "plan",
+        "focus",
+        "check_bug"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Write the plan's tests only, committed before any implementation. Output: none beyond the\ncommit.",
+      "properties": {
+        "plan": {
+          "description": "The accepted plan.",
+          "type": "string"
+        },
+        "role": {
+          "const": "test-writer",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code."
+        }
+      },
+      "required": [
+        "role",
+        "workspace",
+        "plan"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Implement the accepted plan on top of its tests. Output: none beyond the commit.",
+      "properties": {
+        "plan": {
+          "description": "The accepted plan.",
+          "type": "string"
+        },
+        "port": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PortInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a port: the source files and the port guidance."
+        },
+        "role": {
+          "const": "implementer",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code, with the tests commit as head."
+        }
+      },
+      "required": [
+        "role",
+        "workspace",
+        "plan"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Answer review findings, gate failures and surviving mutants. Output:\n[`FixReport`](crate::roles::FixReport).",
+      "properties": {
+        "angle": {
+          "description": "The angle this round takes, when the run is stalled.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "description": "The items to answer.",
+          "items": {
+            "$ref": "#/$defs/FixItem"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "description": "The accepted plan, when the run has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "const": "fixer",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code."
+        }
+      },
+      "required": [
+        "role",
+        "workspace",
+        "items"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Review the change through one lens. Output: [`LensReport`](crate::roles::LensReport).",
+      "properties": {
+        "lens": {
+          "$ref": "#/$defs/Lens",
+          "description": "The lens."
+        },
+        "plan": {
+          "description": "The accepted plan, when the run has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previous": {
+          "description": "Findings from earlier rounds and their status, so the lens re-checks fixes rather than\nre-raising them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "role": {
+          "const": "lens",
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "#/$defs/SubjectRef",
+          "description": "The PR or issue the change claims to address."
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code: `base` and `head` are the comparison."
+        }
+      },
+      "required": [
+        "role",
+        "lens",
+        "workspace",
+        "subject",
+        "previous"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Verify and tier every lens's findings. Output:\n[`Verification`](crate::roles::Verification).",
+      "properties": {
+        "reports": {
+          "description": "Every lens report of this round.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "role": {
+          "const": "verifier",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code."
+        }
+      },
+      "required": [
+        "role",
+        "workspace",
+        "reports"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Rule on a dispute the fixer raised against this role's item. Output:\n[`Ruling`](crate::roles::Ruling).",
+      "properties": {
+        "dispute": {
+          "description": "The fixer's dispute.",
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/FixItem",
+          "description": "The disputed item, as the arbiter raised it."
+        },
+        "role": {
+          "const": "arbiter",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code."
+        }
+      },
+      "required": [
+        "role",
+        "workspace",
+        "item",
+        "dispute"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Validate a port. Output: [`PortValidation`](crate::roles::PortValidation).",
+      "properties": {
+        "port": {
+          "$ref": "#/$defs/PortInput",
+          "description": "The source files and port guidance."
+        },
+        "role": {
+          "const": "port-validator",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code."
+        }
+      },
+      "required": [
+        "role",
+        "workspace",
+        "port"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Draft a review of someone else's PR from the verified findings. Output:\n[`ReviewDraft`](crate::roles::ReviewDraft).",
+      "properties": {
+        "notes": {
+          "description": "The owner's notes from a send-back.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reports": {
+          "description": "Every lens report the verification covers.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "role": {
+          "const": "review-drafter",
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "#/$defs/SubjectRef",
+          "description": "The PR."
+        },
+        "verification": {
+          "description": "The verification of the final round.",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code."
+        }
+      },
+      "required": [
+        "role",
+        "workspace",
+        "subject",
+        "verification",
+        "reports"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Run the deterministic gates. Output: [`GatesReport`](crate::gates::GatesReport).",
+      "properties": {
+        "gates": {
+          "description": "The gates to run.",
+          "items": {
+            "$ref": "#/$defs/Gate"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "description": "The accepted plan, which the change-map, dependency, API, property and proof gates read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "const": "gates",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code."
+        }
+      },
+      "required": [
+        "role",
+        "workspace",
+        "gates"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "RoleInput"
+}

@@ -1,0 +1,94 @@
+{
+  "$defs": {
+    "Pipeline": {
+      "description": "The pipelines.",
+      "oneOf": [
+        {
+          "const": "implement",
+          "description": "Issue to merge-ready PR.",
+          "type": "string"
+        },
+        {
+          "const": "port",
+          "description": "Feature to another language, as a merge-ready PR.",
+          "type": "string"
+        },
+        {
+          "const": "review-own",
+          "description": "The owner's PR to merge-ready.",
+          "type": "string"
+        },
+        {
+          "const": "review-others",
+          "description": "A drafted review of someone else's PR.",
+          "type": "string"
+        }
+      ]
+    },
+    "SubjectRef": {
+      "description": "The item a run is about.",
+      "properties": {
+        "number": {
+          "description": "The issue or PR number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pull_request": {
+          "description": "Whether it is a pull request.",
+          "type": "boolean"
+        },
+        "repo": {
+          "description": "`owner/repo`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "pull_request"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Starts a pipeline run. Sent by the ingress; the durable execution name is derived from\n`dedup_key`, so the same trigger never starts two runs.",
+  "properties": {
+    "dedup_key": {
+      "description": "Identifies the trigger event.",
+      "type": "string"
+    },
+    "notes": {
+      "description": "The owner's notes.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pipeline": {
+      "$ref": "#/$defs/Pipeline",
+      "description": "The pipeline."
+    },
+    "run_id": {
+      "description": "The run id.",
+      "type": "string"
+    },
+    "subject": {
+      "$ref": "#/$defs/SubjectRef",
+      "description": "The issue or PR."
+    },
+    "trigger": {
+      "description": "What started the run: `github:review_requested`, `slack:jarvis`, `desktop`, …",
+      "type": "string"
+    }
+  },
+  "required": [
+    "run_id",
+    "pipeline",
+    "subject",
+    "trigger",
+    "dedup_key"
+  ],
+  "title": "StartRun",
+  "type": "object"
+}

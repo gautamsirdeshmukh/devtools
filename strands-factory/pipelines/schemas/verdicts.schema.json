@@ -1,0 +1,148 @@
+{
+  "$defs": {
+    "Disposition": {
+      "description": "What the verifier did with a finding.",
+      "oneOf": [
+        {
+          "description": "Kept, with its tier.",
+          "properties": {
+            "kind": {
+              "const": "kept",
+              "type": "string"
+            },
+            "tier": {
+              "$ref": "#/$defs/Tier",
+              "description": "Its tier."
+            }
+          },
+          "required": [
+            "kind",
+            "tier"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Same root cause as another finding.",
+          "properties": {
+            "into": {
+              "description": "The finding it merged into.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "merged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "into"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Unreachable, pre-existing, linter-owned, a restatement, or didn't hold.",
+          "properties": {
+            "kind": {
+              "const": "dropped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FindingVerdict": {
+      "description": "The verifier's verdict on one finding.",
+      "properties": {
+        "disposition": {
+          "$ref": "#/$defs/Disposition",
+          "description": "Kept with a tier, merged into another finding, or dropped."
+        },
+        "finding": {
+          "description": "The finding.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, after re-checking the code.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "finding",
+        "disposition",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "IssueDraft": {
+      "description": "A drafted GitHub issue.",
+      "properties": {
+        "body": {
+          "description": "Body: location, repro, why.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "The repository it belongs to.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "title",
+        "body"
+      ],
+      "type": "object"
+    },
+    "Tier": {
+      "description": "A finding's tier, by reachability.",
+      "oneOf": [
+        {
+          "const": "red",
+          "description": "Reachable publicly, consequence worse than a clear error, failure shown.",
+          "type": "string"
+        },
+        {
+          "const": "yellow",
+          "description": "Reachable, bounded consequence.",
+          "type": "string"
+        },
+        {
+          "const": "white",
+          "description": "Contrived, hypothetical or style.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The verifier's output: every finding kept or dropped, and tiered.",
+  "properties": {
+    "issue_drafts": {
+      "description": "Pre-existing bugs that pass the filing gate, as drafted issues.",
+      "items": {
+        "$ref": "#/$defs/IssueDraft"
+      },
+      "type": "array"
+    },
+    "verdicts": {
+      "description": "One verdict per finding from every lens.",
+      "items": {
+        "$ref": "#/$defs/FindingVerdict"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "verdicts",
+    "issue_drafts"
+  ],
+  "title": "Verification",
+  "type": "object"
+}

@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "Decision": {
+      "description": "The owner's overall decision.",
+      "oneOf": [
+        {
+          "description": "Publish exactly what the packet's `on_approve` lists.",
+          "properties": {
+            "kind": {
+              "const": "approve",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Go back into the pipeline with these notes.",
+          "properties": {
+            "kind": {
+              "const": "send_back",
+              "type": "string"
+            },
+            "notes": {
+              "description": "The notes.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "notes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Stop the run without publishing.",
+          "properties": {
+            "kind": {
+              "const": "discard",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ItemChoice": {
+      "description": "The owner's choice on one needs-you item.",
+      "properties": {
+        "choice": {
+          "description": "The chosen option, one of the item's `choices`.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The needs-you item.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "choice"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The owner's decision on a packet, delivered through the packet's callback.",
+  "properties": {
+    "decided_by": {
+      "description": "Who decided (the Slack or portal identity), for the record.",
+      "type": "string"
+    },
+    "decision": {
+      "$ref": "#/$defs/Decision",
+      "description": "The overall decision."
+    },
+    "items": {
+      "default": [],
+      "description": "Choices for individual needs-you items: item id to the chosen option.",
+      "items": {
+        "$ref": "#/$defs/ItemChoice"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "decision",
+    "decided_by"
+  ],
+  "title": "OwnerDecision",
+  "type": "object"
+}

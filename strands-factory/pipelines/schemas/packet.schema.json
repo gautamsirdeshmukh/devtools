@@ -1,0 +1,547 @@
+{
+  "$defs": {
+    "Details": {
+      "description": "The collapsed detail of a packet.",
+      "properties": {
+        "changes": {
+          "description": "What changed, in at most three bullets.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "checks": {
+          "description": "One line per gate.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "diff_url": {
+          "description": "The compare link for the change.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "findings": {
+          "description": "Open findings by tier, white included.",
+          "items": {
+            "$ref": "#/$defs/PacketFinding"
+          },
+          "type": "array"
+        },
+        "issue_drafts": {
+          "description": "Drafted issues for pre-existing bugs.",
+          "items": {
+            "$ref": "#/$defs/IssueDraft"
+          },
+          "type": "array"
+        },
+        "portal_url": {
+          "description": "The portal page with everything.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewDraft"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The drafted review, for review-others."
+        }
+      },
+      "required": [
+        "changes",
+        "checks",
+        "findings",
+        "issue_drafts"
+      ],
+      "type": "object"
+    },
+    "InlineComment": {
+      "description": "One inline review comment.",
+      "properties": {
+        "body": {
+          "description": "The comment, at most 15 visible lines, evidence collapsed.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The line on the head side.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Repository-relative path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "body"
+      ],
+      "type": "object"
+    },
+    "IssueDraft": {
+      "description": "A drafted GitHub issue.",
+      "properties": {
+        "body": {
+          "description": "Body: location, repro, why.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "The repository it belongs to.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "title",
+        "body"
+      ],
+      "type": "object"
+    },
+    "NeedsYou": {
+      "description": "One item that needs the owner.",
+      "properties": {
+        "choices": {
+          "description": "The choices offered, such as `side with reviewer` / `side with fixer`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "detail": {
+          "description": "Both sides, collapsed.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable within the run; the owner's decision button names it.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/NeedsYouKind",
+          "description": "What kind of decision."
+        },
+        "summary": {
+          "description": "One line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "summary",
+        "detail",
+        "choices"
+      ],
+      "type": "object"
+    },
+    "NeedsYouKind": {
+      "description": "The kinds of decisions a packet can ask for.",
+      "oneOf": [
+        {
+          "const": "dispute",
+          "description": "A finding the fixer and reviewer couldn't settle.",
+          "type": "string"
+        },
+        {
+          "const": "open_question",
+          "description": "A design question the agents couldn't answer.",
+          "type": "string"
+        },
+        {
+          "const": "unverified_risk",
+          "description": "A risk no gate or probe could verify.",
+          "type": "string"
+        },
+        {
+          "const": "stuck",
+          "description": "The run is stuck after every angle.",
+          "type": "string"
+        }
+      ]
+    },
+    "PacketFinding": {
+      "description": "A finding as the packet shows it.",
+      "properties": {
+        "id": {
+          "description": "The finding.",
+          "type": "string"
+        },
+        "status": {
+          "description": "open, fixed, withdrawn, or disputed.",
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier",
+          "description": "Its tier."
+        },
+        "title": {
+          "description": "Its title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tier",
+        "title",
+        "status"
+      ],
+      "type": "object"
+    },
+    "PublishAction": {
+      "description": "One thing Approve publishes.",
+      "oneOf": [
+        {
+          "description": "Push commits to the PR's branch.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "type": "string"
+            },
+            "commit": {
+              "description": "The commit to push.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "push_branch",
+              "type": "string"
+            },
+            "repo": {
+              "description": "`owner/repo` of the branch.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "repo",
+            "branch",
+            "commit"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Open a pull request.",
+          "properties": {
+            "base": {
+              "description": "The base branch.",
+              "type": "string"
+            },
+            "body": {
+              "description": "Body.",
+              "type": "string"
+            },
+            "head": {
+              "description": "`owner:branch` of the head.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "open_pull_request",
+              "type": "string"
+            },
+            "repo": {
+              "description": "The base repository.",
+              "type": "string"
+            },
+            "title": {
+              "description": "Title.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "repo",
+            "head",
+            "base",
+            "title",
+            "body"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Post a review.",
+          "properties": {
+            "kind": {
+              "const": "post_review",
+              "type": "string"
+            },
+            "number": {
+              "description": "The PR.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "description": "The repository.",
+              "type": "string"
+            },
+            "review": {
+              "$ref": "#/$defs/ReviewDraft",
+              "description": "The review."
+            }
+          },
+          "required": [
+            "kind",
+            "repo",
+            "number",
+            "review"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reply on a review thread.",
+          "properties": {
+            "body": {
+              "description": "The reply.",
+              "type": "string"
+            },
+            "comment_id": {
+              "description": "The review comment the reply answers.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "reply_to_thread",
+              "type": "string"
+            },
+            "number": {
+              "description": "The PR.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "description": "The repository.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "repo",
+            "number",
+            "comment_id",
+            "body"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Comment on an issue or PR.",
+          "properties": {
+            "body": {
+              "description": "The comment.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "comment",
+              "type": "string"
+            },
+            "number": {
+              "description": "The issue or PR.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "description": "The repository.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "repo",
+            "number",
+            "body"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "File an issue.",
+          "properties": {
+            "issue": {
+              "$ref": "#/$defs/IssueDraft",
+              "description": "The drafted issue."
+            },
+            "kind": {
+              "const": "file_issue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "issue"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ReviewDraft": {
+      "description": "A drafted review of someone else's pull request.",
+      "properties": {
+        "body": {
+          "description": "The TL;DR body: verdict and headline visible, detail collapsed.",
+          "type": "string"
+        },
+        "comments": {
+          "description": "Inline comments, only for red and the top yellow findings.",
+          "items": {
+            "$ref": "#/$defs/InlineComment"
+          },
+          "type": "array"
+        },
+        "event": {
+          "description": "approve, request_changes, or comment.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "body",
+        "comments"
+      ],
+      "type": "object"
+    },
+    "Subject": {
+      "description": "The item a run is about.",
+      "properties": {
+        "number": {
+          "description": "The issue or PR number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "description": "`owner/repo`.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Its title.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its URL.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "title",
+        "url"
+      ],
+      "type": "object"
+    },
+    "Tier": {
+      "description": "A finding's tier, by reachability.",
+      "oneOf": [
+        {
+          "const": "red",
+          "description": "Reachable publicly, consequence worse than a clear error, failure shown.",
+          "type": "string"
+        },
+        {
+          "const": "yellow",
+          "description": "Reachable, bounded consequence.",
+          "type": "string"
+        },
+        {
+          "const": "white",
+          "description": "Contrived, hypothetical or style.",
+          "type": "string"
+        }
+      ]
+    },
+    "Verdict": {
+      "description": "The packet's verdict.",
+      "oneOf": [
+        {
+          "const": "ready",
+          "description": "Every gate passed and no red or yellow finding is open.",
+          "type": "string"
+        },
+        {
+          "const": "needs_decision",
+          "description": "Ready except for items that need the owner.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "The run stopped short: every angle was tried, or the bug isn't real.",
+          "type": "string"
+        },
+        {
+          "const": "review_ready",
+          "description": "A drafted review of someone else's PR, ready to post.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A review packet.",
+  "properties": {
+    "details": {
+      "$ref": "#/$defs/Details",
+      "description": "Collapsed detail."
+    },
+    "headline": {
+      "description": "One line, such as \"Ready to merge: retries timeouts in the Bedrock model (#123)\".",
+      "type": "string"
+    },
+    "needs_you": {
+      "description": "What needs the owner's judgment. Empty when nothing does.",
+      "items": {
+        "$ref": "#/$defs/NeedsYou"
+      },
+      "type": "array"
+    },
+    "on_approve": {
+      "description": "What Approve does: the publish actions it will take.",
+      "items": {
+        "$ref": "#/$defs/PublishAction"
+      },
+      "type": "array"
+    },
+    "pipeline": {
+      "description": "The pipeline: implement, port, review-own, review-others.",
+      "type": "string"
+    },
+    "run_id": {
+      "description": "The run.",
+      "type": "string"
+    },
+    "subject": {
+      "$ref": "#/$defs/Subject",
+      "description": "The pull request or issue the run is about."
+    },
+    "verdict": {
+      "$ref": "#/$defs/Verdict",
+      "description": "The verdict."
+    }
+  },
+  "required": [
+    "run_id",
+    "pipeline",
+    "subject",
+    "verdict",
+    "headline",
+    "needs_you",
+    "details",
+    "on_approve"
+  ],
+  "title": "Packet",
+  "type": "object"
+}
