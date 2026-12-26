@@ -11,7 +11,7 @@ use std::time::Duration;
 use pipelines_protocol::job::{Executor, Job, JobEnvelope, Limits};
 use pipelines_worker::agent::Runner;
 use pipelines_worker::aws::{
-    AwsError, BoxFut, Callbacks, Identity, Message, Queue, RunItem, RunLog, Runtime, Store,
+    AwsError, BoxFut, Callbacks, Identity, Message, Queue, RunItem, RunLog, Store,
 };
 use pipelines_worker::chain::Throttle;
 use pipelines_worker::cli::Clis;
@@ -69,26 +69,6 @@ impl RunLog for MemRunLog {
             }
             items.push(item);
             Ok(())
-        })
-    }
-}
-
-#[derive(Default)]
-pub struct FakeRuntime {
-    pub calls: Mutex<Vec<(String, Value)>>,
-}
-
-impl Runtime for FakeRuntime {
-    fn invoke<'a>(
-        &'a self,
-        session: &'a str,
-        payload: Vec<u8>,
-    ) -> BoxFut<'a, Result<Vec<u8>, AwsError>> {
-        Box::pin(async move {
-            let payload: Value =
-                serde_json::from_slice(&payload).map_err(|e| AwsError::Other(e.to_string()))?;
-            lock(&self.calls).push((session.to_owned(), payload));
-            Ok(br#"{"answer": "from the harness"}"#.to_vec())
         })
     }
 }
@@ -259,8 +239,8 @@ pub fn sh(dir: &Path, script: &str) -> Result<String, String> {
 pub const PLANNER: &str = r#"
 role = "planner"
 harness = "claude"
-skill = "plan.md"
-tools = ["Read", "Bash(git log:*)"]
+skill = "plan"
+tools = ["read", "shell", "ask"]
 timeout_secs = 60
 heartbeat_secs = 10
 chain = [
@@ -268,39 +248,31 @@ chain = [
   { model = "claude-fable-5-2", account = "byoa", effort = "xhigh" },
   { model = "claude-fable-5", account = "shared", effort = "xhigh" },
 ]
+alternate = { harness = "codex", chain = [{ model = "global.openai.gpt-6.2-astra", account = "shared", effort = "xhigh" }] }
 "#;
 
 const CRITIC: &str = r#"
 role = "critic"
 harness = "codex"
-skill = "plan.md"
-tools = []
+skill = "plan"
+tools = ["read", "shell", "ask"]
 timeout_secs = 60
 heartbeat_secs = 10
 chain = [
   { model = "global.openai.gpt-6.2-astra", account = "shared", effort = "xhigh" },
   { model = "global.openai.gpt-6.1", account = "shared", effort = "high" },
 ]
+alternate = { harness = "claude", chain = [{ model = "claude-opus-5-6", account = "shared", effort = "xhigh" }] }
 "#;
 
 const IMPLEMENTER: &str = r#"
 role = "implementer"
 harness = "claude"
-skill = "plan.md"
-tools = ["Read", "Edit", "Bash(git commit:*)"]
+skill = "plan"
+tools = ["read", "shell", "edit", "ask"]
 timeout_secs = 60
 heartbeat_secs = 10
 chain = [{ model = "claude-opus-5-6", account = "shared", effort = "xhigh" }]
-"#;
-
-const PACKER: &str = r#"
-role = "packer"
-harness = "strands"
-skill = "plan.md"
-tools = []
-timeout_secs = 60
-heartbeat_secs = 10
-chain = [{ model = "claude-opus-5-6", account = "shared", effort = "high" }]
 "#;
 
 /// A valid plan, which the fake CLIs copy to the output file on `ok`.
@@ -308,9 +280,14 @@ pub fn plan() -> Value {
     json!({
         "contract": {"summary": "s", "acceptance_criteria": ["c"], "out_of_scope": [], "rejected_claims": []},
         "tests": [], "change_map": [], "reuse": [], "public_api_changes": [], "new_dependencies": [],
-        "needs_property_tests": false, "critical_rust": [], "parity_out_of_scope": [], "bug": null,
+        "needs_property_tests": false, "critical_rust": [], "parity_out_of_scope": [], "port_map": [], "bug": null,
         "risks": [], "open_questions": [],
     })
+}
+
+/// A valid implementation report.
+pub fn implementation() -> Value {
+    json!({"decisions": [], "language_gaps": [], "tests_fail_first": []})
 }
 
 /// A valid critique.
@@ -331,7 +308,6 @@ pub struct Kit {
     pub worker: Arc<Worker>,
     pub store: Arc<MemStore>,
     pub runlog: Arc<MemRunLog>,
-    pub runtime: Arc<FakeRuntime>,
     pub identity: Arc<FakeIdentity>,
     pub notifier: Arc<FakeNotifier>,
     pub base: String,
@@ -365,7 +341,10 @@ impl Kit {
         };
         if let Some(live) = live {
             for (name, contents) in live.files {
-                std::fs::write(root.join(name), contents).map_err(|e| e.to_string())?;
+                let path = root.join(name);
+                std::fs::create_dir_all(path.parent().unwrap_or(root))
+                    .map_err(|e| e.to_string())?;
+                std::fs::write(path, contents).map_err(|e| e.to_string())?;
             }
             clis = live.clis;
         }
@@ -373,7 +352,6 @@ impl Kit {
             .map_err(|e| e.to_string())?;
         let store = Arc::new(MemStore::default());
         let runlog = Arc::new(MemRunLog::default());
-        let runtime = Arc::new(FakeRuntime::default());
         let identity = Arc::new(FakeIdentity {
             healthy: AtomicBool::new(true),
         });
@@ -397,7 +375,6 @@ impl Kit {
             }),
             store: store.clone(),
             runlog: runlog.clone(),
-            runtime: runtime.clone(),
         };
         let worker = Worker::new(
             agents,
@@ -418,7 +395,6 @@ impl Kit {
             worker: Arc::new(worker),
             store,
             runlog,
-            runtime,
             identity,
             notifier,
             base,
@@ -426,6 +402,9 @@ impl Kit {
         };
         kit.output("claude", &plan())?;
         kit.output("codex", &critique())?;
+        for cli in ["claude", "codex"] {
+            kit.output_named(cli, "implementation.json", &implementation())?;
+        }
         Ok(kit)
     }
 
@@ -443,6 +422,13 @@ impl Kit {
             value.to_string(),
         )
         .map_err(|e| e.to_string())
+    }
+
+    /// Sets what the fake CLI writes when its output file is named `name`.
+    pub fn output_named(&self, cli: &str, name: &str, value: &Value) -> Result<(), String> {
+        let dir = self.dir.path().join(cli).join("outputs");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(name), value.to_string()).map_err(|e| e.to_string())
     }
 
     /// Every call to the fake CLI: model, session mode, session id, first prompt line.
@@ -469,6 +455,13 @@ impl Kit {
     pub fn planner_input(&self) -> Value {
         json!({"role": "planner", "workspace": self.workspace(&self.head), "subject": Self::subject(),
                "notes": null, "revision": null, "port_target": null})
+    }
+
+    /// A planner revising its plan, taking `angle`.
+    pub fn replan_input(&self, angle: &Value) -> Value {
+        json!({"role": "planner", "workspace": self.workspace(&self.head), "subject": Self::subject(),
+               "notes": null, "port_target": null,
+               "revision": {"plan": "s3://artifacts/runs/run-1/plan/planner/plan.json", "critiques": [], "angle": angle}})
     }
 
     pub fn critic_input(&self) -> Value {
@@ -535,8 +528,8 @@ fn fixtures(root: &Path) -> Result<(String, String), String> {
         ("agents/planner.toml", PLANNER),
         ("agents/critic.toml", CRITIC),
         ("agents/implementer.toml", IMPLEMENTER),
-        ("agents/packer.toml", PACKER),
-        ("skills/plan.md", "THE SKILL"),
+        ("skills/plan/SKILL.md", "THE SKILL"),
+        ("skills/arbiter/SKILL.md", "THE ARBITER SKILL"),
         ("token", "secret-token\n"),
     ] {
         let path = root.join(name);

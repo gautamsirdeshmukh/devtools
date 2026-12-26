@@ -1,6 +1,6 @@
 //! A scripted world for pipeline tests: fake executors whose role outputs arrive through the
-//! local runner's callbacks, a fake artifact store, run log and publisher, and builders for every
-//! role output.
+//! local runner's callbacks, a fake artifact store, run log and packet store, and builders for
+//! every role output.
 
 #![allow(dead_code)] // reason: each test file uses a different part of the harness
 
@@ -10,10 +10,7 @@ use std::sync::{Arc, Mutex};
 use aws_durable_execution_sdk::test_util::{CallbackReply, LocalRunner, TestResult};
 use aws_durable_execution_sdk::{BoxError, DurableContext};
 use pipelines_orchestrator::artifacts::ArtifactStore;
-use pipelines_orchestrator::contract::{
-    Intake, PublishRequest, Published, PushTarget, RunRequest, artifact,
-};
-use pipelines_orchestrator::publish::Publisher;
+use pipelines_orchestrator::owner::{PacketStore, StoredPacket};
 use pipelines_orchestrator::runlog::{RunEvent, RunLog};
 use pipelines_orchestrator::transport::Transport;
 use pipelines_orchestrator::{RunOutcome, Services, pipelines};
@@ -21,17 +18,28 @@ use pipelines_protocol::gates::{Gate, GateFailure, GateResult, GateStatus, Gates
 use pipelines_protocol::inputs::{
     Decision, ItemChoice, OwnerDecision, Pipeline, RoleInput, StartRun, SubjectRef, Workspace,
 };
-use pipelines_protocol::job::{Artifact, JobEnvelope, JobResult, Measured, Outcome};
+use pipelines_protocol::job::{Artifact, Executor, JobEnvelope, JobResult, Measured, Outcome};
 use pipelines_protocol::packet::Packet;
 use pipelines_protocol::roles::{
     BugAssessment, CodeRef, Contract, Critique, CritiqueVerdict, Disposition, Evidence, Finding,
-    FindingVerdict, FixAction, FixReport, FixResponse, Lens, LensReport, Objection, Plan,
-    PlannedChange, PlannedTest, Reach, ReviewDraft, Ruling, RulingOutcome, TestKind, Tier,
-    Verification,
+    FindingVerdict, FixAction, FixReport, FixResponse, ImplementationReport, Intake, Lens,
+    LensReport, LensVerdict, Objection, Plan, PlannedChange, PlannedTest, PushTarget, Reach,
+    ReviewDraft, Ruling, RulingOutcome, TestKind, Tier, Verification,
 };
 use serde::Serialize;
 
 pub const BASE: &str = "base0";
+pub const INTAKE: &str = "intake.json";
+pub const PLAN: &str = "plan.json";
+pub const CRITIQUE: &str = "critique.json";
+pub const IMPLEMENTATION: &str = "implementation.json";
+pub const FINDINGS: &str = "findings.json";
+pub const VERDICTS: &str = "verdicts.json";
+pub const FIX: &str = "fix.json";
+pub const RULING: &str = "ruling.json";
+pub const PORT_VALIDATION: &str = "port-validation.json";
+pub const REVIEW_DRAFT: &str = "review-draft.json";
+pub const GATES: &str = "gates.json";
 pub const REPO: &str = "strands-agents/harness-sdk";
 
 /// Every outside service at once, recording what the run did.
@@ -40,7 +48,7 @@ pub struct Fake {
     sent: Arc<Mutex<Vec<JobEnvelope>>>,
     store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     log: Arc<Mutex<Vec<RunEvent>>>,
-    published: Arc<Mutex<Vec<PublishRequest>>>,
+    packets: Arc<Mutex<Vec<StoredPacket>>>,
 }
 
 impl Transport for Fake {
@@ -71,9 +79,12 @@ impl RunLog for Fake {
     }
 }
 
-impl Publisher for Fake {
-    async fn send(&self, request: PublishRequest) -> Result<(), BoxError> {
-        self.published.lock().expect("lock").push(request);
+impl PacketStore for Fake {
+    async fn put(&self, packet: StoredPacket) -> Result<(), BoxError> {
+        let mut packets = self.packets.lock().expect("lock");
+        if !packets.iter().any(|p| p.seq == packet.seq) {
+            packets.push(packet);
+        }
         Ok(())
     }
 }
@@ -134,9 +145,15 @@ impl Harness {
         self.result(op, Some(commit), vec![artifact])
     }
 
-    /// The job `op` completes on `commit` with no output.
+    /// The committing job `op` completes on `commit`, with an empty implementation report.
     pub fn commit(&mut self, op: &str, commit: &str) -> &mut Self {
-        self.result(op, Some(commit), Vec::new())
+        let report = ImplementationReport {
+            decisions: Vec::new(),
+            language_gaps: Vec::new(),
+            tests_fail_first: Vec::new(),
+        };
+        let artifact = self.store(op, IMPLEMENTATION, &report);
+        self.result(op, Some(commit), vec![artifact])
     }
 
     fn result(&mut self, op: &str, commit: Option<&str>, artifacts: Vec<Artifact>) -> &mut Self {
@@ -145,7 +162,7 @@ impl Harness {
             measured: Measured {
                 commit: commit.map(str::to_owned),
                 exit_code: Some(0),
-                model: Some("model".into()),
+                hop: None,
                 diff: None,
             },
             claim: Some("done".into()),
@@ -172,31 +189,28 @@ impl Harness {
             decided_by: "owner".into(),
         };
         self.queue(
-            &format!("owner-{n}"),
+            &pipelines_orchestrator::owner::operation_name(n),
             CallbackReply::success(&decision).expect("reply"),
         )
     }
 
-    /// The publish function reports for packet `n`.
-    pub fn publish(&mut self, n: u32, pull_request: Option<u64>) -> &mut Self {
-        self.queue(
-            &format!("publish-{n}"),
-            CallbackReply::success(&Published { pull_request }).expect("reply"),
-        )
+    /// The publish job of packet `n` completes.
+    pub fn publish(&mut self, n: u32) -> &mut Self {
+        self.result(&format!("publish-{n}/publish"), None, Vec::new())
     }
 
     /// Runs `request` to its end, or to the first callback with no reply.
-    pub async fn run(&mut self, request: RunRequest) -> Run {
+    pub async fn run(&mut self, request: StartRun) -> Run {
         let runner = self.runner.take().expect("runner");
         let fake = self.fake.clone();
         let result = runner
             .run(
-                move |request: RunRequest, ctx: DurableContext| {
+                move |request: StartRun, ctx: DurableContext| {
                     let services = Services {
                         jobs: fake.clone(),
                         log: fake.clone(),
                         store: fake.clone(),
-                        publisher: fake.clone(),
+                        packets: fake.clone(),
                     };
                     async move {
                         let outcome = pipelines::run(ctx, services, request).await;
@@ -270,11 +284,9 @@ impl Run {
 
     /// Every packet put in front of the owner, in order.
     pub fn packets(&self) -> Vec<Packet> {
-        self.events()
-            .into_iter()
-            .filter(|e| e.kind == "awaiting_owner")
-            .map(|e| serde_json::from_value(e.detail["packet"].clone()).expect("a packet"))
-            .collect()
+        let mut stored = self.fake.packets.lock().expect("lock").clone();
+        stored.sort_by_key(|p| p.seq);
+        stored.into_iter().map(|p| p.packet).collect()
     }
 
     pub fn packet(&self, n: usize) -> Packet {
@@ -284,28 +296,43 @@ impl Run {
             .unwrap_or_else(|| panic!("no packet {n}: {:?}", self.kinds()))
     }
 
-    pub fn published(&self) -> Vec<PublishRequest> {
-        self.fake.published.lock().expect("lock").clone()
+    /// Every packet handed to delivery, with its callback.
+    pub fn stored_packets(&self) -> Vec<StoredPacket> {
+        let mut stored = self.fake.packets.lock().expect("lock").clone();
+        stored.sort_by_key(|p| p.seq);
+        stored
+    }
+
+    /// The packets the publish jobs were sent for.
+    pub fn published(&self) -> Vec<u32> {
+        self.envelopes()
+            .into_iter()
+            .filter(|e| e.job.executor == Executor::Publish)
+            .map(
+                |e| match serde_json::from_value(e.job.input).expect("a role input") {
+                    RoleInput::Publish { packet } => packet.seq,
+                    other => panic!("a publish job with input {other:?}"),
+                },
+            )
+            .collect()
     }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Requests and intake
 
-pub fn request(pipeline: Pipeline, number: u64, notes: Option<&str>) -> RunRequest {
-    RunRequest {
-        start: StartRun {
-            run_id: "run-1".into(),
-            pipeline,
-            subject: SubjectRef {
-                repo: REPO.into(),
-                number,
-                pull_request: !matches!(pipeline, Pipeline::Implement),
-            },
-            notes: notes.map(str::to_owned),
-            trigger: "desktop".into(),
-            dedup_key: "key".into(),
+pub fn request(pipeline: Pipeline, number: u64, notes: Option<&str>) -> StartRun {
+    StartRun {
+        run_id: "run-1".into(),
+        pipeline,
+        subject: SubjectRef {
+            repo: REPO.into(),
+            number,
+            pull_request: !matches!(pipeline, Pipeline::Implement),
         },
+        notes: notes.map(str::to_owned),
+        trigger: "desktop".into(),
+        dedup_key: "key".into(),
         port_target: matches!(pipeline, Pipeline::Port).then(|| "rust".to_owned()),
     }
 }
@@ -353,6 +380,7 @@ pub fn plan() -> Plan {
             kind: TestKind::Normal,
             input: "a call with timeout=5 that fails once".into(),
             expected: "the retry has timeout=5".into(),
+            source_test: None,
         }],
         change_map: vec![PlannedChange {
             path: "src/retry.py".into(),
@@ -364,6 +392,7 @@ pub fn plan() -> Plan {
         needs_property_tests: false,
         critical_rust: Vec::new(),
         parity_out_of_scope: Vec::new(),
+        port_map: Vec::new(),
         bug: None,
         risks: Vec::new(),
         open_questions: Vec::new(),
@@ -376,6 +405,7 @@ fn assessment(legitimate: bool, reasoning: &str) -> BugAssessment {
         reach: Reach::Unclear,
         legitimate,
         reasoning: reasoning.into(),
+        issue_comment: None,
     }
 }
 
@@ -518,6 +548,9 @@ pub fn lens(lens: Lens, findings: Vec<Finding>) -> LensReport {
         checked: vec!["the retry path".into()],
         held: Vec::new(),
         questions: Vec::new(),
+        verdict: LensVerdict::Approve,
+        alternative: None,
+        previous_status: Vec::new(),
     }
 }
 
@@ -541,6 +574,7 @@ pub fn fixed(item: &str) -> FixResponse {
         action: FixAction::Fixed {
             test: format!("test_{item}"),
         },
+        reply: None,
     }
 }
 
@@ -554,6 +588,7 @@ pub fn disputed(item: &str) -> FixResponse {
             },
             argument: format!("{item} is out of scope"),
         },
+        reply: None,
     }
 }
 
@@ -582,25 +617,25 @@ pub fn draft(body: &str) -> ReviewDraft {
 
 /// Intake of an issue at the base.
 pub fn intake_issue(h: &mut Harness) {
-    h.job("intake/intake", artifact::INTAKE, &intake(BASE));
+    h.job("intake/intake", INTAKE, &intake(BASE));
 }
 
 /// Plan round `p`, which both critics accept independently.
 pub fn plan_accepted(h: &mut Harness, p: u32, plan: &Plan) {
-    h.job(&format!("plan-{p}/planner"), artifact::PLAN, plan);
+    h.job(&format!("plan-{p}/planner"), PLAN, plan);
     critics(h, &format!("critique-{p}"), &accept(), &accept());
 }
 
 /// Both critics of `step` return their critiques.
 pub fn critics(h: &mut Harness, step: &str, correctness: &Critique, buildability: &Critique) {
     h.job(
-        &format!("{step}/correctness-critic"),
-        artifact::CRITIQUE,
+        &format!("{step}/plan-critic-correctness"),
+        CRITIQUE,
         correctness,
     );
     h.job(
-        &format!("{step}/buildability-critic"),
-        artifact::CRITIQUE,
+        &format!("{step}/plan-critic-buildability"),
+        CRITIQUE,
         buildability,
     );
 }
@@ -608,7 +643,7 @@ pub fn critics(h: &mut Harness, step: &str, correctness: &Critique, buildability
 /// The tests commit, and test-first round `r` passing.
 pub fn tests_written(h: &mut Harness, r: u32) {
     h.commit("build/test-writer", "tests1");
-    h.job(&format!("round-{r}/gates"), artifact::GATES, &pass());
+    h.job(&format!("round-{r}/gates"), GATES, &pass());
 }
 
 /// Review round `r`: `gates`, the reviewer reporting `findings`, the other lenses nothing, and
@@ -620,32 +655,28 @@ pub fn round(
     findings: Vec<Finding>,
     kept: &[(&str, Tier)],
 ) {
-    h.job(&format!("round-{r}/gates"), artifact::GATES, gates);
+    h.job(&format!("round-{r}/gates"), GATES, gates);
     lenses(h, r, findings, kept);
 }
 
 /// The lenses and verifier of round `r`.
 pub fn lenses(h: &mut Harness, r: u32, findings: Vec<Finding>, kept: &[(&str, Tier)]) {
     h.job(
-        &format!("round-{r}/reviewer"),
-        artifact::FINDINGS,
+        &format!("round-{r}/lens-reviewer"),
+        FINDINGS,
         &lens(Lens::Reviewer, findings),
     );
     h.job(
-        &format!("round-{r}/api-bar-raiser"),
-        artifact::FINDINGS,
+        &format!("round-{r}/lens-api-bar-raiser"),
+        FINDINGS,
         &lens(Lens::ApiBarRaiser, Vec::new()),
     );
     h.job(
-        &format!("round-{r}/adversarial-tester"),
-        artifact::FINDINGS,
+        &format!("round-{r}/lens-adversarial-tester"),
+        FINDINGS,
         &lens(Lens::AdversarialTester, Vec::new()),
     );
-    h.job(
-        &format!("round-{r}/verifier"),
-        artifact::VERDICTS,
-        &verdicts(kept),
-    );
+    h.job(&format!("round-{r}/verifier"), VERDICTS, &verdicts(kept));
 }
 
 /// A review round with nothing to fix.
@@ -666,7 +697,7 @@ pub fn built(h: &mut Harness) {
 pub fn fix(h: &mut Harness, r: u32, commit: &str, responses: Vec<FixResponse>) {
     h.commit_with(
         &format!("fix-{r}/fixer"),
-        artifact::FIX,
+        FIX,
         &fix_report(responses),
         commit,
     );

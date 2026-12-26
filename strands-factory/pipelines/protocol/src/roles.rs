@@ -7,6 +7,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::inputs::{PortInput, Workspace};
+
 /// A place in the code.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CodeRef {
@@ -54,6 +56,62 @@ pub struct Probe {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Intake
+
+/// What intake measured about the subject before any agent runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Intake {
+    /// The code every later job works on. Its branch is this run's branch on the fork, and its
+    /// head is where the first job starts: the base for an issue, the PR head for a PR.
+    pub workspace: Workspace,
+    /// The subject's title.
+    pub title: String,
+    /// The subject's URL.
+    pub url: String,
+    /// Where Approve pushes the finished work: the owner's fork for a new PR, the PR's head
+    /// branch for the owner's PR.
+    pub push: PushTarget,
+    /// The upstream branch a new PR targets.
+    pub base_branch: String,
+    /// For the owner's PR: the unresolved human review threads.
+    #[serde(default)]
+    pub threads: Vec<ReviewThread>,
+    /// For the owner's PR: the failing CI checks on its head.
+    #[serde(default)]
+    pub failing_checks: Vec<FailingCheck>,
+    /// For a port: the source of the feature, resolved from the merged PR.
+    #[serde(default)]
+    pub port: Option<PortInput>,
+}
+
+/// A branch Approve pushes to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PushTarget {
+    /// `owner/repo`.
+    pub repo: String,
+    /// The branch.
+    pub branch: String,
+}
+
+/// An unresolved review thread on the owner's PR.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReviewThread {
+    /// The thread's first review comment, which a reply answers.
+    pub comment_id: u64,
+    /// The comment, as one line.
+    pub summary: String,
+}
+
+/// A failing CI check on the owner's PR.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FailingCheck {
+    /// The check's name.
+    pub name: String,
+    /// What failed, as one line.
+    pub summary: String,
+}
+
+// ---------------------------------------------------------------------------------------------
 // Plan
 
 /// The planner's output: the contract every later step is held to.
@@ -79,6 +137,9 @@ pub struct Plan {
     pub critical_rust: Vec<String>,
     /// Languages the feature also exists in that this change deliberately leaves untouched.
     pub parity_out_of_scope: Vec<String>,
+    /// For a port: where each source file lands in the target. Empty for other changes.
+    #[serde(default)]
+    pub port_map: Vec<PortMapping>,
     /// For a bug fix: the reproduction and the legitimacy judgment.
     pub bug: Option<BugAssessment>,
     /// What could go wrong.
@@ -122,6 +183,20 @@ pub struct PlannedTest {
     pub input: String,
     /// The expected output or behavior.
     pub expected: String,
+    /// For a port: the source test this test reproduces.
+    #[serde(default)]
+    pub source_test: Option<String>,
+}
+
+/// Where one source file of a port lands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PortMapping {
+    /// The source path.
+    pub source: String,
+    /// The target path.
+    pub target: String,
+    /// The construct mappings and language gaps that apply to it.
+    pub notes: String,
 }
 
 /// The kind of a planned test case.
@@ -171,6 +246,10 @@ pub struct BugAssessment {
     pub legitimate: bool,
     /// The reasoning behind `legitimate`.
     pub reasoning: String,
+    /// When the bug isn't legitimate: the comment to post on the issue, explaining what was
+    /// tried and why it doesn't hold.
+    #[serde(default)]
+    pub issue_comment: Option<String>,
 }
 
 /// A question the planner could not settle.
@@ -215,7 +294,7 @@ pub enum CritiqueVerdict {
 pub struct Objection {
     /// Whether it blocks the plan.
     pub blocking: bool,
-    /// The plan section it concerns: contract, tests, change_map, reuse, risks, bug.
+    /// The plan section it concerns: `contract`, `tests`, `change_map`, `reuse`, `risks` or `bug`.
     pub section: String,
     /// What is wrong.
     pub claim: String,
@@ -278,6 +357,60 @@ pub struct LensReport {
     pub held: Vec<String>,
     /// Design or intent questions with no code defect.
     pub questions: Vec<String>,
+    /// The lens's verdict on the change.
+    pub verdict: LensVerdict,
+    /// For the api-bar-raiser: the alternative API it proposes (3–6 lines of code) and why it is
+    /// or isn't better. `None` for the other lenses.
+    #[serde(default)]
+    pub alternative: Option<String>,
+    /// The status of every finding from earlier rounds, re-checked at this `head`.
+    #[serde(default)]
+    pub previous_status: Vec<PreviousStatus>,
+}
+
+/// A lens's verdict. The reviewer and adversarial-tester give `approve` or
+/// `changes_requested`; the api-bar-raiser gives one of the other four.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LensVerdict {
+    /// No open finding the change must address.
+    Approve,
+    /// At least one open finding the change must address.
+    ChangesRequested,
+    /// The public surface is right as it is.
+    Accept,
+    /// The public surface is right once the findings are addressed.
+    AcceptWithConditions,
+    /// The public surface needs a different design.
+    Redesign,
+    /// A new primitive or abstraction that needs the API meeting, not a solo approval.
+    NeedsApiMeeting,
+}
+
+/// An earlier round's finding, re-checked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PreviousStatus {
+    /// The finding.
+    pub finding: String,
+    /// Its status now.
+    pub status: PreviousState,
+    /// How the lens established it: the probe or the code it checked, and what the fix
+    /// introduced, if anything.
+    pub note: String,
+}
+
+/// The status of an earlier round's finding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviousState {
+    /// Fixed, and the fix holds.
+    Fixed,
+    /// Fixed, but the fix introduced a new problem, reported as its own finding.
+    FixedButIntroduced,
+    /// Still open.
+    StillOpen,
+    /// The lens no longer stands by it.
+    Withdrawn,
 }
 
 /// One finding.
@@ -303,15 +436,28 @@ pub struct Finding {
     pub suggestion: Option<String>,
 }
 
-/// A base-versus-head reproduction.
+/// The reproduction behind a finding.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FindingRepro {
-    /// The probe on the base commit.
-    pub base: Probe,
-    /// The probe on the head commit.
-    pub head: Probe,
-    /// Attempts and failures, for timing-sensitive results.
-    pub repeats: Option<String>,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FindingRepro {
+    /// The same probe on the base and the head commit.
+    BaseHead {
+        /// The probe on the base commit.
+        base: Probe,
+        /// The probe on the head commit.
+        head: Probe,
+        /// Attempts and failures, for timing-sensitive results.
+        repeats: Option<String>,
+    },
+    /// A coverage gap: a deliberate mutation that a probe catches and the existing tests miss.
+    Mutation {
+        /// The mutation, as a diff or a one-line description of the changed code.
+        mutation: String,
+        /// The probe that fails on the mutant.
+        caught_by: Probe,
+        /// The existing tests, passing on the same mutant.
+        missed_by: Probe,
+    },
 }
 
 /// The verifier's output: every finding kept or dropped, and tiered.
@@ -378,6 +524,51 @@ pub struct IssueDraft {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Implementation
+
+/// What the test-writer and implementer report beside their commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ImplementationReport {
+    /// Where the work deviates from the plan or a literal port, and why.
+    pub decisions: Vec<Deviation>,
+    /// For a port: constructs with no equivalent in the target, and how each was resolved.
+    #[serde(default)]
+    pub language_gaps: Vec<LanguageGap>,
+    /// For the test-writer: why each planned test fails on the base implementation.
+    #[serde(default)]
+    pub tests_fail_first: Vec<FailsFirst>,
+}
+
+/// A deviation from the plan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Deviation {
+    /// What was done differently.
+    pub what: String,
+    /// Why.
+    pub why: String,
+    /// The alternative considered.
+    pub alternative: String,
+}
+
+/// A port construct with no target equivalent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LanguageGap {
+    /// The source construct.
+    pub construct: String,
+    /// How the target resolves it.
+    pub resolution: String,
+}
+
+/// Why a planned test fails before the change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FailsFirst {
+    /// The test's name.
+    pub test: String,
+    /// The failure it gives on the base implementation, and which wrong fix it would catch.
+    pub why: String,
+}
+
+// ---------------------------------------------------------------------------------------------
 // Fixing and disputes
 
 /// The fixer's answer to each finding it was given.
@@ -392,8 +583,11 @@ pub struct FixReport {
 pub struct FixResponse {
     /// The finding, a gate failure id, or a surviving mutant id.
     pub item: String,
-    /// Fixed, or disputed.
+    /// Fixed, disputed, or deferred to the owner.
     pub action: FixAction,
+    /// For a review thread: the reply to post on it when the owner approves.
+    #[serde(default)]
+    pub reply: Option<String>,
 }
 
 /// How the fixer handled an item.
@@ -411,6 +605,12 @@ pub enum FixAction {
         evidence: Evidence,
         /// The argument.
         argument: String,
+    },
+    /// Only the owner can settle it: a review thread asking for a decision the contract
+    /// doesn't make.
+    Deferred {
+        /// What the owner must decide, and the fixer's recommendation.
+        question: String,
     },
 }
 
@@ -451,6 +651,9 @@ pub struct PortValidation {
     pub sensitive_surface: Vec<String>,
     /// Missing behavior, fidelity breaks.
     pub findings: Vec<Finding>,
+    /// Every runner, lint and type-check command, verbatim.
+    #[serde(default)]
+    pub runs: Vec<Probe>,
 }
 
 /// One row of a port traceability matrix.
@@ -467,7 +670,7 @@ pub struct TraceRow {
 /// A drafted review of someone else's pull request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ReviewDraft {
-    /// approve, request_changes, or comment.
+    /// `approve`, `request_changes` or `comment`.
     pub event: String,
     /// The TL;DR body: verdict and headline visible, detail collapsed.
     pub body: String,

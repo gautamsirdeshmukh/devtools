@@ -8,9 +8,9 @@ use pipelines_protocol::roles::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::contract::{FailingCheck, ReviewThread};
 use crate::packet::{LINE, line};
 use crate::progress::{fingerprint, normalize};
+use pipelines_protocol::roles::{FailingCheck, ReviewThread};
 
 /// One item open for the fixer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,7 +73,7 @@ impl Source {
     /// The `source` of a [`FixItem`].
     fn label(self) -> String {
         match self {
-            Self::Lens { lens } => kebab(&lens),
+            Self::Lens { lens } => lens_role(lens),
             Self::PortValidator => "port-validator".into(),
             Self::Verifier => "verifier".into(),
             Self::Gate { .. } => "gates".into(),
@@ -90,7 +90,7 @@ impl Source {
             Self::Lens { .. } | Self::PortValidator | Self::Verifier => Arbiter::Role(self.label()),
             Self::Gate {
                 gate: Gate::Mutation,
-            } => Arbiter::Role(kebab(&Lens::AdversarialTester)),
+            } => Arbiter::Role(lens_role(Lens::AdversarialTester)),
             Self::Gate { .. } | Self::Ci => Arbiter::Checks,
             Self::ReviewThread { .. } | Self::Owner => Arbiter::Owner,
         }
@@ -285,6 +285,11 @@ pub(crate) fn port_items(validation: &PortValidation, uri: &str) -> Vec<Item> {
     items
 }
 
+/// The role that runs `lens`, such as `lens-api-bar-raiser`: its agent definition and its jobs.
+pub(crate) fn lens_role(lens: Lens) -> String {
+    format!("lens-{}", kebab(&lens))
+}
+
 /// The kebab-case wire name of a unit enum value, such as `api-bar-raiser` or `repo-ci`.
 pub(crate) fn kebab<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value)
@@ -336,6 +341,9 @@ mod tests {
             checked: Vec::new(),
             held: Vec::new(),
             questions: Vec::new(),
+            verdict: pipelines_protocol::roles::LensVerdict::ChangesRequested,
+            alternative: None,
+            previous_status: Vec::new(),
         };
         let verification = Verification {
             verdicts: vec![
@@ -414,13 +422,13 @@ mod tests {
             role(Source::Lens {
                 lens: Lens::ApiBarRaiser
             }),
-            Arbiter::Role("api-bar-raiser".into())
+            Arbiter::Role("lens-api-bar-raiser".into())
         );
         assert_eq!(
             role(Source::Gate {
                 gate: Gate::Mutation
             }),
-            Arbiter::Role("adversarial-tester".into())
+            Arbiter::Role("lens-adversarial-tester".into())
         );
         assert_eq!(role(Source::Gate { gate: Gate::RepoCi }), Arbiter::Checks);
         assert_eq!(role(Source::Ci), Arbiter::Checks);

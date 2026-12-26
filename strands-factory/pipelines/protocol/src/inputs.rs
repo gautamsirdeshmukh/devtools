@@ -26,9 +26,21 @@ pub struct Workspace {
 pub type ArtifactUri = String;
 
 /// The input of each role, tagged by role.
+///
+/// Every role that produces structured output writes it as [`RoleInput::output`] names it, and
+/// validates against the schema [`RoleInput::schema`] names.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "role", rename_all = "kebab-case")]
 pub enum RoleInput {
+    /// Measure the subject before any agent runs. Output: [`Intake`](crate::roles::Intake).
+    Intake {
+        /// The pipeline the run belongs to.
+        pipeline: Pipeline,
+        /// The issue or PR.
+        subject: SubjectRef,
+        /// For a port: the language to port to.
+        port_target: Option<String>,
+    },
     /// Write or revise a plan. Output: [`Plan`](crate::roles::Plan).
     Planner {
         /// The code.
@@ -50,20 +62,25 @@ pub enum RoleInput {
         subject: SubjectRef,
         /// The plan to critique.
         plan: ArtifactUri,
-        /// Which critique: `correctness` or `buildability`.
-        focus: String,
+        /// Which critique.
+        focus: CriticFocus,
         /// When the planner couldn't reproduce or judged the bug contrived: check it independently.
         check_bug: bool,
+        /// For the dialogue after both critics formed their verdicts: the other critic's
+        /// independent critique, which this critic questions before its final verdict.
+        #[serde(default)]
+        peer: Option<ArtifactUri>,
     },
-    /// Write the plan's tests only, committed before any implementation. Output: none beyond the
-    /// commit.
+    /// Write the plan's tests only, committed before any implementation. Output:
+    /// [`ImplementationReport`](crate::roles::ImplementationReport), beside the commit.
     TestWriter {
         /// The code.
         workspace: Workspace,
         /// The accepted plan.
         plan: ArtifactUri,
     },
-    /// Implement the accepted plan on top of its tests. Output: none beyond the commit.
+    /// Implement the accepted plan on top of its tests. Output:
+    /// [`ImplementationReport`](crate::roles::ImplementationReport), beside the commit.
     Implementer {
         /// The code, with the tests commit as head.
         workspace: Workspace,
@@ -82,7 +99,7 @@ pub enum RoleInput {
         /// The items to answer.
         items: Vec<FixItem>,
         /// The angle this round takes, when the run is stalled.
-        angle: Option<String>,
+        angle: Option<Angle>,
     },
     /// Review the change through one lens. Output: [`LensReport`](crate::roles::LensReport).
     Lens {
@@ -103,6 +120,10 @@ pub enum RoleInput {
     Verifier {
         /// The code.
         workspace: Workspace,
+        /// The PR or issue the change claims to address, for checking scope findings.
+        subject: SubjectRef,
+        /// The accepted plan, when the run has one: the contract scope findings are held to.
+        plan: Option<ArtifactUri>,
         /// Every lens report of this round.
         reports: Vec<ArtifactUri>,
     },
@@ -146,6 +167,115 @@ pub enum RoleInput {
         /// The gates to run.
         gates: Vec<Gate>,
     },
+    /// Publish an approved packet's actions, as the owner. Output: none beyond the result.
+    Publish {
+        /// The approved packet.
+        packet: PacketRef,
+    },
+}
+
+impl RoleInput {
+    /// The artifact name of this role's structured output, such as `plan.json`, or `None` for
+    /// [`RoleInput::Publish`], whose only output is its result.
+    #[must_use]
+    pub fn output(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Intake { .. } => "intake.json",
+            Self::Planner { .. } => "plan.json",
+            Self::PlanCritic { .. } => "critique.json",
+            Self::TestWriter { .. } | Self::Implementer { .. } => "implementation.json",
+            Self::Fixer { .. } => "fix.json",
+            Self::Lens { .. } => "findings.json",
+            Self::Verifier { .. } => "verdicts.json",
+            Self::Arbiter { .. } => "ruling.json",
+            Self::PortValidator { .. } => "port-validation.json",
+            Self::ReviewDrafter { .. } => "review-draft.json",
+            Self::Gates { .. } => "gates.json",
+            Self::Publish { .. } => return None,
+        })
+    }
+
+    /// The schema the output must match, as [`crate::schemas`] names it: `plan.json` follows
+    /// `plan.schema.json`.
+    #[must_use]
+    pub fn schema(&self) -> Option<String> {
+        self.output()
+            .and_then(|file| file.strip_suffix(".json"))
+            .map(|stem| format!("{stem}.schema.json"))
+    }
+
+    /// The workspace the job works in, or `None` for the jobs that run before or after one
+    /// exists: intake and publish.
+    #[must_use]
+    pub fn workspace(&self) -> Option<&Workspace> {
+        match self {
+            Self::Planner { workspace, .. }
+            | Self::PlanCritic { workspace, .. }
+            | Self::TestWriter { workspace, .. }
+            | Self::Implementer { workspace, .. }
+            | Self::Fixer { workspace, .. }
+            | Self::Lens { workspace, .. }
+            | Self::Verifier { workspace, .. }
+            | Self::Arbiter { workspace, .. }
+            | Self::PortValidator { workspace, .. }
+            | Self::ReviewDrafter { workspace, .. }
+            | Self::Gates { workspace, .. } => Some(workspace),
+            Self::Intake { .. } | Self::Publish { .. } => None,
+        }
+    }
+
+    /// The angle a stalled loop asks this job to take.
+    #[must_use]
+    pub fn angle(&self) -> Option<&Angle> {
+        match self {
+            Self::Fixer { angle, .. } => angle.as_ref(),
+            Self::Planner { revision, .. } => revision.as_ref().and_then(|r| r.angle.as_ref()),
+            _ => None,
+        }
+    }
+}
+
+/// Which plan critique a critic gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CriticFocus {
+    /// Does the plan solve the contract, and is it the right design.
+    Correctness,
+    /// Can the plan be built as written.
+    Buildability,
+}
+
+/// How a stalled loop changes approach.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Angle {
+    /// Run this round on the other model family than the stalled rounds. The executor switches
+    /// to the role's alternate definition.
+    OtherModelFamily {
+        /// What the stalled rounds left open.
+        stuck: String,
+    },
+    /// Start a fresh session instead of resuming the stalled one.
+    FreshSession {
+        /// One line per stalled round.
+        attempts: String,
+        /// What the stalled rounds left open.
+        stuck: String,
+    },
+    /// Start over from a new plan that addresses the stuck point.
+    Replan {
+        /// What the stalled rounds left open.
+        stuck: String,
+    },
+}
+
+/// A packet of a run, by its position.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PacketRef {
+    /// The run.
+    pub run_id: String,
+    /// The packet's position among the run's packets.
+    pub seq: u32,
 }
 
 /// The item a run is about.
@@ -167,7 +297,7 @@ pub struct Revision {
     /// The critiques it must answer.
     pub critiques: Vec<ArtifactUri>,
     /// The angle this revision takes, when the planning loop is stalled.
-    pub angle: Option<String>,
+    pub angle: Option<Angle>,
 }
 
 /// One item for the fixer.
@@ -213,6 +343,9 @@ pub struct StartRun {
     pub trigger: String,
     /// Identifies the trigger event.
     pub dedup_key: String,
+    /// For a port: the language to port to. Required by [`Pipeline::Port`].
+    #[serde(default)]
+    pub port_target: Option<String>,
 }
 
 /// The pipelines.

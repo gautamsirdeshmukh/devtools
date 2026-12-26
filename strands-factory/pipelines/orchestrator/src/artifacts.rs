@@ -7,7 +7,8 @@
 use std::future::Future;
 
 use aws_durable_execution_sdk::BoxError;
-use pipelines_protocol::job::JobResult;
+use pipelines_protocol::inputs::RoleInput;
+use pipelines_protocol::job::{Job, JobResult};
 use serde::de::DeserializeOwned;
 
 /// Reads stored artifacts by URI.
@@ -60,16 +61,20 @@ pub async fn read<T: DeserializeOwned, A: ArtifactStore>(
     serde_json::from_slice(&bytes).map_err(|error| format!("{uri}: {error}").into())
 }
 
-/// The URI of the artifact named `name` that the job `job` returned.
+/// The URI of the structured output `job` returned, by the name its role input gives it
+/// ([`RoleInput::output`]).
 ///
 /// # Errors
 ///
-/// Returns an error naming the job when it returned no such artifact.
-pub fn output(job: &str, result: &JobResult, name: &str) -> Result<String, BoxError> {
+/// Returns an error naming the job when its input names no output or it returned none.
+pub fn output(job: &Job, result: &JobResult) -> Result<String, BoxError> {
+    let name = serde_json::from_value::<RoleInput>(job.input.clone())?
+        .output()
+        .ok_or_else(|| format!("job {} writes no output", job.operation_name()))?;
     result
         .artifacts
         .iter()
         .find(|artifact| artifact.name == name)
         .map(|artifact| artifact.uri.clone())
-        .ok_or_else(|| format!("job {job} returned no {name}").into())
+        .ok_or_else(|| format!("job {} returned no {name}", job.operation_name()).into())
 }

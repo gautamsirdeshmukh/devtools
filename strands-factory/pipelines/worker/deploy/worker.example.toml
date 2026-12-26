@@ -10,7 +10,6 @@ queue_url = "https://sqs.us-east-1.amazonaws.com/111111111111/example-agent-dev-
 concurrency = 8
 artifact_bucket = "example-agent-dev-pipelines-artifacts-111111111111"
 run_table = "example-agent-dev-pipeline-runs"
-harness_runtime_arn = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/example_agent_dev_agent-AbCd"
 
 agents_dir = "/home/builder/devtools/strands-factory/pipelines/agents"
 skills_dir = "/home/builder/devtools/strands-factory/pipelines/skills"

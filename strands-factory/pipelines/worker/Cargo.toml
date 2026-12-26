@@ -13,7 +13,6 @@ workspace = true
 [dependencies]
 aws-config = "1.15.0"
 aws-credential-types = "1.4.0"
-aws-sdk-bedrockagentcore = "1.97.0"
 aws-sdk-dynamodb = "1.145.0"
 aws-sdk-lambda = "1.168.0"
 aws-sdk-s3 = "1.167.0"

@@ -7,24 +7,23 @@
 //!
 //! - Critics and reviewers may ask only once their own verdict file exists and is valid, so they
 //!   form their verdict independently first.
-//! - A desktop role is answered by resuming its own session in the run. If that session is busy
+//! - The role asked is answered by resuming its own session in the run. If that session is busy
 //!   (its job or another ask is running it), a fork of it answers, leaving the original alone.
 //!   The answering session gets no `ask` tool, so asks can't recurse.
-//! - A harness role is reached through `AgentCore` `InvokeAgentRuntime`, in the same runtime
-//!   session the orchestrator uses for that role.
 //!
-//! Every exchange is stored as an artifact and recorded in the run record. Run-record items
-//! written by executors use sort keys at or above [`EXECUTOR_SEQ_BASE`] (`2^32`), which the
-//! orchestrator's `u32` sequence numbers can never reach: `2^32 + microseconds since the
-//! epoch`, written only if absent and bumped on a collision, so they sort by time after every
-//! orchestrator event.
+//! Every exchange is stored as an [`AskExchange`] artifact and recorded in the run record.
+//! Run-record items written by executors use sort keys at or above [`EXECUTOR_SEQ_BASE`]
+//! (`2^32`), which the orchestrator's `u32` sequence numbers can never reach: `2^32 +
+//! microseconds since the epoch`, written only if absent and bumped on a collision, so they sort
+//! by time after every orchestrator event.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use pipelines_protocol::EXECUTOR_SEQ_BASE;
+use pipelines_protocol::ask::{AskAnswer, AskExchange, AskRequest};
 use pipelines_protocol::job::Artifact;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -32,57 +31,9 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::{OwnSession, Request, SessionPlan};
-use crate::agents::Harness;
 use crate::aws::{AwsError, BoxFut, RunItem};
 use crate::job::{Worker, artifact};
 use crate::output::OutputKind;
-
-/// The lowest run-record sort key an executor writes.
-pub const EXECUTOR_SEQ_BASE: u64 = 1 << 32;
-
-/// A question, as the MCP server sends it to the worker.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AskRequest {
-    /// The role asked.
-    pub role: String,
-    /// The question.
-    pub message: String,
-}
-
-/// The worker's reply.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AskReply {
-    /// The role's answer.
-    Answer(String),
-    /// Why there is no answer.
-    Error(String),
-}
-
-/// The payload that asks a harness role, and the answer it returns. The harness runtime
-/// receives job envelopes from the orchestrator and these from the worker.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HarnessAsk {
-    /// The run.
-    pub run_id: String,
-    /// The asking role.
-    pub from: String,
-    /// The role asked.
-    pub to: String,
-    /// The question.
-    pub message: String,
-}
-
-#[derive(Deserialize)]
-struct HarnessAnswer {
-    answer: String,
-}
-
-/// The `AgentCore` session of `role` in `run_id`, as the orchestrator's transport derives it.
-#[must_use]
-pub fn runtime_session_id(run_id: &str, role: &str) -> String {
-    format!("{:-<33}", format!("pipeline-{run_id}-{role}"))
-}
 
 /// The job that is asking.
 pub struct Asker {
@@ -110,13 +61,13 @@ files; this is a conversation, not a task.";
 
 impl Worker {
     /// Answers `request` from `asker`, and records the exchange.
-    pub async fn ask(&self, asker: &Asker, request: AskRequest) -> AskReply {
+    pub async fn ask(&self, asker: &Asker, request: AskRequest) -> AskAnswer {
         if let Some((path, kind)) = &asker.verdict_first {
             let valid = std::fs::read(path)
                 .ok()
                 .is_some_and(|bytes| kind.validate(&bytes).is_ok());
             if !valid {
-                return AskReply::Error(format!(
+                return AskAnswer::Error(format!(
                     "Write your own verdict to {} first; critics and reviewers form their verdict \
                      independently before asking anyone.",
                     path.display()
@@ -124,34 +75,30 @@ impl Worker {
             }
         }
         if request.role == asker.role {
-            return AskReply::Error("A role can't ask itself.".into());
+            return AskAnswer::Error("A role can't ask itself.".into());
         }
-        let Some(definition) = self.agents.get(&request.role) else {
+        if self.agents.get(&request.role).is_none() {
             let roles: Vec<_> = self.agents.roles().collect();
-            return AskReply::Error(format!("No role {:?}; roles are {roles:?}.", request.role));
-        };
+            return AskAnswer::Error(format!("No role {:?}; roles are {roles:?}.", request.role));
+        }
         let asked_at = now_micros();
-        let (reply, route) = if definition.harness == Harness::Strands {
-            (self.ask_harness(asker, &request).await, "harness")
-        } else {
-            (self.ask_desktop(asker, &request).await, "desktop")
-        };
-        match self.record(asker, &request, &reply, route, asked_at).await {
+        let reply = self.ask_desktop(asker, &request).await;
+        match self.record(asker, &request, &reply, asked_at).await {
             Ok(()) => reply,
-            Err(error) => AskReply::Error(format!(
+            Err(error) => AskAnswer::Error(format!(
                 "The exchange could not be recorded ({error}); ask again."
             )),
         }
     }
 
-    async fn ask_desktop(&self, asker: &Asker, request: &AskRequest) -> AskReply {
+    async fn ask_desktop(&self, asker: &Asker, request: &AskRequest) -> AskAnswer {
         let Some(definition) = self.agents.get(&request.role) else {
-            return AskReply::Error(format!("No role {:?}.", request.role));
+            return AskAnswer::Error(format!("No role {:?}.", request.role));
         };
         let role_dir = self.role_dir(&asker.run_id, &request.role);
         let own = OwnSession::new(&asker.run_id, &request.role, &role_dir);
         let Some(existing) = own.existing(definition.harness, &self.runner.clis) else {
-            return AskReply::Error(format!(
+            return AskAnswer::Error(format!(
                 "{} has not run in this run yet, so it has nothing to answer from.",
                 request.role
             ));
@@ -189,42 +136,8 @@ impl Worker {
             .await;
         drop(claim);
         match outcome.result {
-            Ok(success) => AskReply::Answer(success.summary.unwrap_or_default()),
-            Err(why) => AskReply::Error(format!("{} could not answer: {why}", request.role)),
-        }
-    }
-
-    async fn ask_harness(&self, asker: &Asker, request: &AskRequest) -> AskReply {
-        let payload = HarnessAsk {
-            run_id: asker.run_id.clone(),
-            from: asker.role.clone(),
-            to: request.role.clone(),
-            message: request.message.clone(),
-        };
-        let Ok(payload) = serde_json::to_vec(&json!({ "ask": payload })) else {
-            return AskReply::Error("could not encode the question".into());
-        };
-        let session = runtime_session_id(&asker.run_id, &request.role);
-        let call = self.runtime.invoke(&session, payload);
-        let body = tokio::select! {
-            body = call => body,
-            () = asker.cancel.cancelled() => return AskReply::Error("the job stopped".into()),
-            () = tokio::time::sleep_until(asker.deadline) => return AskReply::Error("the job ran out of time".into()),
-        };
-        match body {
-            Ok(body) => match serde_json::from_slice::<HarnessAnswer>(&body) {
-                Ok(answer) => AskReply::Answer(answer.answer),
-                Err(error) => AskReply::Error(format!(
-                    "{} answered in an unknown shape: {error}",
-                    request.role
-                )),
-            },
-            Err(error) => {
-                if let AwsError::Credentials(why) = &error {
-                    self.runner.gate.close(why);
-                }
-                AskReply::Error(format!("{} could not be reached: {error}", request.role))
-            }
+            Ok(success) => AskAnswer::Answer(success.summary.unwrap_or_default()),
+            Err(why) => AskAnswer::Error(format!("{} could not answer: {why}", request.role)),
         }
     }
 
@@ -232,27 +145,21 @@ impl Worker {
         &self,
         asker: &Asker,
         request: &AskRequest,
-        reply: &AskReply,
-        route: &str,
+        reply: &AskAnswer,
         asked_at: u64,
     ) -> Result<(), AwsError> {
         let mut seq = EXECUTOR_SEQ_BASE + now_micros();
-        let (answer, error) = match reply {
-            AskReply::Answer(answer) => (Some(answer), None),
-            AskReply::Error(error) => (None, Some(error)),
+        let answered = matches!(reply, AskAnswer::Answer(_));
+        let exchange = AskExchange {
+            run_id: asker.run_id.clone(),
+            step: asker.step.clone(),
+            from: asker.role.clone(),
+            to: request.role.clone(),
+            question: request.message.clone(),
+            answer: reply.clone(),
+            asked_at_us: asked_at,
+            answered_at_us: now_micros(),
         };
-        let exchange = json!({
-            "run_id": asker.run_id,
-            "step": asker.step,
-            "from": asker.role,
-            "to": request.role,
-            "route": route,
-            "question": request.message,
-            "answer": answer,
-            "error": error,
-            "asked_at_us": asked_at,
-            "answered_at_us": now_micros(),
-        });
         let bytes =
             serde_json::to_vec_pretty(&exchange).map_err(|e| AwsError::Other(e.to_string()))?;
         let name = format!("ask-{seq}-{}.json", request.role);
@@ -270,7 +177,7 @@ impl Worker {
                 detail: json!({
                     "from": asker.role,
                     "to": request.role,
-                    "answered": answer.is_some(),
+                    "answered": answered,
                     "artifact": stored.uri,
                     "sha256": stored.sha256,
                 }),
@@ -297,7 +204,7 @@ fn now_micros() -> u64 {
 }
 
 /// Answers one asking job's questions.
-pub type Handler = Arc<dyn Fn(AskRequest) -> BoxFut<'static, AskReply> + Send + Sync>;
+pub type Handler = Arc<dyn Fn(AskRequest) -> BoxFut<'static, AskAnswer> + Send + Sync>;
 
 /// Listens on `path`, readable only by this user, and answers each connection's one request
 /// with `handler`. Stops when `stop` fires.
@@ -344,7 +251,7 @@ async fn answer_connection(stream: UnixStream, handler: Handler) -> std::io::Res
     BufReader::new(read).read_line(&mut line).await?;
     let reply = match serde_json::from_str::<AskRequest>(&line) {
         Ok(request) => handler(request).await,
-        Err(error) => AskReply::Error(format!("bad request: {error}")),
+        Err(error) => AskAnswer::Error(format!("bad request: {error}")),
     };
     let mut bytes = serde_json::to_vec(&reply)?;
     bytes.push(b'\n');
@@ -352,7 +259,7 @@ async fn answer_connection(stream: UnixStream, handler: Handler) -> std::io::Res
 }
 
 /// Sends one request to the worker's socket at `path`.
-async fn forward(path: &Path, request: &AskRequest) -> AskReply {
+async fn forward(path: &Path, request: &AskRequest) -> AskAnswer {
     let result = async {
         let mut stream = UnixStream::connect(path).await?;
         let mut bytes = serde_json::to_vec(request)?;
@@ -360,11 +267,11 @@ async fn forward(path: &Path, request: &AskRequest) -> AskReply {
         stream.write_all(&bytes).await?;
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).await?;
-        serde_json::from_str::<AskReply>(&line).map_err(std::io::Error::from)
+        serde_json::from_str::<AskAnswer>(&line).map_err(std::io::Error::from)
     };
     result
         .await
-        .unwrap_or_else(|error| AskReply::Error(format!("the worker did not answer: {error}")))
+        .unwrap_or_else(|error| AskAnswer::Error(format!("the worker did not answer: {error}")))
 }
 
 const TOOL_DESCRIPTION: &str = "Ask another role in this pipeline run a question and wait for \
@@ -425,11 +332,11 @@ pub async fn serve_mcp(
                         )
                         .await
                     }
-                    _ => AskReply::Error("ask needs a role and a message".into()),
+                    _ => AskAnswer::Error("ask needs a role and a message".into()),
                 };
                 let (text, is_error) = match reply {
-                    AskReply::Answer(text) => (text, false),
-                    AskReply::Error(text) => (text, true),
+                    AskAnswer::Answer(text) => (text, false),
+                    AskAnswer::Error(text) => (text, true),
                 };
                 Ok(json!({"content": [{"type": "text", "text": text}], "isError": is_error}))
             }
@@ -459,25 +366,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn session_ids_match_the_orchestrator_transport() {
-        assert_eq!(
-            runtime_session_id("r", "x"),
-            format!("pipeline-r-x{}", "-".repeat(21))
-        );
-        assert_eq!(
-            runtime_session_id("0193b1c2-7d4e-7a00-9f00-123456789abc", "planner"),
-            "pipeline-0193b1c2-7d4e-7a00-9f00-123456789abc-planner"
-        );
-    }
-
-    #[test]
     fn replies_have_a_stable_wire_shape() -> Result<(), serde_json::Error> {
         assert_eq!(
-            serde_json::to_value(AskReply::Answer("a".into()))?,
+            serde_json::to_value(AskAnswer::Answer("a".into()))?,
             json!({"answer": "a"})
         );
         assert_eq!(
-            serde_json::to_value(AskReply::Error("e".into()))?,
+            serde_json::to_value(AskAnswer::Error("e".into()))?,
             json!({"error": "e"})
         );
         Ok(())
@@ -497,9 +392,9 @@ mod tests {
                     seen.push(request.clone());
                 }
                 if request.role == "planner" {
-                    AskReply::Answer("42".into())
+                    AskAnswer::Answer("42".into())
                 } else {
-                    AskReply::Error("no such role".into())
+                    AskAnswer::Error("no such role".into())
                 }
             })
         });

@@ -6,12 +6,13 @@ mod common;
 
 use common::*;
 use pipelines_orchestrator::RunOutcome;
-use pipelines_orchestrator::contract::{RunRequest, artifact};
-use pipelines_protocol::inputs::{Decision, ItemChoice, Pipeline, RoleInput};
+use pipelines_protocol::inputs::{
+    Angle, CriticFocus, Decision, ItemChoice, Pipeline, RoleInput, StartRun,
+};
 use pipelines_protocol::packet::{NeedsYouKind, PublishAction, Verdict};
 use pipelines_protocol::roles::{OpenQuestion, Plan};
 
-fn implement() -> RunRequest {
+fn implement() -> StartRun {
     request(Pipeline::Implement, 12, Some("keep it small"))
 }
 
@@ -26,7 +27,7 @@ fn planner_revision(run: &Run, op: &str) -> pipelines_protocol::inputs::Revision
 async fn critics_judge_independently_then_in_dialogue_and_the_plan_is_revised_until_both_accept() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", artifact::PLAN, &plan());
+    h.job("plan-1/planner", PLAN, &plan());
     let objection = revise("no test covers the error path", true);
     critics(&mut h, "critique-1", &objection, &accept());
     critics(&mut h, "dialogue-1", &objection, &accept());
@@ -38,28 +39,30 @@ async fn critics_judge_independently_then_in_dialogue_and_the_plan_is_revised_un
         run.sent()[1..9],
         [
             "plan-1/planner",
-            "critique-1/correctness-critic",
-            "critique-1/buildability-critic",
-            "dialogue-1/correctness-critic",
-            "dialogue-1/buildability-critic",
+            "critique-1/plan-critic-correctness",
+            "critique-1/plan-critic-buildability",
+            "dialogue-1/plan-critic-correctness",
+            "dialogue-1/plan-critic-buildability",
             "plan-2/planner",
-            "critique-2/correctness-critic",
-            "critique-2/buildability-critic",
+            "critique-2/plan-critic-correctness",
+            "critique-2/plan-critic-buildability",
         ]
     );
     assert_eq!(run.sent()[9], "build/test-writer");
     // Each critic questions the other's independent critique.
     let peer = |op: &str| run.raw_input(op)["peer"].as_str().expect("peer").to_owned();
     assert!(
-        peer("dialogue-1/correctness-critic").starts_with("mem://critique-1/buildability-critic/")
+        peer("dialogue-1/plan-critic-correctness")
+            .starts_with("mem://critique-1/plan-critic-buildability/")
     );
     assert!(
-        peer("dialogue-1/buildability-critic").starts_with("mem://critique-1/correctness-critic/")
+        peer("dialogue-1/plan-critic-buildability")
+            .starts_with("mem://critique-1/plan-critic-correctness/")
     );
     let revision = planner_revision(&run, "plan-2/planner");
     assert!(revision.plan.starts_with("mem://plan-1/planner/"));
     assert_eq!(revision.critiques.len(), 2);
-    assert!(revision.critiques[0].starts_with("mem://dialogue-1/correctness-critic/"));
+    assert!(revision.critiques[0].starts_with("mem://dialogue-1/plan-critic-correctness/"));
     assert_eq!(revision.angle, None);
     let RoleInput::Planner { notes, .. } = run.input("plan-2/planner") else {
         panic!("planner input");
@@ -71,7 +74,7 @@ async fn critics_judge_independently_then_in_dialogue_and_the_plan_is_revised_un
 async fn a_blocking_objection_without_evidence_does_not_force_a_revision() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", artifact::PLAN, &plan());
+    h.job("plan-1/planner", PLAN, &plan());
     critics(
         &mut h,
         "critique-1",
@@ -92,7 +95,7 @@ async fn a_blocking_objection_without_evidence_does_not_force_a_revision() {
 async fn the_dialogue_can_settle_an_objection_without_a_revision() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", artifact::PLAN, &plan());
+    h.job("plan-1/planner", PLAN, &plan());
     critics(
         &mut h,
         "critique-1",
@@ -114,27 +117,24 @@ async fn the_dialogue_can_settle_an_objection_without_a_revision() {
 async fn a_bug_neither_critic_can_reproduce_is_not_implemented_and_approve_posts_the_comment() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", artifact::PLAN, &unreproduced());
+    h.job("plan-1/planner", PLAN, &unreproduced());
     critics(&mut h, "bug-check-1", &bug_check(false), &bug_check(false));
-    h.owner(1, Decision::Approve).publish(1, None);
+    h.owner(1, Decision::Approve).publish(1);
 
     let run = h.run(implement()).await;
 
     assert_eq!(
         run.outcome(),
-        Some(Ok(RunOutcome::Approved {
-            published: 1,
-            watch: None
-        }))
+        Some(Ok(RunOutcome::Approved { published: 1 }))
     );
     let RoleInput::PlanCritic {
         check_bug, focus, ..
-    } = run.input("bug-check-1/correctness-critic")
+    } = run.input("bug-check-1/plan-critic-correctness")
     else {
         panic!("critic input");
     };
     assert!(check_bug);
-    assert_eq!(focus, "correctness");
+    assert_eq!(focus, CriticFocus::Correctness);
     assert!(
         !run.sent()
             .iter()
@@ -153,21 +153,21 @@ async fn a_bug_neither_critic_can_reproduce_is_not_implemented_and_approve_posts
         "{body}"
     );
     assert!(body.contains("- Couldn't reproduce it."), "{body}");
-    assert_eq!(run.published()[0].actions, packet.on_approve);
+    assert_eq!(run.published(), [1]);
 }
 
 #[tokio::test]
 async fn a_bug_one_critic_reproduces_sends_the_plan_back_for_revision() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", artifact::PLAN, &unreproduced());
+    h.job("plan-1/planner", PLAN, &unreproduced());
     critics(&mut h, "bug-check-1", &bug_check(true), &bug_check(false));
     plan_accepted(&mut h, 2, &plan());
 
     let run = h.run(implement()).await;
 
     let revision = planner_revision(&run, "plan-2/planner");
-    assert!(revision.critiques[0].starts_with("mem://bug-check-1/correctness-critic/"));
+    assert!(revision.critiques[0].starts_with("mem://bug-check-1/plan-critic-correctness/"));
     assert_eq!(
         run.sent().last().map(String::as_str),
         Some("build/test-writer")
@@ -256,7 +256,7 @@ async fn critics_that_keep_objecting_get_every_angle_then_the_owner() {
     intake_issue(&mut h);
     let objection = revise("no test covers the error path", true);
     for p in 1..=5 {
-        h.job(&format!("plan-{p}/planner"), artifact::PLAN, &plan());
+        h.job(&format!("plan-{p}/planner"), PLAN, &plan());
         critics(&mut h, &format!("critique-{p}"), &objection, &accept());
         critics(&mut h, &format!("dialogue-{p}"), &objection, &accept());
     }
@@ -264,15 +264,11 @@ async fn critics_that_keep_objecting_get_every_angle_then_the_owner() {
 
     let run = h.run(implement()).await;
 
-    let token = |p: u32| {
-        planner_revision(&run, &format!("plan-{p}/planner"))
-            .angle
-            .map(|a| a.split(':').next().expect("token").to_owned())
-    };
-    assert_eq!(token(2), None);
-    assert_eq!(token(3).as_deref(), Some("other-model-family"));
-    assert_eq!(token(4).as_deref(), Some("fresh-session"));
-    assert_eq!(token(5).as_deref(), Some("re-plan"));
+    let angle = |p: u32| planner_revision(&run, &format!("plan-{p}/planner")).angle;
+    assert_eq!(angle(2), None);
+    assert!(matches!(angle(3), Some(Angle::OtherModelFamily { .. })));
+    assert!(matches!(angle(4), Some(Angle::FreshSession { .. })));
+    assert!(matches!(angle(5), Some(Angle::Replan { .. })));
     assert!(!run.sent().contains(&"plan-6/planner".to_owned()));
     let packet = run.packet(1);
     assert_eq!(packet.verdict, Verdict::Stopped);
@@ -285,10 +281,7 @@ async fn critics_that_keep_objecting_get_every_angle_then_the_owner() {
     assert!(packet.on_approve.is_empty());
     assert_eq!(
         run.outcome(),
-        Some(Ok(RunOutcome::Approved {
-            published: 0,
-            watch: None
-        }))
+        Some(Ok(RunOutcome::Approved { published: 0 }))
     );
     assert!(
         run.published().is_empty(),
@@ -300,14 +293,14 @@ async fn critics_that_keep_objecting_get_every_angle_then_the_owner() {
 async fn a_bug_judged_contrived_is_checked_by_both_critics_too() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", artifact::PLAN, &contrived());
+    h.job("plan-1/planner", PLAN, &contrived());
     critics(&mut h, "bug-check-1", &bug_check(false), &bug_check(false));
 
     let run = h.run(implement()).await;
 
     assert!(
         run.sent()
-            .contains(&"bug-check-1/buildability-critic".to_owned())
+            .contains(&"bug-check-1/plan-critic-buildability".to_owned())
     );
     assert_eq!(run.packet(1).verdict, Verdict::Stopped);
 }
@@ -318,18 +311,19 @@ async fn an_objection_that_returns_after_a_revision_is_a_stall_even_with_fewer_o
     intake_issue(&mut h);
     let first = revise("no test covers the error path", true);
     let second = revise("the change map misses the client", true);
-    h.job("plan-1/planner", artifact::PLAN, &plan());
+    h.job("plan-1/planner", PLAN, &plan());
     critics(&mut h, "critique-1", &first, &second);
     critics(&mut h, "dialogue-1", &first, &second);
-    h.job("plan-2/planner", artifact::PLAN, &plan());
+    h.job("plan-2/planner", PLAN, &plan());
     critics(&mut h, "critique-2", &first, &accept());
     critics(&mut h, "dialogue-2", &first, &accept());
     plan_accepted(&mut h, 3, &plan());
 
     let run = h.run(implement()).await;
 
-    let angle = planner_revision(&run, "plan-3/planner")
-        .angle
-        .expect("an angle");
-    assert!(angle.starts_with("other-model-family:"), "{angle}");
+    let angle = planner_revision(&run, "plan-3/planner").angle;
+    assert!(
+        matches!(angle, Some(Angle::OtherModelFamily { .. })),
+        "{angle:?}"
+    );
 }

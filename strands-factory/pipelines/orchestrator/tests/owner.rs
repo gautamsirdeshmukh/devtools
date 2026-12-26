@@ -10,7 +10,7 @@ use aws_durable_execution_sdk::test_util::{CallbackReply, LocalRunner};
 use aws_durable_execution_sdk::{BoxError, DurableContext};
 use aws_sdk_dynamodb::types::AttributeValue;
 use pipelines_orchestrator::owner::{
-    AwaitError, PacketStore, StoredPacket, await_owner, operation_name, packet_item,
+    AwaitError, OWNER_TIMEOUT, PacketStore, StoredPacket, await_owner, operation_name, packet_item,
 };
 use pipelines_protocol::inputs::{Decision, ItemChoice, OwnerDecision};
 use pipelines_protocol::packet::{Details, Packet, Subject, Verdict};
@@ -61,7 +61,8 @@ async fn run_one(runner: &LocalRunner, store: &MemoryStore) -> Result<OwnerDecis
             move |(): (), ctx: DurableContext| {
                 let store = store.clone();
                 async move {
-                    let outcome = await_owner(&ctx, &store, "r-1", 3, packet()).await;
+                    let outcome =
+                        await_owner(&ctx, &store, "r-1", 3, packet(), OWNER_TIMEOUT).await;
                     Ok::<_, BoxError>(outcome.map_err(|error| match error {
                         AwaitError::TimedOut(seq) => format!("timed-out {seq}"),
                         AwaitError::Operation { seq, source } => {

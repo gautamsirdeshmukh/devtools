@@ -65,7 +65,10 @@ async fn a_job_is_run_completed_and_then_deleted() -> TestResult {
     assert_eq!(succeeded.len(), 1);
     assert_eq!(succeeded[0].0, "cb-1");
     assert_eq!(succeeded[0].1["outcome"]["status"], "completed");
-    assert_eq!(succeeded[0].1["measured"]["model"], "claude-fable-5-2");
+    assert_eq!(
+        succeeded[0].1["measured"]["hop"]["model"],
+        "claude-fable-5-2"
+    );
     assert_eq!(*lock(&rig.queue.deleted), ["r-1"]);
     assert!(
         *lock(&rig.callbacks.heartbeats) >= 1,

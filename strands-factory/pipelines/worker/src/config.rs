@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::agent::Runner;
-use crate::aws::{AgentCoreRuntime, DynamoRunLog, LambdaCallbacks, S3Store, SqsQueue, StsIdentity};
+use crate::aws::{DynamoRunLog, LambdaCallbacks, S3Store, SqsQueue, StsIdentity};
 use crate::chain::Throttle;
 use crate::cli::Clis;
 use crate::gate::{Gate, Webhook};
@@ -36,8 +36,6 @@ pub struct Config {
     pub artifact_bucket: String,
     /// The run table.
     pub run_table: String,
-    /// The harness runtime on `AgentCore`, for asks to harness roles.
-    pub harness_runtime_arn: String,
     /// The agent definitions.
     pub agents_dir: PathBuf,
     /// The skills the definitions name.
@@ -200,10 +198,6 @@ impl Config {
             runlog: Arc::new(DynamoRunLog {
                 client: aws_sdk_dynamodb::Client::new(&aws),
                 table: self.run_table,
-            }),
-            runtime: Arc::new(AgentCoreRuntime {
-                client: aws_sdk_bedrockagentcore::Client::new(&aws),
-                arn: self.harness_runtime_arn,
             }),
         };
         let worker = Worker::new(

@@ -18,8 +18,8 @@ use tokio_util::sync::CancellationToken;
 const PLANNER: &str = r#"
 role = "planner"
 harness = "claude"
-skill = "planner.md"
-tools = ["Read"]
+skill = "planner"
+tools = ["read", "ask"]
 timeout_secs = 600
 heartbeat_secs = 60
 chain = [
@@ -31,8 +31,8 @@ chain = [
 const CRITIC: &str = r#"
 role = "critic"
 harness = "codex"
-skill = "critic.md"
-tools = []
+skill = "critic"
+tools = ["read", "ask"]
 timeout_secs = 600
 heartbeat_secs = 60
 chain = [{ model = "global.openai.gpt-6.2-astra", account = "shared", effort = "low" }]
@@ -44,7 +44,7 @@ the plan's summary is "tiny".
 
 {"contract": {"summary": "tiny", "acceptance_criteria": ["c"], "out_of_scope": [], "rejected_claims": []},
  "tests": [], "change_map": [], "reuse": [], "public_api_changes": [], "new_dependencies": [],
- "needs_property_tests": false, "critical_rust": [], "parity_out_of_scope": [], "bug": null,
+ "needs_property_tests": false, "critical_rust": [], "parity_out_of_scope": [], "port_map": [], "bug": null,
  "risks": [], "open_questions": []}
 "#;
 
@@ -69,8 +69,8 @@ fn live() -> Result<Kit, String> {
             files: &[
                 ("agents/planner.toml", PLANNER),
                 ("agents/critic.toml", CRITIC),
-                ("skills/planner.md", PLANNER_SKILL),
-                ("skills/critic.md", CRITIC_SKILL),
+                ("skills/planner/SKILL.md", PLANNER_SKILL),
+                ("skills/critic/SKILL.md", CRITIC_SKILL),
             ],
         }),
     )
@@ -96,7 +96,7 @@ async fn real_clis_fall_back_validate_and_ask() -> TestResult {
     println!("planner attempts: {}", String::from_utf8_lossy(&attempts));
     assert_eq!(result.outcome, Outcome::Completed);
     assert_eq!(
-        result.measured.model.as_deref(),
+        result.measured.hop.as_ref().map(|hop| hop.model.as_str()),
         Some("claude-fable-5"),
         "fell back past the denied hop"
     );

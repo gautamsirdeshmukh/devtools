@@ -10,7 +10,8 @@ use aws_durable_execution_sdk::{BoxError, DurableContext};
 use pipelines_orchestrator::dispatch::{DispatchError, dispatch};
 use pipelines_orchestrator::transport::Transport;
 use pipelines_protocol::job::{
-    Artifact, DiffStats, Executor, Job, JobEnvelope, JobResult, Limits, Measured, Outcome,
+    Account, Artifact, DiffStats, Executor, Hop, Job, JobEnvelope, JobResult, Limits, Measured,
+    Outcome,
 };
 
 /// Records every envelope it is handed; fails the first `failures` hand-overs.
@@ -68,7 +69,10 @@ fn completed() -> JobResult {
         measured: Measured {
             commit: Some("def456".into()),
             exit_code: Some(0),
-            model: Some("claude-fable-5".into()),
+            hop: Some(Hop {
+                model: "claude-fable-5".into(),
+                account: Account::Shared,
+            }),
             diff: Some(DiffStats {
                 files: 1,
                 insertions: 40,

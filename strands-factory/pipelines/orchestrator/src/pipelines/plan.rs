@@ -6,7 +6,7 @@
 //! instead; when neither finds it real, nothing is implemented.
 
 use aws_durable_execution_sdk::BoxError;
-use pipelines_protocol::inputs::{Revision, RoleInput, Workspace};
+use pipelines_protocol::inputs::{CriticFocus, Revision, RoleInput, Workspace};
 use pipelines_protocol::job::Executor;
 use pipelines_protocol::packet::{Details, Packet, PublishAction, Verdict};
 use pipelines_protocol::roles::{Critique, CritiqueVerdict, Plan};
@@ -15,18 +15,18 @@ use serde_json::json;
 
 use super::Brief;
 use crate::artifacts::{ArtifactStore, output, read};
-use crate::contract::{Dialogue, artifact};
+use crate::items::kebab;
+use crate::owner::PacketStore;
 use crate::packet::{self, LINE, line};
 use crate::progress::{Next, Tracker, fingerprint, normalize};
-use crate::publish::Publisher;
 use crate::run::Run;
 use crate::runlog::RunLog;
 use crate::transport::Transport;
 
 /// The two plan critics: their role and their focus.
-const CRITICS: [(&str, &str); 2] = [
-    ("correctness-critic", "correctness"),
-    ("buildability-critic", "buildability"),
+const CRITICS: [(&str, CriticFocus); 2] = [
+    ("plan-critic-correctness", CriticFocus::Correctness),
+    ("plan-critic-buildability", CriticFocus::Buildability),
 ];
 
 /// How planning ended.
@@ -79,7 +79,8 @@ struct CritiqueDigest {
 }
 
 impl CritiqueDigest {
-    fn of(focus: &str, critique: &Critique, uri: String) -> Self {
+    fn of(focus: CriticFocus, critique: &Critique, uri: String) -> Self {
+        let focus = kebab(&focus);
         let forcing: Vec<_> = critique
             .objections
             .iter()
@@ -96,7 +97,7 @@ impl CritiqueDigest {
                 .map(|objection| {
                     fingerprint(&[
                         "objection",
-                        focus,
+                        &focus,
                         &objection.section,
                         &normalize(&objection.claim),
                     ])
@@ -114,7 +115,7 @@ impl CritiqueDigest {
     }
 }
 
-impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
+impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> {
     /// Plans until both critics accept, the bug turns out not to be real, or the loop is stuck.
     ///
     /// `revision` starts from an earlier plan, as a re-plan does; `check_bug` lets critics
@@ -137,11 +138,11 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                 subject: brief.start.subject.clone(),
                 notes: notes.clone(),
                 revision: revision.take(),
-                port_target: brief.port_target.clone(),
+                port_target: brief.start.port_target.clone(),
             };
             let job = self.job(&step, "planner", Executor::Desktop, &input)?;
-            let result = self.run_job(job).await?;
-            let plan = output(&format!("{step}/planner"), &result, artifact::PLAN)?;
+            let result = self.run_job(job.clone()).await?;
+            let plan = output(&job, &result)?;
             let uri = plan.clone();
             let digest: PlanDigest = self
                 .read(format!("{step}/digest"), move |store| async move {
@@ -169,8 +170,9 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                     .zip(&critiques)
                     .filter(|(_, critique)| critique.bug_real)
                     .map(|((_, focus), _)| {
+                        let focus = kebab(focus);
                         (
-                            fingerprint(&["bug", focus]),
+                            fingerprint(&["bug", &focus]),
                             format!("the {focus} critic reproduced the bug"),
                         )
                     })
@@ -189,8 +191,8 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
             }
             let angle = match tracker.observe(&step, &forcing) {
                 Next::Continue => None,
-                Next::Change(angle) => {
-                    let angle = angle.input(&tracker.attempts(), &claims.join("; "));
+                Next::Change(shift) => {
+                    let angle = shift.angle(&tracker.attempts(), &claims.join("; "));
                     self.event("stalled", Some(&step), json!({ "angle": angle }))
                         .await?;
                     Some(angle)
@@ -229,8 +231,9 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                 workspace: workspace.clone(),
                 subject: brief.start.subject.clone(),
                 plan: plan.to_owned(),
-                focus: (*focus).to_owned(),
+                focus: *focus,
                 check_bug,
+                peer: None,
             })
             .collect();
         let step = format!("{}-{p}", if check_bug { "bug-check" } else { "critique" });
@@ -248,12 +251,11 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
             .iter()
             .zip(inputs)
             .zip(independent.iter().rev())
-            .map(|(((role, _), input), peer)| {
-                let dialogue = Dialogue {
-                    input,
-                    peer: peer.uri.clone(),
-                };
-                self.job(&step, role, Executor::Desktop, &dialogue)
+            .map(|(((role, _), mut input), other)| {
+                if let RoleInput::PlanCritic { peer, .. } = &mut input {
+                    *peer = Some(other.uri.clone());
+                }
+                self.job(&step, role, Executor::Desktop, &input)
             })
             .collect::<Result<_, _>>()?;
         self.critiques(&step, jobs).await
@@ -264,19 +266,17 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
         step: &str,
         jobs: Vec<pipelines_protocol::job::Job>,
     ) -> Result<Vec<CritiqueDigest>, BoxError> {
-        let results = self.run_jobs(step, jobs).await?;
-        let uris = CRITICS
+        let results = self.run_jobs(step, jobs.clone()).await?;
+        let uris = jobs
             .iter()
             .zip(&results)
-            .map(|((role, _), result)| {
-                output(&format!("{step}/{role}"), result, artifact::CRITIQUE)
-            })
+            .map(|(job, result)| output(job, result))
             .collect::<Result<Vec<_>, _>>()?;
         self.read(format!("{step}/digest"), move |store| async move {
             let mut digests = Vec::new();
             for ((_, focus), uri) in CRITICS.iter().zip(uris) {
                 let critique: Critique = read(&store, &uri).await?;
-                digests.push(CritiqueDigest::of(focus, &critique, uri));
+                digests.push(CritiqueDigest::of(*focus, &critique, uri));
             }
             Ok(digests)
         })

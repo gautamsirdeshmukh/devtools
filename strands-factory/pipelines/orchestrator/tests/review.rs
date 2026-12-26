@@ -6,14 +6,13 @@ mod common;
 
 use common::*;
 use pipelines_orchestrator::RunOutcome;
-use pipelines_orchestrator::contract::{
-    FailingCheck, Intake, PushTarget, ReviewThread, RunRequest, artifact,
-};
 use pipelines_protocol::gates::Gate;
-use pipelines_protocol::inputs::{Decision, Pipeline, PortInput, RoleInput, SubjectRef};
+use pipelines_protocol::inputs::{Decision, Pipeline, PortInput, RoleInput, StartRun};
 use pipelines_protocol::job::Executor;
 use pipelines_protocol::packet::{NeedsYouKind, PublishAction, Verdict};
-use pipelines_protocol::roles::{Lens, PortValidation, Tier};
+use pipelines_protocol::roles::{
+    FailingCheck, Intake, Lens, PortValidation, PushTarget, ReviewThread, Tier,
+};
 
 fn own_pr() -> Intake {
     Intake {
@@ -33,14 +32,14 @@ fn own_pr() -> Intake {
     }
 }
 
-fn review_own() -> RunRequest {
+fn review_own() -> StartRun {
     request(Pipeline::ReviewOwn, 34, Some("also update the docs"))
 }
 
 #[tokio::test]
 async fn review_own_fixes_threads_ci_and_notes_then_pushes_replies_and_watches_the_pr() {
     let mut h = Harness::default();
-    h.job("intake/intake", artifact::INTAKE, &own_pr());
+    h.job("intake/intake", INTAKE, &own_pr());
     clean_round(&mut h, 1);
     fix(
         &mut h,
@@ -49,20 +48,13 @@ async fn review_own_fixes_threads_ci_and_notes_then_pushes_replies_and_watches_t
         vec![fixed("thread-901"), fixed("ci-lint"), fixed("owner-0")],
     );
     clean_round(&mut h, 2);
-    h.owner(1, Decision::Approve).publish(1, None);
+    h.owner(1, Decision::Approve).publish(1);
 
     let run = h.run(review_own()).await;
 
     assert_eq!(
         run.outcome(),
-        Some(Ok(RunOutcome::Approved {
-            published: 2,
-            watch: Some(SubjectRef {
-                repo: REPO.into(),
-                number: 34,
-                pull_request: true
-            }),
-        }))
+        Some(Ok(RunOutcome::Approved { published: 2 }))
     );
     assert!(
         !run.sent()
@@ -114,7 +106,7 @@ async fn review_own_fixes_threads_ci_and_notes_then_pushes_replies_and_watches_t
             },
         ]
     );
-    assert_eq!(run.published()[0].actions, packet.on_approve);
+    assert_eq!(run.published(), [1]);
 }
 
 #[tokio::test]
@@ -122,7 +114,7 @@ async fn review_own_puts_a_disputed_review_thread_to_the_owner_and_approve_posts
     let mut h = Harness::default();
     h.job(
         "intake/intake",
-        artifact::INTAKE,
+        INTAKE,
         &Intake {
             failing_checks: Vec::new(),
             ..own_pr()
@@ -136,7 +128,7 @@ async fn review_own_puts_a_disputed_review_thread_to_the_owner_and_approve_posts
         vec![disputed("thread-901"), fixed("owner-0")],
     );
     clean_round(&mut h, 2);
-    h.owner(1, Decision::Approve).publish(1, None);
+    h.owner(1, Decision::Approve).publish(1);
 
     let run = h.run(review_own()).await;
 
@@ -156,7 +148,7 @@ async fn review_own_puts_a_disputed_review_thread_to_the_owner_and_approve_posts
 #[tokio::test]
 async fn review_others_drafts_one_review_and_redrafts_with_the_owners_notes() {
     let mut h = Harness::default();
-    h.job("intake/intake", artifact::INTAKE, &intake("theirs"));
+    h.job("intake/intake", INTAKE, &intake("theirs"));
     lenses(
         &mut h,
         1,
@@ -168,25 +160,22 @@ async fn review_others_drafts_one_review_and_redrafts_with_the_owners_notes() {
     );
     h.job(
         "review-draft-1/review-drafter",
-        artifact::REVIEW_DRAFT,
+        REVIEW_DRAFT,
         &draft("first"),
     );
     h.owner(1, send_back("be more concise"));
     h.job(
         "review-draft-2/review-drafter",
-        artifact::REVIEW_DRAFT,
+        REVIEW_DRAFT,
         &draft("second"),
     );
-    h.owner(2, Decision::Approve).publish(2, None);
+    h.owner(2, Decision::Approve).publish(2);
 
     let run = h.run(request(Pipeline::ReviewOthers, 56, None)).await;
 
     assert_eq!(
         run.outcome(),
-        Some(Ok(RunOutcome::Approved {
-            published: 1,
-            watch: None
-        }))
+        Some(Ok(RunOutcome::Approved { published: 1 }))
     );
     assert!(
         !run.sent()
@@ -198,7 +187,7 @@ async fn review_others_drafts_one_review_and_redrafts_with_the_owners_notes() {
         .into_iter()
         .find(|e| e.job.role == "review-drafter")
         .expect("drafter");
-    assert_eq!(drafter.job.executor, Executor::Harness);
+    assert_eq!(drafter.job.executor, Executor::Desktop);
     let RoleInput::ReviewDrafter {
         notes,
         reports,
@@ -221,13 +210,15 @@ async fn review_others_drafts_one_review_and_redrafts_with_the_owners_notes() {
     let packet = run.packet(2);
     assert_eq!(packet.details.review, Some(draft("second")));
     assert_eq!(
-        run.published()[0].actions,
+        packet.on_approve,
         [PublishAction::PostReview {
             repo: REPO.into(),
             number: 56,
+            commit_id: "theirs".into(),
             review: draft("second")
         }]
     );
+    assert_eq!(run.published(), [2]);
 }
 
 fn port_intake() -> Intake {
@@ -251,20 +242,21 @@ fn validation(
         matrix: Vec::new(),
         sensitive_surface: risks.iter().map(|&r| r.to_owned()).collect(),
         findings,
+        runs: Vec::new(),
     }
 }
 
 #[tokio::test]
 async fn a_port_plans_for_its_target_validates_alongside_the_lenses_and_flags_new_surface() {
     let mut h = Harness::default();
-    h.job("intake/intake", artifact::INTAKE, &port_intake());
+    h.job("intake/intake", INTAKE, &port_intake());
     plan_accepted(&mut h, 1, &plan());
     tests_written(&mut h, 1);
     h.commit("build/implementer", "impl1");
     clean_round(&mut h, 2);
     h.job(
         "round-2/port-validator",
-        artifact::PORT_VALIDATION,
+        PORT_VALIDATION,
         &validation(
             false,
             vec![finding("p1", "the retry loses its jitter")],
@@ -275,10 +267,10 @@ async fn a_port_plans_for_its_target_validates_alongside_the_lenses_and_flags_ne
     clean_round(&mut h, 3);
     h.job(
         "round-3/port-validator",
-        artifact::PORT_VALIDATION,
+        PORT_VALIDATION,
         &validation(true, Vec::new(), &["spawns a subprocess"]),
     );
-    h.owner(1, Decision::Approve).publish(1, Some(88));
+    h.owner(1, Decision::Approve).publish(1);
 
     let run = h.run(request(Pipeline::Port, 45, None)).await;
 
@@ -306,20 +298,17 @@ async fn a_port_plans_for_its_target_validates_alongside_the_lenses_and_flags_ne
     };
     assert_eq!(title, "Retries drop the request timeout (rust port)");
     assert!(body.contains("Ports #45 to rust."));
-    assert!(matches!(
+    assert_eq!(
         run.outcome(),
-        Some(Ok(RunOutcome::Approved {
-            watch: Some(SubjectRef { number: 88, .. }),
-            ..
-        }))
-    ));
+        Some(Ok(RunOutcome::Approved { published: 2 }))
+    );
 }
 
 #[tokio::test]
 async fn a_port_dispute_goes_to_the_port_validator() {
     use pipelines_protocol::roles::RulingOutcome;
     let mut h = Harness::default();
-    h.job("intake/intake", artifact::INTAKE, &port_intake());
+    h.job("intake/intake", INTAKE, &port_intake());
     plan_accepted(&mut h, 1, &plan());
     tests_written(&mut h, 1);
     h.commit("build/implementer", "impl1");
@@ -331,23 +320,15 @@ async fn a_port_dispute_goes_to_the_port_validator() {
         )
     };
     clean_round(&mut h, 2);
-    h.job(
-        "round-2/port-validator",
-        artifact::PORT_VALIDATION,
-        &failing(),
-    );
+    h.job("round-2/port-validator", PORT_VALIDATION, &failing());
     fix(&mut h, 2, "fix2", vec![disputed("p1")]);
     h.job(
         "dispute-2-1/port-validator",
-        artifact::RULING,
+        RULING,
         &ruling("p1", RulingOutcome::Withdrawn),
     );
     clean_round(&mut h, 3);
-    h.job(
-        "round-3/port-validator",
-        artifact::PORT_VALIDATION,
-        &failing(),
-    );
+    h.job("round-3/port-validator", PORT_VALIDATION, &failing());
 
     let run = h.run(request(Pipeline::Port, 45, None)).await;
 
@@ -370,7 +351,7 @@ async fn a_port_without_a_target_or_a_source_fails_before_any_agent_runs() {
     assert!(run.sent().is_empty());
 
     let mut h = Harness::default();
-    h.job("intake/intake", artifact::INTAKE, &intake(BASE));
+    h.job("intake/intake", INTAKE, &intake(BASE));
     let run = h.run(request(Pipeline::Port, 45, None)).await;
     assert_eq!(
         run.outcome(),
@@ -385,25 +366,25 @@ async fn role_outputs_larger_than_a_checkpoint_stay_out_of_the_checkpoints() {
     built(&mut h);
     let mut huge = finding("r1", "the retry drops the timeout");
     huge.explanation = "x".repeat(2 * 1024 * 1024);
-    h.job("round-2/gates", artifact::GATES, &pass());
+    h.job("round-2/gates", GATES, &pass());
     h.job(
-        "round-2/reviewer",
-        artifact::FINDINGS,
+        "round-2/lens-reviewer",
+        FINDINGS,
         &lens(Lens::Reviewer, vec![huge]),
     );
     h.job(
-        "round-2/api-bar-raiser",
-        artifact::FINDINGS,
+        "round-2/lens-api-bar-raiser",
+        FINDINGS,
         &lens(Lens::ApiBarRaiser, Vec::new()),
     );
     h.job(
-        "round-2/adversarial-tester",
-        artifact::FINDINGS,
+        "round-2/lens-adversarial-tester",
+        FINDINGS,
         &lens(Lens::AdversarialTester, Vec::new()),
     );
     h.job(
         "round-2/verifier",
-        artifact::VERDICTS,
+        VERDICTS,
         &verdicts(&[("r1", Tier::Red)]),
     );
 
@@ -416,7 +397,7 @@ async fn role_outputs_larger_than_a_checkpoint_stay_out_of_the_checkpoints() {
 #[tokio::test]
 async fn review_own_carries_an_unanswered_thread_to_the_next_fix() {
     let mut h = Harness::default();
-    h.job("intake/intake", artifact::INTAKE, &own_pr());
+    h.job("intake/intake", INTAKE, &own_pr());
     clean_round(&mut h, 1);
     fix(&mut h, 1, "own2", vec![fixed("owner-0")]);
     clean_round(&mut h, 2);
@@ -445,7 +426,7 @@ async fn a_dismissed_thread_dispute_still_posts_its_reply() {
     let mut h = Harness::default();
     h.job(
         "intake/intake",
-        artifact::INTAKE,
+        INTAKE,
         &Intake {
             failing_checks: Vec::new(),
             ..own_pr()

@@ -3,12 +3,12 @@
 //! Both CLIs run non-interactively with their permissions pinned rather than skipped:
 //!
 //! - **claude** runs in `dontAsk` mode, which denies any tool call no rule allows without
-//!   prompting. Only the definition's tools are available (`--tools`) and allowed
-//!   (`--allowedTools`), plus writing the output file (`Edit(//path)`) and the `ask` tool.
-//!   `--strict-mcp-config` drops every MCP server but `ask`.
+//!   prompting. Only the Claude Code tools of the definition's capabilities are available
+//!   (`--tools`) and allowed (`--allowedTools`), plus writing the output file (`Edit(//path)`)
+//!   and the `ask` tool. `--strict-mcp-config` drops every MCP server but `ask`.
 //! - **codex** has no per-tool rules; its scope is its sandbox. It runs `workspace-write` with
 //!   writes confined to the checkout and the job's own directories (shared `/tmp` excluded),
-//!   network only when the definition lists `network`, and `approval_policy = "never"`, so an
+//!   network only when the definition has `web`, and `approval_policy = "never"`, so an
 //!   escalation request is refused instead of auto-approved. `mcp_servers` is replaced so only
 //!   `ask` is loaded, and only its tool is pre-approved (`default_tools_approval_mode`), since
 //!   `never` otherwise refuses MCP calls too.
@@ -35,7 +35,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::process::Command;
 
-use crate::agents::{Account, Harness, Hop};
+use crate::agents::{Account, Harness, Hop, Tool};
 
 /// Where the CLIs are and how they are reached.
 #[derive(Clone, Debug)]
@@ -82,8 +82,8 @@ pub struct Run<'a> {
     pub harness: Harness,
     /// The model to run.
     pub hop: &'a Hop,
-    /// The definition's tools.
-    pub tools: &'a [String],
+    /// The definition's capabilities.
+    pub tools: &'a [Tool],
     /// The session.
     pub session: &'a Session,
     /// The working tree.
@@ -96,6 +96,18 @@ pub struct Run<'a> {
     pub ask: Option<&'a AskServer>,
 }
 
+/// The Claude Code tools a capability grants. `ask` is the MCP tool the worker adds, and the
+/// maintainer review memory is not served on the desktop, so both grant no built-in tool.
+fn claude_tools(tool: Tool) -> &'static [&'static str] {
+    match tool {
+        Tool::Read => &["Glob", "Grep", "Read"],
+        Tool::Shell => &["Bash"],
+        Tool::Edit => &["Edit", "Write"],
+        Tool::Web => &["WebFetch"],
+        Tool::Ask | Tool::SearchMemory => &[],
+    }
+}
+
 /// The MCP server name, and so the `mcp__pipelines__ask` tool name.
 const MCP_NAME: &str = "pipelines";
 
@@ -105,7 +117,7 @@ impl Clis {
     pub fn command(&self, run: &Run<'_>) -> Command {
         let mut command = match run.harness {
             Harness::Codex => self.codex_command(run),
-            Harness::Claude | Harness::Strands => self.claude_command(run),
+            Harness::Claude => self.claude_command(run),
         };
         command.current_dir(run.repo);
         command
@@ -126,10 +138,12 @@ impl Clis {
         let mut builtin: Vec<&str> = run
             .tools
             .iter()
-            .filter(|rule| !rule.starts_with("mcp__"))
-            .map(|rule| rule.split('(').next().unwrap_or(rule))
+            .flat_map(|&tool| claude_tools(tool))
+            .copied()
             .collect();
-        let mut allowed: Vec<String> = run.tools.to_vec();
+        builtin.sort_unstable();
+        builtin.dedup();
+        let mut allowed: Vec<String> = builtin.iter().map(|&tool| tool.to_owned()).collect();
         if let Some(output) = run.output {
             builtin.push("Write");
             allowed.push(format!("Edit(/{})", output.display()));
@@ -180,7 +194,7 @@ impl Clis {
                 .map(|dir| toml::Value::String(dir.display().to_string()))
                 .collect(),
         );
-        let network = run.tools.iter().any(|t| t == "network");
+        let network = run.tools.contains(&Tool::Web);
         let mcp = match run.ask {
             Some(ask) => format!(
                 "mcp_servers={{{MCP_NAME}={{command={},args={},tool_timeout_sec={},\
@@ -302,31 +316,29 @@ pub fn parse(harness: Harness, requested: &str, line: &str) -> Option<Event> {
             }
             _ => None,
         },
-        Harness::Claude | Harness::Strands => {
-            match (event["type"].as_str()?, event["subtype"].as_str()) {
-                ("system", Some("init")) => {
-                    let model = text("model");
-                    if model == requested {
-                        Some(Event::Started(text("session_id")))
-                    } else {
-                        Some(Event::Unavailable(format!(
-                            "claude ran {model} instead of {requested}"
-                        )))
-                    }
+        Harness::Claude => match (event["type"].as_str()?, event["subtype"].as_str()) {
+            ("system", Some("init")) => {
+                let model = text("model");
+                if model == requested {
+                    Some(Event::Started(text("session_id")))
+                } else {
+                    Some(Event::Unavailable(format!(
+                        "claude ran {model} instead of {requested}"
+                    )))
                 }
-                ("system", Some("informational")) if event.get("model_restriction").is_some() => {
-                    Some(Event::Unavailable(text("content")))
-                }
-                ("system", Some("api_retry")) if event["error_status"] == 429 => {
-                    Some(Event::Throttled(format!("429 {}", text("error"))))
-                }
-                ("result", _) if event["is_error"] == true => {
-                    Some(failure(event["api_error_status"].as_u64(), &text("result")))
-                }
-                ("result", _) => Some(Event::Completed(Some(text("result")))),
-                _ => None,
             }
-        }
+            ("system", Some("informational")) if event.get("model_restriction").is_some() => {
+                Some(Event::Unavailable(text("content")))
+            }
+            ("system", Some("api_retry")) if event["error_status"] == 429 => {
+                Some(Event::Throttled(format!("429 {}", text("error"))))
+            }
+            ("result", _) if event["is_error"] == true => {
+                Some(failure(event["api_error_status"].as_u64(), &text("result")))
+            }
+            ("result", _) => Some(Event::Completed(Some(text("result")))),
+            _ => None,
+        },
     }
 }
 
@@ -463,7 +475,7 @@ mod tests {
     #[test]
     fn claude_runs_pinned_with_only_its_tools_its_output_and_ask() {
         let hop = hop(Account::Byoa);
-        let tools = ["Read".to_owned(), "Bash(git diff:*)".to_owned()];
+        let tools = [Tool::Read, Tool::Shell, Tool::Ask];
         let ask = AskServer {
             program: "/bin/worker".into(),
             args: vec!["mcp".into(), "--socket".into(), "/run/a.sock".into()],
@@ -485,10 +497,10 @@ mod tests {
         assert_eq!(after(&args, "--aws-profile"), Some("owner"));
         assert_eq!(after(&args, "--session-id"), Some("u-1"));
         assert_eq!(after(&args, "--permission-mode"), Some("dontAsk"));
-        assert_eq!(after(&args, "--tools"), Some("Bash,Read,Write"));
+        assert_eq!(after(&args, "--tools"), Some("Bash,Glob,Grep,Read,Write"));
         assert_eq!(
             after(&args, "--allowedTools"),
-            Some("Read,Bash(git diff:*),Edit(//w/out/plan.json),mcp__pipelines__ask")
+            Some("Bash,Glob,Grep,Read,Edit(//w/out/plan.json),mcp__pipelines__ask")
         );
         assert_eq!(after(&args, "--add-dir"), Some("/w/out"));
         assert!(args.contains(&"--strict-mcp-config".to_owned()));
@@ -540,7 +552,7 @@ mod tests {
             account: Account::Shared,
             effort: "xhigh".into(),
         };
-        let run = |session: Session, tools: &[String]| {
+        let run = |session: Session, tools: &[Tool]| {
             args(&clis().command(&Run {
                 harness: Harness::Codex,
                 hop: &hop,
@@ -585,7 +597,7 @@ mod tests {
             ask: None,
         }));
         assert_eq!(&owner[..3], ["--aws-profile", "owner", "exec"]);
-        let resumed = run(Session::Resume("t-1".into()), &["network".to_owned()]);
+        let resumed = run(Session::Resume("t-1".into()), &[Tool::Read, Tool::Web]);
         assert_eq!(&resumed[..3], ["exec", "resume", "t-1"]);
         assert!(resumed.contains(&"sandbox_workspace_write.network_access=true".to_owned()));
         assert_eq!(

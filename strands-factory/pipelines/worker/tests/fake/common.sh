@@ -21,15 +21,22 @@ remember_output() {
 }
 
 # Does the work a successful behavior asks for and sets $summary.
+# The output to write: $dir/outputs/<file name> when the kit set one, else $dir/output.json.
+source_output() {
+  src="$dir/outputs/$(basename "$out")"
+  [ -f "$src" ] || src="$dir/output.json"
+}
+
 act() {
   summary="did $behavior"
+  [ -n "$out" ] && source_output
   case "$behavior" in
-    ok|repair) [ -n "$out" ] && cp "$dir/output.json" "$out" ;;
+    ok|repair) [ -n "$out" ] && cp "$src" "$out" ;;
     bad-output) [ -n "$out" ] && echo '{"not": "the schema"}' > "$out" ;;
-    commit) [ -n "$out" ] && cp "$dir/output.json" "$out"; echo "change $count" > "change-$count.txt"; git add -A && git commit -qm "agent commit $count" ;;
-    dirty) echo "change $count" > "dirty-$count.txt" ;;
-    ask:*) [ -n "$out" ] && cp "$dir/output.json" "$out"; ask_role "${behavior#ask:}" ;;
-    ask-first:*) ask_role "${behavior#ask-first:}"; [ -n "$out" ] && cp "$dir/output.json" "$out" ;;
+    commit) [ -n "$out" ] && cp "$src" "$out"; echo "change $count" > "change-$count.txt"; git add -A && git commit -qm "agent commit $count" ;;
+    dirty) [ -n "$out" ] && cp "$src" "$out"; echo "change $count" > "dirty-$count.txt" ;;
+    ask:*) [ -n "$out" ] && cp "$src" "$out"; ask_role "${behavior#ask:}" ;;
+    ask-first:*) ask_role "${behavior#ask-first:}"; [ -n "$out" ] && cp "$src" "$out" ;;
   esac
 }
 

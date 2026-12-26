@@ -1821,7 +1821,6 @@ version = "0.1.0"
 dependencies = [
  "aws-config",
  "aws-credential-types",
- "aws-sdk-bedrockagentcore",
  "aws-sdk-dynamodb",
  "aws-sdk-lambda",
  "aws-sdk-s3",

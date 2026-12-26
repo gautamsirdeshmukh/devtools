@@ -4,6 +4,7 @@
 //! [`JobResult`]. Results carry references, never code or logs: a callback result is capped at
 //! 1 MB, and the git commit is the artifact.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Where a job runs.
@@ -12,10 +13,18 @@ use serde::{Deserialize, Serialize};
 pub enum Executor {
     /// The cloud desktop worker, which runs the internal CLI agents. Reached through SQS.
     Desktop,
-    /// The sandbox runtime, which runs deterministic checks on a fresh checkout.
+    /// The sandbox runtime, which runs intake and the deterministic checks on a fresh checkout.
     Sandbox,
-    /// The agent runtime, which runs Strands harness agents for glue roles.
-    Harness,
+    /// The publish function, the only holder of the owner's GitHub token. It publishes exactly
+    /// an approved packet's actions.
+    Publish,
+}
+
+/// The `AgentCore` session a job runs in: one per run and role, so a role's later jobs in the
+/// same run resume its session. `AgentCore` requires at least 33 characters.
+#[must_use]
+pub fn runtime_session_id(run_id: &str, role: &str) -> String {
+    format!("{:-<33}", format!("pipeline-{run_id}-{role}"))
 }
 
 /// How long a job may run, and how long it may go silent.
@@ -129,12 +138,31 @@ pub struct Measured {
     /// The exit code of the agent or check process.
     #[serde(default)]
     pub exit_code: Option<i32>,
-    /// The model that actually ran, after any fallback.
+    /// The model hop that actually ran, after any fallback.
     #[serde(default)]
-    pub model: Option<String>,
+    pub hop: Option<Hop>,
     /// The size of the change relative to the job's base commit.
     #[serde(default)]
     pub diff: Option<DiffStats>,
+}
+
+/// A model hop that ran a job.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Hop {
+    /// The full model id.
+    pub model: String,
+    /// Who paid for it.
+    pub account: Account,
+}
+
+/// Which account pays for a model hop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Account {
+    /// The CLI's own shared account.
+    Shared,
+    /// The owner's account.
+    Byoa,
 }
 
 /// The size of a change.
@@ -177,6 +205,17 @@ mod tests {
                 heartbeat_secs: 300,
             },
         }
+    }
+
+    #[test]
+    fn session_ids_meet_the_agentcore_minimum_and_stay_stable() {
+        let short = runtime_session_id("r", "x");
+        assert_eq!(short.len(), 33);
+        assert!(short.starts_with("pipeline-r-x"));
+        assert_eq!(
+            runtime_session_id("0193b1c2-7d4e-7a00-9f00-123456789abc", "planner"),
+            "pipeline-0193b1c2-7d4e-7a00-9f00-123456789abc-planner"
+        );
     }
 
     #[test]

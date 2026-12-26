@@ -19,8 +19,8 @@ use aws_sdk_dynamodb::types::AttributeValue;
 use pipelines_protocol::inputs::OwnerDecision;
 use pipelines_protocol::packet::Packet;
 
-/// How long a packet waits for the owner before the run stops waiting. Decision tokens expire
-/// after the same time.
+/// The longest a packet waits for the owner, which is also how long its decision tokens stay
+/// valid. A wait may be shorter, to keep a long run inside its execution limit.
 pub const OWNER_TIMEOUT: Duration = Duration::from_secs(14 * 24 * 3600);
 
 /// A packet as it is handed to delivery.
@@ -45,7 +45,7 @@ pub trait PacketStore: Clone + Send + Sync + 'static {
 /// Why no decision arrived.
 #[derive(Debug, thiserror::Error)]
 pub enum AwaitError {
-    /// The owner didn't decide within [`OWNER_TIMEOUT`].
+    /// The owner didn't decide within the wait's timeout.
     #[error("packet {0} timed out waiting for the owner")]
     TimedOut(u32),
     /// Writing the packet failed every retry, or the callback failed.
@@ -65,14 +65,15 @@ pub fn operation_name(seq: u32) -> String {
     format!("owner/{seq}")
 }
 
-/// Hands `packet` to delivery as packet `seq` of `run_id` and suspends until the owner decides.
+/// Hands `packet` to delivery as packet `seq` of `run_id` and suspends until the owner decides,
+/// for at most `timeout`, which is capped at [`OWNER_TIMEOUT`].
 ///
 /// The write is retried with the SDK's default strategy. On replay, a decided wait returns its
 /// recorded decision without writing the packet again.
 ///
 /// # Errors
 ///
-/// Returns [`AwaitError::TimedOut`] after [`OWNER_TIMEOUT`], and [`AwaitError::Operation`] when the
+/// Returns [`AwaitError::TimedOut`] after the timeout, and [`AwaitError::Operation`] when the
 /// write fails every retry or the callback fails.
 pub async fn await_owner<S: PacketStore>(
     ctx: &DurableContext,
@@ -80,6 +81,7 @@ pub async fn await_owner<S: PacketStore>(
     run_id: &str,
     seq: u32,
     packet: Packet,
+    timeout: Duration,
 ) -> Result<OwnerDecision, AwaitError> {
     let store = store.clone();
     let run_id = run_id.to_owned();
@@ -94,7 +96,7 @@ pub async fn await_owner<S: PacketStore>(
             .await
     })
     .name(operation_name(seq))
-    .timeout(OWNER_TIMEOUT)
+    .timeout(timeout.min(OWNER_TIMEOUT))
     .await
     .map_err(|source| match source.kind() {
         OperationErrorKind::Callback(callback)

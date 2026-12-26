@@ -6,13 +6,12 @@ mod common;
 
 use common::*;
 use pipelines_orchestrator::RunOutcome;
-use pipelines_orchestrator::contract::artifact;
 use pipelines_protocol::gates::Gate;
-use pipelines_protocol::inputs::{Decision, Pipeline, RoleInput, SubjectRef};
-use pipelines_protocol::packet::{PublishAction, Verdict};
+use pipelines_protocol::inputs::{Angle, Decision, Pipeline, RoleInput, StartRun};
+use pipelines_protocol::packet::{FindingStatus, PublishAction, Verdict};
 use pipelines_protocol::roles::Tier;
 
-fn implement() -> pipelines_orchestrator::contract::RunRequest {
+fn implement() -> StartRun {
     request(Pipeline::Implement, 12, None)
 }
 
@@ -21,36 +20,30 @@ async fn the_happy_path_plans_tests_first_implements_reviews_and_publishes_on_ap
     let mut h = Harness::default();
     built(&mut h);
     clean_round(&mut h, 2);
-    h.owner(1, Decision::Approve).publish(1, Some(77));
+    h.owner(1, Decision::Approve).publish(1);
 
     let run = h.run(implement()).await;
 
     assert_eq!(
         run.outcome(),
-        Some(Ok(RunOutcome::Approved {
-            published: 2,
-            watch: Some(SubjectRef {
-                repo: REPO.into(),
-                number: 77,
-                pull_request: true
-            }),
-        }))
+        Some(Ok(RunOutcome::Approved { published: 2 }))
     );
     assert_eq!(
         run.sent(),
         [
             "intake/intake",
             "plan-1/planner",
-            "critique-1/correctness-critic",
-            "critique-1/buildability-critic",
+            "critique-1/plan-critic-correctness",
+            "critique-1/plan-critic-buildability",
             "build/test-writer",
             "round-1/gates",
             "build/implementer",
             "round-2/gates",
-            "round-2/reviewer",
-            "round-2/api-bar-raiser",
-            "round-2/adversarial-tester",
+            "round-2/lens-reviewer",
+            "round-2/lens-api-bar-raiser",
+            "round-2/lens-adversarial-tester",
             "round-2/verifier",
+            "publish-1/publish",
         ]
     );
     // Test first: the tests commit gets the test-first and anti-slop gates before anything is
@@ -112,15 +105,12 @@ async fn the_happy_path_plans_tests_first_implements_reviews_and_publishes_on_ap
             commit: "impl1".into()
         }
     );
-    // Approve dispatches exactly the packet's on_approve.
-    let published = run.published();
-    assert_eq!(published.len(), 1);
-    assert_eq!(published[0].actions, packet.on_approve);
-    assert!(!published[0].callback_id.is_empty());
+    // Approve sends one publish job for the approved packet, which publishes its on_approve.
+    assert_eq!(run.published(), [1]);
     let kinds = run.kinds();
     assert_eq!(
-        kinds[kinds.len() - 5..],
-        ["decided", "dispatched", "published", "watching", "ended"]
+        kinds[kinds.len() - 4..],
+        ["decided", "dispatched", "completed", "ended"]
     );
 }
 
@@ -173,14 +163,14 @@ async fn failing_test_first_gates_are_fixed_before_anything_is_implemented() {
     h.commit("build/test-writer", "tests1");
     h.job(
         "round-1/gates",
-        artifact::GATES,
+        GATES,
         &gates(vec![gate_failure(
             Gate::TestsFailFirst,
             "test_retry_keeps_timeout",
         )]),
     );
     fix(&mut h, 1, "tests2", vec![fixed("test_retry_keeps_timeout")]);
-    h.job("round-2/gates", artifact::GATES, &pass());
+    h.job("round-2/gates", GATES, &pass());
 
     let run = h.run(implement()).await;
 
@@ -207,11 +197,7 @@ fn disputed_finding(h: &mut Harness, outcome: pipelines_protocol::roles::RulingO
     let r1 = || vec![finding("r1", "the retry drops the timeout")];
     round(h, 2, &pass(), r1(), &[("r1", Tier::Yellow)]);
     fix(h, 2, "fix2", vec![disputed("r1")]);
-    h.job(
-        "dispute-2-1/reviewer",
-        artifact::RULING,
-        &ruling("r1", outcome),
-    );
+    h.job("dispute-2-1/lens-reviewer", RULING, &ruling("r1", outcome));
     round(h, 3, &pass(), r1(), &[("r1", Tier::Yellow)]);
 }
 
@@ -223,15 +209,18 @@ async fn a_dispute_the_raising_lens_withdraws_stays_closed() {
 
     let run = h.run(implement()).await;
 
-    let RoleInput::Arbiter { item, dispute, .. } = run.input("dispute-2-1/reviewer") else {
+    let RoleInput::Arbiter { item, dispute, .. } = run.input("dispute-2-1/lens-reviewer") else {
         panic!("arbiter input");
     };
-    assert_eq!((item.id.as_str(), item.source.as_str()), ("r1", "reviewer"));
+    assert_eq!(
+        (item.id.as_str(), item.source.as_str()),
+        ("r1", "lens-reviewer")
+    );
     assert!(dispute.starts_with("mem://fix-2/fixer/"), "{dispute}");
     assert!(!run.sent().contains(&"fix-3/fixer".to_owned()));
     let packet = run.packet(1);
     assert_eq!(packet.verdict, Verdict::Ready);
-    assert_eq!(packet.details.findings[0].status, "withdrawn");
+    assert_eq!(packet.details.findings[0].status, FindingStatus::Withdrawn);
 }
 
 #[tokio::test]
@@ -250,7 +239,7 @@ async fn an_upheld_dispute_goes_back_to_the_fixer() {
     assert_eq!(items[0].id, "r1");
     let packet = run.packet(1);
     assert_eq!(packet.verdict, Verdict::Ready);
-    assert_eq!(packet.details.findings[0].status, "fixed");
+    assert_eq!(packet.details.findings[0].status, FindingStatus::Fixed);
 }
 
 #[tokio::test]
@@ -279,7 +268,7 @@ async fn an_unresolved_dispute_needs_the_owner_who_can_send_it_back_to_be_fixed(
     assert_eq!(packet.needs_you[0].id, "r1");
     assert_eq!(packet.needs_you[0].kind, NeedsYouKind::Dispute);
     assert_eq!(packet.needs_you[0].choices, ["fix", "dismiss"]);
-    assert_eq!(packet.details.findings[0].status, "disputed");
+    assert_eq!(packet.details.findings[0].status, FindingStatus::Disputed);
     let RoleInput::Fixer { items, .. } = run.input("fix-4/fixer") else {
         panic!("fixer input");
     };
@@ -302,15 +291,15 @@ async fn a_surviving_mutant_argued_equivalent_goes_to_the_adversarial_tester() {
     round(&mut h, 2, &survivor(), Vec::new(), &[]);
     fix(&mut h, 2, "fix2", vec![disputed("mutation-3")]);
     h.job(
-        "dispute-2-1/adversarial-tester",
-        artifact::RULING,
+        "dispute-2-1/lens-adversarial-tester",
+        RULING,
         &ruling("mutation-3", RulingOutcome::Withdrawn),
     );
     round(&mut h, 3, &survivor(), Vec::new(), &[]);
 
     let run = h.run(implement()).await;
 
-    let RoleInput::Arbiter { item, .. } = run.input("dispute-2-1/adversarial-tester") else {
+    let RoleInput::Arbiter { item, .. } = run.input("dispute-2-1/lens-adversarial-tester") else {
         panic!("arbiter input");
     };
     assert_eq!(item.id, "mutation-3");
@@ -374,20 +363,28 @@ async fn a_stall_tries_every_angle_in_order_then_escalates_to_the_owner() {
         let RoleInput::Fixer { angle, .. } = run.input(&format!("fix-{r}/fixer")) else {
             panic!("fixer input");
         };
-        angle.map(|a| a.split(':').next().expect("token").to_owned())
+        angle
     };
+    let stuck = "the retry drops the timeout".to_owned();
     assert_eq!(angle(2), None, "the first round makes progress");
-    assert_eq!(angle(3).as_deref(), Some("other-model-family"));
-    assert_eq!(angle(4).as_deref(), Some("fresh-session"));
-    assert_eq!(angle(5).as_deref(), Some("re-plan"));
-    let RoleInput::Fixer { angle, .. } = run.input("fix-4/fixer") else {
-        panic!("fixer input");
+    assert_eq!(
+        angle(3),
+        Some(Angle::OtherModelFamily {
+            stuck: stuck.clone()
+        })
+    );
+    let Some(Angle::FreshSession { attempts, .. }) = angle(4) else {
+        panic!("a fresh session: {:?}", angle(4));
     };
     assert!(
-        angle
-            .expect("angle")
-            .contains("round-2: 1 open, 0 recurring; round-3: 1 open, 1 recurring"),
+        attempts.contains("round-2: 1 open, 0 recurring; round-3: 1 open, 1 recurring"),
         "a fresh session gets a summary of the attempts"
+    );
+    assert_eq!(
+        angle(5),
+        Some(Angle::Replan {
+            stuck: stuck.clone()
+        })
     );
     // The re-plan gets the stuck point, and the fixer then works from the new plan.
     let RoleInput::Planner { revision, .. } = run.input("plan-2/planner") else {
@@ -395,10 +392,7 @@ async fn a_stall_tries_every_angle_in_order_then_escalates_to_the_owner() {
     };
     let revision = revision.expect("a revision");
     assert!(revision.plan.starts_with("mem://plan-1/planner/"));
-    assert_eq!(
-        revision.angle.as_deref(),
-        Some("re-plan: start over from the stuck point: the retry drops the timeout")
-    );
+    assert_eq!(revision.angle, Some(Angle::Replan { stuck }));
     let RoleInput::Fixer { plan, .. } = run.input("fix-5/fixer") else {
         panic!("fixer input");
     };
@@ -424,7 +418,7 @@ async fn a_send_back_reenters_at_the_fix_step_with_the_notes_as_an_owner_item() 
     h.owner(1, send_back("rename the helper"));
     fix(&mut h, 3, "fix3", vec![fixed("owner-1")]);
     clean_round(&mut h, 4);
-    h.owner(2, Decision::Approve).publish(2, Some(77));
+    h.owner(2, Decision::Approve).publish(2);
 
     let run = h.run(implement()).await;
 
@@ -441,8 +435,7 @@ async fn a_send_back_reenters_at_the_fix_step_with_the_notes_as_an_owner_item() 
         "nothing runs between the send-back and the fix"
     );
     let packet = run.packet(2);
-    assert_eq!(run.published().len(), 1);
-    assert_eq!(run.published()[0].actions, packet.on_approve);
+    assert_eq!(run.published(), [2]);
     assert!(matches!(
         &packet.on_approve[0],
         PublishAction::PushBranch { commit, .. } if commit == "fix3"
@@ -473,7 +466,7 @@ async fn an_owner_wait_that_times_out_ends_the_run_without_publishing() {
     let mut h = Harness::default();
     built(&mut h);
     clean_round(&mut h, 2);
-    h.reply("owner-1", CallbackReply::timeout());
+    h.reply("owner/1", CallbackReply::timeout());
 
     let run = h.run(implement()).await;
 
@@ -482,7 +475,7 @@ async fn an_owner_wait_that_times_out_ends_the_run_without_publishing() {
 }
 
 #[tokio::test]
-async fn the_packet_and_its_callback_are_recorded_for_the_owner() {
+async fn the_packet_goes_to_delivery_with_its_callback_and_the_wait_is_logged() {
     let mut h = Harness::default();
     built(&mut h);
     clean_round(&mut h, 2);
@@ -496,10 +489,17 @@ async fn the_packet_and_its_callback_are_recorded_for_the_owner() {
         .find(|e| e.kind == "awaiting_owner")
         .expect("awaiting_owner");
     assert_eq!(event.job.as_deref(), Some("owner-1"));
-    let callback = event.detail["callback_id"].as_str().expect("callback id");
-    let op = run.result.operation("owner-1").expect("the owner wait");
+    assert_eq!(event.detail["packet"], 1);
+    assert!(
+        event.detail.get("callback_id").is_none(),
+        "the callback id stays in the control table"
+    );
+    let stored = run.stored_packets();
+    assert_eq!(stored.len(), 1);
+    assert_eq!((stored[0].run_id.as_str(), stored[0].seq), ("run-1", 1));
+    assert!(!stored[0].callback_id.is_empty());
+    let op = run.result.operation("owner/1").expect("the owner wait");
     assert!(op.is_wait_for_callback());
-    assert!(!callback.is_empty());
 }
 
 #[tokio::test]
@@ -508,7 +508,7 @@ async fn a_job_whose_heartbeat_stops_is_sent_again_after_a_wait() {
     let mut h = Harness::default();
     built(&mut h);
     h.reply("round-2/gates", CallbackReply::heartbeat_timeout());
-    h.job("round-2-resend-2/gates", artifact::GATES, &pass());
+    h.job("round-2-resend-2/gates", GATES, &pass());
     lenses(&mut h, 2, Vec::new(), &[]);
 
     let run = h.run(implement()).await;
@@ -566,7 +566,7 @@ async fn replays_send_every_job_once_and_name_every_operation_the_same_way() {
         let mut h = Harness::default();
         built(&mut h);
         clean_round(&mut h, 2);
-        h.owner(1, Decision::Approve).publish(1, Some(77));
+        h.owner(1, Decision::Approve).publish(1);
         h.run(implement()).await
     }
     let first = happy().await;
@@ -576,7 +576,7 @@ async fn replays_send_every_job_once_and_name_every_operation_the_same_way() {
     let sent = first.sent();
     let unique: std::collections::BTreeSet<_> = sent.iter().collect();
     assert_eq!(unique.len(), sent.len(), "no job is sent twice: {sent:?}");
-    assert_eq!(first.published().len(), 1, "publish is sent once");
+    assert_eq!(first.published(), [1], "publish is sent once");
     let names = |run: &Run| -> Vec<Option<String>> {
         run.result
             .operations()
@@ -590,7 +590,7 @@ async fn replays_send_every_job_once_and_name_every_operation_the_same_way() {
     let operations: Vec<String> = names(&first)
         .into_iter()
         .flatten()
-        .filter(|n| n.contains('/') || n.starts_with("owner-") || n.starts_with("publish-"))
+        .filter(|n| n.contains('/'))
         .collect();
     let distinct: std::collections::BTreeSet<&String> = operations.iter().collect();
     assert_eq!(
@@ -632,7 +632,7 @@ async fn lenses_see_earlier_verifications_and_fix_reports() {
 
     let run = h.run(implement()).await;
 
-    let RoleInput::Lens { previous, plan, .. } = run.input("round-3/api-bar-raiser") else {
+    let RoleInput::Lens { previous, plan, .. } = run.input("round-3/lens-api-bar-raiser") else {
         panic!("lens input");
     };
     assert_eq!(previous.len(), 2);
@@ -660,7 +660,7 @@ async fn a_dismissed_dispute_is_settled_and_the_next_packet_is_ready() {
 
     let packet = run.packet(2);
     assert_eq!(packet.verdict, Verdict::Ready);
-    assert_eq!(packet.details.findings[0].status, "withdrawn");
+    assert_eq!(packet.details.findings[0].status, FindingStatus::Withdrawn);
     assert!(!run.sent().iter().any(|op| op.starts_with("fix-4")));
 }
 
@@ -708,7 +708,7 @@ async fn tests_stuck_after_every_angle_stop_with_nothing_to_publish() {
         )])
     };
     for r in 1..=4 {
-        h.job(&format!("round-{r}/gates"), artifact::GATES, &failing());
+        h.job(&format!("round-{r}/gates"), GATES, &failing());
         fix(
             &mut h,
             r,
@@ -717,7 +717,7 @@ async fn tests_stuck_after_every_angle_stop_with_nothing_to_publish() {
         );
     }
     plan_accepted(&mut h, 2, &plan());
-    h.job("round-5/gates", artifact::GATES, &failing());
+    h.job("round-5/gates", GATES, &failing());
 
     let run = h.run(implement()).await;
 
@@ -740,26 +740,26 @@ async fn drafted_issues_for_pre_existing_bugs_are_filed_only_on_approve() {
     };
     let mut verification = verdicts(&[]);
     verification.issue_drafts.push(issue.clone());
-    h.job("round-2/gates", artifact::GATES, &pass());
+    h.job("round-2/gates", GATES, &pass());
     h.job(
-        "round-2/reviewer",
-        artifact::FINDINGS,
+        "round-2/lens-reviewer",
+        FINDINGS,
         &lens(pipelines_protocol::roles::Lens::Reviewer, Vec::new()),
     );
     h.job(
-        "round-2/api-bar-raiser",
-        artifact::FINDINGS,
+        "round-2/lens-api-bar-raiser",
+        FINDINGS,
         &lens(pipelines_protocol::roles::Lens::ApiBarRaiser, Vec::new()),
     );
     h.job(
-        "round-2/adversarial-tester",
-        artifact::FINDINGS,
+        "round-2/lens-adversarial-tester",
+        FINDINGS,
         &lens(
             pipelines_protocol::roles::Lens::AdversarialTester,
             Vec::new(),
         ),
     );
-    h.job("round-2/verifier", artifact::VERDICTS, &verification);
+    h.job("round-2/verifier", VERDICTS, &verification);
 
     let run = h.run(implement()).await;
 
@@ -786,6 +786,6 @@ async fn a_parity_gap_the_plan_leaves_is_flagged_with_an_offer_to_port() {
     let packet = run.packet(1);
     assert_eq!(packet.verdict, Verdict::NeedsDecision);
     assert_eq!(packet.needs_you[0].id, "parity-1");
-    assert_eq!(packet.needs_you[0].kind, NeedsYouKind::OpenQuestion);
+    assert_eq!(packet.needs_you[0].kind, NeedsYouKind::ParityGap);
     assert_eq!(packet.needs_you[0].choices, ["start a port run"]);
 }

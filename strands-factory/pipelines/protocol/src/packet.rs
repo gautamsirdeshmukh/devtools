@@ -83,6 +83,9 @@ pub enum NeedsYouKind {
     UnverifiedRisk,
     /// The run is stuck after every angle.
     Stuck,
+    /// The feature exists in another language this change leaves untouched; a choice starts a
+    /// port run.
+    ParityGap,
 }
 
 /// The collapsed detail of a packet.
@@ -100,8 +103,6 @@ pub struct Details {
     pub review: Option<ReviewDraft>,
     /// The compare link for the change.
     pub diff_url: Option<String>,
-    /// The portal page with everything.
-    pub portal_url: Option<String>,
 }
 
 /// A finding as the packet shows it.
@@ -114,7 +115,21 @@ pub struct PacketFinding {
     /// Its title.
     pub title: String,
     /// open, fixed, withdrawn, or disputed.
-    pub status: String,
+    pub status: FindingStatus,
+}
+
+/// Where a finding stands at the end of the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingStatus {
+    /// Still open.
+    Open,
+    /// Fixed, and the fix verified.
+    Fixed,
+    /// Withdrawn after a dispute.
+    Withdrawn,
+    /// Disputed, and the dispute unresolved: the owner decides.
+    Disputed,
 }
 
 /// One thing Approve publishes.
@@ -149,6 +164,8 @@ pub enum PublishAction {
         repo: String,
         /// The PR.
         number: u64,
+        /// The head commit the review was drafted against, which pins its inline comments.
+        commit_id: String,
         /// The review.
         review: ReviewDraft,
     },

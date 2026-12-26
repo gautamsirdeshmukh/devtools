@@ -11,14 +11,14 @@ mod plan;
 mod review_others;
 
 use aws_durable_execution_sdk::{BoxError, DurableContext};
-use pipelines_protocol::inputs::{Pipeline, StartRun};
+use pipelines_protocol::inputs::{Pipeline, RoleInput, StartRun};
 use pipelines_protocol::job::Executor;
+use pipelines_protocol::roles::Intake;
 use serde_json::json;
 
 use crate::artifacts::{ArtifactStore, output, read};
-use crate::contract::{Intake, IntakeInput, RunRequest, artifact};
+use crate::owner::PacketStore;
 use crate::packet::Header;
-use crate::publish::Publisher;
 use crate::run::{Run, RunOutcome, SendBack, Services};
 use crate::runlog::RunLog;
 use crate::transport::Transport;
@@ -31,12 +31,12 @@ use crate::transport::Transport;
 /// # Errors
 ///
 /// Returns the error that ended the run.
-pub async fn run<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher>(
+pub async fn run<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore>(
     ctx: DurableContext,
     services: Services<T, L, A, P>,
-    request: RunRequest,
+    request: StartRun,
 ) -> Result<RunOutcome, BoxError> {
-    let mut run = Run::new(ctx, services, request.start.run_id.clone());
+    let mut run = Run::new(ctx, services, request.run_id.clone());
     let outcome = run.pipeline(request).await;
     if let Err(error) = &outcome {
         run.event("failed", None, json!({ "error": error.to_string() }))
@@ -49,18 +49,15 @@ pub async fn run<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher>(
 pub(crate) struct Brief {
     /// The request.
     pub start: StartRun,
-    /// For a port: the target language.
-    pub port_target: Option<String>,
     /// What intake found.
     pub intake: Intake,
     /// What every packet shares.
     pub header: Header,
 }
 
-impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
-    async fn pipeline(&mut self, request: RunRequest) -> Result<RunOutcome, BoxError> {
-        let RunRequest { start, port_target } = request;
-        if start.pipeline == Pipeline::Port && port_target.is_none() {
+impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> {
+    async fn pipeline(&mut self, start: StartRun) -> Result<RunOutcome, BoxError> {
+        if start.pipeline == Pipeline::Port && start.port_target.is_none() {
             return Err("a port run needs port_target".into());
         }
         self.event(
@@ -70,7 +67,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
         )
         .await?;
         self.start().await?;
-        let intake = self.intake(&start, port_target.as_deref()).await?;
+        let intake = self.intake(&start).await?;
         if start.pipeline == Pipeline::Port && intake.port.is_none() {
             return Err("intake resolved no port source".into());
         }
@@ -83,7 +80,6 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
         );
         let brief = Brief {
             start,
-            port_target,
             intake,
             header,
         };
@@ -94,19 +90,15 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
         }
     }
 
-    async fn intake(
-        &mut self,
-        start: &StartRun,
-        port_target: Option<&str>,
-    ) -> Result<Intake, BoxError> {
-        let input = IntakeInput {
+    async fn intake(&mut self, start: &StartRun) -> Result<Intake, BoxError> {
+        let input = RoleInput::Intake {
             pipeline: start.pipeline,
             subject: start.subject.clone(),
-            port_target: port_target.map(str::to_owned),
+            port_target: start.port_target.clone(),
         };
         let job = self.job("intake", "intake", Executor::Sandbox, &input)?;
-        let result = self.run_job(job).await?;
-        let uri = output("intake/intake", &result, artifact::INTAKE)?;
+        let result = self.run_job(job.clone()).await?;
+        let uri = output(&job, &result)?;
         self.read("intake/digest".into(), move |store| async move {
             read(&store, &uri).await
         })

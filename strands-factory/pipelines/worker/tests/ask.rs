@@ -3,8 +3,8 @@
 mod common;
 
 use common::{Kit, LIMITS, TestResult, lock};
+use pipelines_protocol::EXECUTOR_SEQ_BASE;
 use pipelines_protocol::job::{JobResult, Outcome};
-use pipelines_worker::ask::EXECUTOR_SEQ_BASE;
 use pipelines_worker::aws::Store as _;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -74,15 +74,22 @@ async fn a_critic_asks_the_planner_after_its_verdict_and_the_exchange_is_recorde
         .find(|a| a.name.starts_with("ask-"))
         .ok_or("the exchange is not in the job's artifacts")?;
     assert_eq!(items[0].detail["artifact"], ask.uri.as_str());
-    let stored: Value = serde_json::from_slice(
+    let stored: pipelines_protocol::ask::AskExchange = serde_json::from_slice(
         &lock(&kit.store.objects)
             .get(&ask.uri)
             .cloned()
             .unwrap_or_default(),
     )?;
     assert_eq!(
-        (stored["question"].as_str(), stored["answer"].as_str()),
-        (Some("why?"), Some("did ok"))
+        (stored.question.as_str(), stored.answer),
+        (
+            "why?",
+            pipelines_protocol::ask::AskAnswer::Answer("did ok".into())
+        )
+    );
+    assert_eq!(
+        (stored.from.as_str(), stored.to.as_str()),
+        ("critic", "planner")
     );
     Ok(())
 }
@@ -133,23 +140,6 @@ async fn a_busy_session_is_forked_to_answer() -> TestResult {
         "forked from the planner's session"
     );
     assert_eq!(replies(&kit)[0]["isError"], false);
-    Ok(())
-}
-
-#[tokio::test]
-async fn harness_roles_are_asked_through_agentcore() -> TestResult {
-    let kit = Kit::new()?;
-    with_plan(&kit).await?;
-    kit.plan("codex", &["ask:packer"])?;
-    run(&kit, "critic", "critique", kit.critic_input()).await;
-    assert_eq!(replies(&kit)[0]["content"][0]["text"], "from the harness");
-    let calls = lock(&kit.runtime.calls).clone();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0, "pipeline-run-1-packer------------");
-    assert_eq!(
-        calls[0].1,
-        serde_json::json!({"ask": {"run_id": "run-1", "from": "critic", "to": "packer", "message": "why?"}})
-    );
     Ok(())
 }
 

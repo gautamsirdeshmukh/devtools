@@ -18,17 +18,23 @@ use crate::process::{self, Bounds, Ended, Line, Stop};
 pub const CONTINUE: &str = "Your previous attempt at this task was interrupted before it \
 finished. Continue the task from where you left off.";
 
+/// The file in a role's directory that holds its session generation.
+const GENERATION_FILE: &str = "session-generation";
+
 /// How many times one agent run may pause for failed credentials before it fails.
 const CREDENTIAL_PAUSES: u32 = 3;
 
-/// The namespace of claude session ids, which are version-5 UUIDs of `run_id/role`.
+/// The namespace of claude session ids, which are version-5 UUIDs of `run_id/role`, with the
+/// session's generation appended after the first.
 const SESSION_NAMESPACE: uuid::Uuid =
     uuid::Uuid::from_u128(0x7f1e_5c4a_9b2d_4e8f_a613_0c5d_2b9e_8a71);
 
 /// A role's own session in a run: stable, so the role's later jobs and asks resume it.
 ///
-/// Claude takes the id from the worker, so it is derived from the run and role. Codex assigns
-/// its own thread id, which the worker keeps in `codex_file` once codex reports it.
+/// Claude takes the id from the worker, so it is derived from the run, the role and the
+/// session's generation. Codex assigns its own thread id, which the worker keeps in `codex_file`
+/// once codex reports it. A fresh-session angle starts the next generation ([`Self::rotate`]),
+/// which every later job and ask of the role then resumes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnSession {
     /// The claude session id.
@@ -41,14 +47,37 @@ impl OwnSession {
     /// The session of `role` in `run_id`, whose files live in `role_dir`.
     #[must_use]
     pub fn new(run_id: &str, role: &str, role_dir: &Path) -> Self {
-        Self {
-            claude_id: uuid::Uuid::new_v5(
-                &SESSION_NAMESPACE,
-                format!("{run_id}/{role}").as_bytes(),
+        let generation = Self::generation(role_dir);
+        let (key, codex) = if generation == 0 {
+            (format!("{run_id}/{role}"), "codex-session".to_owned())
+        } else {
+            (
+                format!("{run_id}/{role}/{generation}"),
+                format!("codex-session-{generation}"),
             )
-            .to_string(),
-            codex_file: role_dir.join("codex-session"),
+        };
+        Self {
+            claude_id: uuid::Uuid::new_v5(&SESSION_NAMESPACE, key.as_bytes()).to_string(),
+            codex_file: role_dir.join(codex),
         }
+    }
+
+    fn generation(role_dir: &Path) -> u32 {
+        std::fs::read_to_string(role_dir.join(GENERATION_FILE))
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// Starts the role's next session generation in `role_dir`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error when the generation can't be written.
+    pub fn rotate(role_dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(role_dir)?;
+        let next = Self::generation(role_dir) + 1;
+        std::fs::write(role_dir.join(GENERATION_FILE), next.to_string())
     }
 
     /// The session's id if it already exists.
@@ -59,7 +88,7 @@ impl OwnSession {
                 .ok()
                 .map(|id| id.trim().to_owned())
                 .filter(|id| !id.is_empty()),
-            Harness::Claude | Harness::Strands => clis
+            Harness::Claude => clis
                 .claude_session_exists(&self.claude_id)
                 .then(|| self.claude_id.clone()),
         }

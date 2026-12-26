@@ -4,34 +4,32 @@
 
 use aws_durable_execution_sdk::BoxError;
 use pipelines_protocol::inputs::RoleInput;
-use pipelines_protocol::job::{Executor, Job};
-use pipelines_protocol::packet::{Details, PacketFinding, PublishAction, Verdict};
+use pipelines_protocol::job::Executor;
+use pipelines_protocol::packet::{Details, FindingStatus, PacketFinding, PublishAction, Verdict};
 use pipelines_protocol::roles::{LensReport, ReviewDraft, Tier, Verification};
 
 use super::change::Work;
 use super::{Brief, merge_notes};
 use crate::artifacts::{ArtifactStore, output, read};
-use crate::contract::artifact;
 use crate::items::kept_findings;
-use crate::publish::Publisher;
-use crate::run::{Reply, Run, RunOutcome, Watch};
+use crate::owner::PacketStore;
+use crate::run::{Reply, Run, RunOutcome};
 use crate::runlog::RunLog;
 use crate::transport::Transport;
 
-impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
+impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> {
     pub(crate) async fn review_others(&mut self, brief: &Brief) -> Result<RunOutcome, BoxError> {
         self.rounds += 1;
         let step = format!("round-{}", self.rounds);
         let work = Work::new(brief.intake.workspace.clone(), None, Vec::new());
         let jobs = self.lens_jobs(brief, &step, &work)?;
-        let names: Vec<String> = jobs.iter().map(Job::operation_name).collect();
-        let results = self.run_jobs(&step, jobs).await?;
-        let reports = names
+        let results = self.run_jobs(&step, jobs.clone()).await?;
+        let reports = jobs
             .iter()
             .zip(&results)
-            .map(|(name, result)| output(name, result, artifact::FINDINGS))
+            .map(|(job, result)| output(job, result))
             .collect::<Result<Vec<_>, _>>()?;
-        let verification = self.verify(&step, &work.workspace, &reports).await?;
+        let verification = self.verify(brief, &step, &work, &reports).await?;
         let mut notes = brief.start.notes.clone();
         let mut draft = 0;
         loop {
@@ -44,14 +42,11 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                 reports: reports.clone(),
                 notes: notes.clone(),
             };
-            let job = self.job(&step, "review-drafter", Executor::Harness, &input)?;
-            let result = self.run_job(job).await?;
-            let review = output(
-                &format!("{step}/review-drafter"),
-                &result,
-                artifact::REVIEW_DRAFT,
-            )?;
+            let job = self.job(&step, "review-drafter", Executor::Desktop, &input)?;
+            let result = self.run_job(job.clone()).await?;
+            let review = output(&job, &result)?;
             let header = brief.header.clone();
+            let head = work.workspace.head.clone();
             let verification = verification.clone();
             let reports = reports.clone();
             let packet = self
@@ -77,13 +72,14 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                             id: item.id.clone(),
                             tier: item.tier.unwrap_or(Tier::White),
                             title: item.title.clone(),
-                            status: "open".into(),
+                            status: FindingStatus::Open,
                         })
                         .collect();
                     let subject = &header.subject;
                     let mut on_approve = vec![PublishAction::PostReview {
                         repo: subject.repo.clone(),
                         number: subject.number,
+                        commit_id: head,
                         review: review.clone(),
                     }];
                     on_approve.extend(
@@ -102,7 +98,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                     Ok(header.packet(Verdict::ReviewReady, &what, Vec::new(), details, on_approve))
                 })
                 .await?;
-            match self.present(&packet, Watch::Nothing).await? {
+            match self.present(&packet).await? {
                 Reply::Done(outcome) => return Ok(outcome),
                 Reply::SendBack(back) => {
                     notes = Some(merge_notes(notes.as_deref(), &back, &packet));

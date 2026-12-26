@@ -12,12 +12,12 @@ use std::collections::BTreeSet;
 
 use aws_durable_execution_sdk::BoxError;
 use pipelines_protocol::gates::{Gate, GatesReport};
-use pipelines_protocol::inputs::{Pipeline, Revision, RoleInput, Workspace};
+use pipelines_protocol::inputs::{Angle, Pipeline, Revision, RoleInput, Workspace};
 use pipelines_protocol::job::{Executor, Job};
-use pipelines_protocol::packet::{Details, Packet, PacketFinding, PublishAction};
+use pipelines_protocol::packet::{Details, FindingStatus, Packet, PacketFinding, PublishAction};
 use pipelines_protocol::roles::{
-    FixAction, FixReport, Lens, LensReport, Plan, PortValidation, Ruling, RulingOutcome, Tier,
-    Verification,
+    FixAction, FixReport, Intake, Lens, LensReport, Plan, PortValidation, Ruling, RulingOutcome,
+    Tier, Verification,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -25,14 +25,13 @@ use serde_json::json;
 use super::plan::Planned;
 use super::{Brief, merge_notes};
 use crate::artifacts::{ArtifactStore, output, read};
-use crate::contract::{Intake, artifact};
 use crate::items::{
-    Arbiter, Item, Source, gate_checks, gate_items, kebab, kept_findings, port_items,
+    Arbiter, Item, Source, gate_checks, gate_items, kept_findings, lens_role, port_items,
 };
+use crate::owner::PacketStore;
 use crate::packet::{self, DISMISS, FIX, OwnerDispute, change_verdict};
-use crate::progress::{Angle, Next, Tracker};
-use crate::publish::Publisher;
-use crate::run::{Reply, Run, RunOutcome, SendBack, Watch};
+use crate::progress::{Next, Shift, Tracker, describe};
+use crate::run::{Reply, Run, RunOutcome, SendBack};
 use crate::runlog::RunLog;
 use crate::transport::Transport;
 
@@ -115,8 +114,12 @@ pub(crate) struct Evaluation {
 /// The fixer's answer to one item, kept small.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 enum Answer {
-    Fixed { test: String },
+    /// Fixed, with the test that would have caught it, and a thread reply when it is one.
+    Fixed { test: String, reply: Option<String> },
+    /// Disputed; the item's arbiter rules on it.
     Disputed { argument: String },
+    /// Only the owner can settle it.
+    Deferred { question: String },
 }
 
 /// The state of a change across rounds and send-backs.
@@ -168,8 +171,8 @@ impl Work {
     fn record(&mut self, evaluation: Evaluation) {
         for entry in &mut self.ledger {
             let still_open = evaluation.findings.iter().any(|f| f.fingerprint == entry.0);
-            if entry.1.status == "open" && !still_open {
-                entry.1.status = "fixed".into();
+            if entry.1.status == FindingStatus::Open && !still_open {
+                entry.1.status = FindingStatus::Fixed;
             }
         }
         for finding in &evaluation.findings {
@@ -177,14 +180,14 @@ impl Work {
                 id: finding.id.clone(),
                 tier: finding.tier.unwrap_or(Tier::Red),
                 title: finding.title.clone(),
-                status: "open".into(),
+                status: FindingStatus::Open,
             };
             match self
                 .ledger
                 .iter_mut()
                 .find(|entry| entry.0 == finding.fingerprint)
             {
-                Some(entry) if entry.1.status != "withdrawn" => entry.1 = row,
+                Some(entry) if entry.1.status != FindingStatus::Withdrawn => entry.1 = row,
                 Some(_) => {}
                 None => self.ledger.push((finding.fingerprint.clone(), row)),
             }
@@ -225,7 +228,7 @@ impl Work {
         self.withdrawn.insert(item.fingerprint.clone());
         for entry in &mut self.ledger {
             if entry.0 == item.fingerprint {
-                entry.1.status = "withdrawn".into();
+                entry.1.status = FindingStatus::Withdrawn;
             }
         }
     }
@@ -270,9 +273,9 @@ impl Work {
                     .any(|d| &d.item.fingerprint == fingerprint);
                 PacketFinding {
                     status: if disputed {
-                        "disputed".into()
+                        FindingStatus::Disputed
                     } else {
-                        row.status.clone()
+                        row.status
                     },
                     ..row.clone()
                 }
@@ -282,7 +285,7 @@ impl Work {
             id: white.id.clone(),
             tier: Tier::White,
             title: white.title.clone(),
-            status: "open".into(),
+            status: FindingStatus::Open,
         }));
         rows
     }
@@ -320,7 +323,7 @@ fn gates(stage: Stage, planned: bool) -> Vec<Gate> {
     }
 }
 
-impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
+impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> {
     /// Implement and Port: plan, write the tests, implement, review and fix, and deliver.
     pub(crate) async fn implement(&mut self, brief: &Brief) -> Result<RunOutcome, BoxError> {
         let base = &brief.intake.workspace;
@@ -334,7 +337,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                 } => break plan,
                 planned => self.planning_packet(brief, planned).await?,
             };
-            match self.present(&packet, Watch::Nothing).await? {
+            match self.present(&packet).await? {
                 Reply::Done(outcome) => return Ok(outcome),
                 Reply::SendBack(back) => {
                     notes = Some(merge_notes(notes.as_deref(), &back, &packet));
@@ -378,7 +381,8 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
         input: &RoleInput,
     ) -> Result<(), BoxError> {
         let job = self.job(step, role, Executor::Desktop, input)?;
-        let result = self.run_job(job).await?;
+        let result = self.run_job(job.clone()).await?;
+        output(&job, &result)?;
         if let Some(commit) = result.measured.commit {
             work.workspace.head = commit;
         }
@@ -392,11 +396,6 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
         mut work: Work,
         mut stage: Stage,
     ) -> Result<RunOutcome, BoxError> {
-        let watch = if brief.start.pipeline == Pipeline::ReviewOwn {
-            Watch::Subject
-        } else {
-            Watch::Opened
-        };
         let mut resume = false;
         loop {
             let converged = self.converge(brief, &mut work, stage, resume).await?;
@@ -413,7 +412,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                 continue;
             }
             let packet = self.change_packet(brief, &work, stage, converged).await?;
-            match self.present(&packet, watch).await? {
+            match self.present(&packet).await? {
                 Reply::Done(outcome) => return Ok(outcome),
                 Reply::SendBack(back) => {
                     work.send_back(&back);
@@ -450,15 +449,15 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
             let fingerprints: Vec<String> = open.iter().map(|i| i.fingerprint.clone()).collect();
             let angle = match tracker.observe(&round, &fingerprints) {
                 Next::Continue => None,
-                Next::Change(angle) => {
+                Next::Change(shift) => {
                     let stuck: Vec<&str> = open.iter().map(|i| i.title.as_str()).collect();
-                    let text = angle.input(&tracker.attempts(), &stuck.join("; "));
-                    self.event("stalled", Some(&round), json!({ "angle": text }))
+                    let angle = shift.angle(&tracker.attempts(), &stuck.join("; "));
+                    self.event("stalled", Some(&round), json!({ "angle": angle }))
                         .await?;
-                    if angle == Angle::Replan && !self.replan(brief, work, &text).await? {
+                    if shift == Shift::Replan && !self.replan(brief, work, &angle).await? {
                         return Ok(work.stuck(open, &tracker));
                     }
-                    Some(text)
+                    Some(angle)
                 }
                 Next::Escalate => {
                     self.event("escalated", Some(&round), json!({ "open": open.len() }))
@@ -475,17 +474,23 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
         &mut self,
         brief: &Brief,
         work: &mut Work,
-        angle: &str,
+        angle: &Angle,
     ) -> Result<bool, BoxError> {
         let (notes, revision) = if let Some(plan) = &work.plan {
             let revision = Revision {
                 plan: plan.clone(),
                 critiques: Vec::new(),
-                angle: Some(angle.to_owned()),
+                angle: Some(angle.clone()),
             };
             (brief.start.notes.clone(), Some(revision))
         } else {
-            let notes = brief.start.notes.iter().map(String::as_str).chain([angle]);
+            let angle = describe(angle);
+            let notes = brief
+                .start
+                .notes
+                .iter()
+                .map(String::as_str)
+                .chain([angle.as_str()]);
             (Some(notes.collect::<Vec<_>>().join("\n\n")), None)
         };
         let workspace = work.workspace.clone();
@@ -527,20 +532,19 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                 jobs.push(self.job(&step, "port-validator", Executor::Desktop, &input)?);
             }
         }
-        let names: Vec<String> = jobs.iter().map(Job::operation_name).collect();
-        let results = self.run_jobs(&step, jobs).await?;
-        let gates = output(&names[0], &results[0], artifact::GATES)?;
+        let results = self.run_jobs(&step, jobs.clone()).await?;
+        let gates = output(&jobs[0], &results[0])?;
         let mut reports = Vec::new();
         let mut port = None;
         let mut verification = None;
         if stage == Stage::Review {
-            for (name, result) in names.iter().zip(&results).skip(1).take(LENSES.len()) {
-                reports.push(output(name, result, artifact::FINDINGS)?);
+            for (job, result) in jobs.iter().zip(&results).skip(1).take(LENSES.len()) {
+                reports.push(output(job, result)?);
             }
-            if let (Some(name), Some(result)) = (names.get(4), results.get(4)) {
-                port = Some(output(name, result, artifact::PORT_VALIDATION)?);
+            if let (Some(job), Some(result)) = (jobs.get(4), results.get(4)) {
+                port = Some(output(job, result)?);
             }
-            verification = Some(self.verify(&step, &workspace, &reports).await?);
+            verification = Some(self.verify(brief, &step, work, &reports).await?);
         }
         let evaluation = self
             .read(format!("{step}/digest"), move |store| async move {
@@ -590,7 +594,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                     plan: work.plan.clone(),
                     previous: work.previous.clone(),
                 };
-                self.job(step, &kebab(&lens), Executor::Desktop, &input)
+                self.job(step, &lens_role(lens), Executor::Desktop, &input)
             })
             .collect()
     }
@@ -598,17 +602,20 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
     /// Runs the verifier over `reports` and returns its verification.
     pub(crate) async fn verify(
         &mut self,
+        brief: &Brief,
         step: &str,
-        workspace: &Workspace,
+        work: &Work,
         reports: &[String],
     ) -> Result<String, BoxError> {
         let input = RoleInput::Verifier {
-            workspace: workspace.clone(),
+            workspace: work.workspace.clone(),
+            subject: brief.start.subject.clone(),
+            plan: work.plan.clone(),
             reports: reports.to_vec(),
         };
         let job = self.job(step, "verifier", Executor::Desktop, &input)?;
-        let result = self.run_job(job).await?;
-        output(&format!("{step}/verifier"), &result, artifact::VERDICTS)
+        let result = self.run_job(job.clone()).await?;
+        output(&job, &result)
     }
 
     /// Hands `open` to the fixer, records its answers, and settles its disputes.
@@ -617,7 +624,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
         work: &mut Work,
         r: u32,
         open: &[Item],
-        angle: Option<String>,
+        angle: Option<Angle>,
         tracker: &mut Tracker,
     ) -> Result<(), BoxError> {
         let step = format!("fix-{r}");
@@ -628,20 +635,27 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
             angle,
         };
         let job = self.job(&step, "fixer", Executor::Desktop, &input)?;
-        let result = self.run_job(job).await?;
+        let result = self.run_job(job.clone()).await?;
         if let Some(commit) = &result.measured.commit {
             work.workspace.head.clone_from(commit);
         }
-        let report = output(&format!("{step}/fixer"), &result, artifact::FIX)?;
+        let report = output(&job, &result)?;
         let uri = report.clone();
         let answers: Vec<(String, Answer)> = self
             .read(format!("{step}/digest"), move |store| async move {
                 let report: FixReport = read(&store, &uri).await?;
                 let answers = report.responses.into_iter().map(|response| {
+                    let clip = |text: String| text.chars().take(ARGUMENT).collect::<String>();
                     let answer = match response.action {
-                        FixAction::Fixed { test } => Answer::Fixed { test },
+                        FixAction::Fixed { test } => Answer::Fixed {
+                            test,
+                            reply: response.reply.map(clip),
+                        },
                         FixAction::Disputed { argument, .. } => Answer::Disputed {
-                            argument: argument.chars().take(ARGUMENT).collect(),
+                            argument: clip(argument),
+                        },
+                        FixAction::Deferred { question } => Answer::Deferred {
+                            question: clip(question),
                         },
                     };
                     (response.item, answer)
@@ -660,13 +674,20 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                 work.pending.retain(|pending| pending.id != item.id);
             }
             match answer {
-                Answer::Fixed { test } => {
+                Answer::Fixed { test, reply } => {
                     tracker.answered([item.fingerprint.clone()]);
                     if let Source::ReviewThread { comment_id } = item.source {
-                        let reply = format!("Fixed in {head}; `{test}` covers it.");
+                        let reply = reply
+                            .clone()
+                            .unwrap_or_else(|| format!("Fixed in {head}; `{test}` covers it."));
                         work.replies.push((comment_id, reply));
                     }
                 }
+                Answer::Deferred { question } => work.disputes.push(OwnerDispute {
+                    item: item.clone(),
+                    argument: question.clone(),
+                    ruling: None,
+                }),
                 Answer::Disputed { argument } => match item.source.arbiter() {
                     Arbiter::Role(role) => arbitrated.push((item.clone(), role, argument.clone())),
                     Arbiter::Owner => work.disputes.push(OwnerDispute {
@@ -706,13 +727,12 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                 self.job(&step, role, Executor::Desktop, &input)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let names: Vec<String> = jobs.iter().map(Job::operation_name).collect();
         let step = format!("disputes-{r}");
-        let results = self.run_jobs(&step, jobs).await?;
-        let uris = names
+        let results = self.run_jobs(&step, jobs.clone()).await?;
+        let uris = jobs
             .iter()
             .zip(&results)
-            .map(|(name, result)| output(name, result, artifact::RULING))
+            .map(|(job, result)| output(job, result))
             .collect::<Result<Vec<_>, _>>()?;
         let rulings: Vec<(RulingOutcome, String)> = self
             .read(format!("{step}/digest"), move |store| async move {
@@ -749,7 +769,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
     ) -> Result<Packet, BoxError> {
         let header = brief.header.clone();
         let intake = brief.intake.clone();
-        let port_target = brief.port_target.clone();
+        let port_target = brief.start.port_target.clone();
         let own_pr = brief.start.pipeline == Pipeline::ReviewOwn;
         let work = work.clone();
         self.packet(move |store| async move {
@@ -821,7 +841,6 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
                     "https://github.com/{}/compare/{}...{}",
                     intake.workspace.fork, intake.workspace.base, work.workspace.head
                 )),
-                portal_url: None,
             };
             let verdict = change_verdict(stuck.is_some(), &needs_you);
             Ok(header.packet(verdict, &what, needs_you, details, on_approve))
@@ -876,7 +895,7 @@ fn own_actions(
     let fixed = work
         .ledger
         .iter()
-        .filter(|(_, row)| row.status == "fixed")
+        .filter(|(_, row)| row.status == FindingStatus::Fixed)
         .count();
     let mut changes = Vec::new();
     let mut actions = Vec::new();

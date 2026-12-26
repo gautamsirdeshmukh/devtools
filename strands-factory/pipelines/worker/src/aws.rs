@@ -141,16 +141,6 @@ pub trait RunLog: Send + Sync {
     fn put_new(&self, item: RunItem) -> BoxFut<'_, Result<(), AwsError>>;
 }
 
-/// The `AgentCore` agent runtime, for asks to harness roles.
-pub trait Runtime: Send + Sync {
-    /// Invokes the runtime in `session` with `payload` and returns the response body.
-    fn invoke<'a>(
-        &'a self,
-        session: &'a str,
-        payload: Vec<u8>,
-    ) -> BoxFut<'a, Result<Vec<u8>, AwsError>>;
-}
-
 /// Checks that the worker's credentials work.
 pub trait Identity: Send + Sync {
     /// Succeeds when an authenticated call goes through.
@@ -355,43 +345,6 @@ impl RunLog for DynamoRunLog {
                 .await
                 .map_err(|e| classify(&e))?;
             Ok(())
-        })
-    }
-}
-
-/// [`Runtime`] on `AgentCore`.
-#[derive(Clone, Debug)]
-pub struct AgentCoreRuntime {
-    /// The client.
-    pub client: aws_sdk_bedrockagentcore::Client,
-    /// The harness runtime.
-    pub arn: String,
-}
-
-impl Runtime for AgentCoreRuntime {
-    fn invoke<'a>(
-        &'a self,
-        session: &'a str,
-        payload: Vec<u8>,
-    ) -> BoxFut<'a, Result<Vec<u8>, AwsError>> {
-        Box::pin(async move {
-            let out = self
-                .client
-                .invoke_agent_runtime()
-                .agent_runtime_arn(&self.arn)
-                .runtime_session_id(session)
-                .content_type("application/json")
-                .accept("application/json")
-                .payload(payload.into())
-                .send()
-                .await
-                .map_err(|e| classify(&e))?;
-            let body = out
-                .response
-                .collect()
-                .await
-                .map_err(|e| AwsError::Other(e.to_string()))?;
-            Ok(body.to_vec())
         })
     }
 }

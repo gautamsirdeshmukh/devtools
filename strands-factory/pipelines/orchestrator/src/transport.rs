@@ -1,13 +1,14 @@
 //! How a job reaches its executor.
 //!
-//! `AgentCore` runtimes are invoked directly. The cloud desktop takes no inbound traffic, so its
-//! jobs go on an SQS queue that the desktop worker long-polls.
+//! The sandbox `AgentCore` runtime is invoked directly, and the publish function asynchronously.
+//! The cloud desktop takes no inbound traffic, so its jobs go on an SQS queue that the desktop
+//! worker long-polls.
 
 use std::future::Future;
 
 use aws_durable_execution_sdk::BoxError;
 
-use pipelines_protocol::job::{Executor, JobEnvelope};
+use pipelines_protocol::job::{Executor, JobEnvelope, runtime_session_id};
 
 /// Delivers a job envelope to an executor.
 ///
@@ -67,13 +68,6 @@ impl AgentCoreTransport {
     }
 }
 
-/// The `AgentCore` session a job runs in: one per run and role, so a role's later jobs in the same
-/// run resume its session. `AgentCore` requires at least 33 characters.
-#[must_use]
-pub fn runtime_session_id(run_id: &str, role: &str) -> String {
-    format!("{:-<33}", format!("pipeline-{run_id}-{role}"))
-}
-
 impl Transport for AgentCoreTransport {
     async fn send(&self, envelope: JobEnvelope) -> Result<(), BoxError> {
         let session = runtime_session_id(&envelope.job.run_id, &envelope.job.role);
@@ -125,42 +119,21 @@ impl Transport for LambdaTransport {
 
 /// Routes each job to the transport of its executor.
 #[derive(Clone, Debug)]
-pub struct Transports<D, S, H> {
+pub struct Transports<D, S, P> {
     /// The cloud desktop worker.
     pub desktop: D,
     /// The sandbox runtime.
     pub sandbox: S,
-    /// The agent runtime.
-    pub harness: H,
+    /// The publish function.
+    pub publish: P,
 }
 
-impl<D: Transport, S: Transport, H: Transport> Transport for Transports<D, S, H> {
+impl<D: Transport, S: Transport, P: Transport> Transport for Transports<D, S, P> {
     async fn send(&self, envelope: JobEnvelope) -> Result<(), BoxError> {
         match envelope.job.executor {
             Executor::Desktop => self.desktop.send(envelope).await,
             Executor::Sandbox => self.sandbox.send(envelope).await,
-            Executor::Harness => self.harness.send(envelope).await,
+            Executor::Publish => self.publish.send(envelope).await,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::runtime_session_id;
-
-    #[test]
-    fn session_ids_meet_the_agentcore_minimum_and_stay_stable() {
-        let short = runtime_session_id("r", "x");
-        assert_eq!(short.len(), 33);
-        assert!(short.starts_with("pipeline-r-x"));
-        let long = runtime_session_id("0193b1c2-7d4e-7a00-9f00-123456789abc", "planner");
-        assert_eq!(
-            long,
-            "pipeline-0193b1c2-7d4e-7a00-9f00-123456789abc-planner"
-        );
-        assert_eq!(
-            long,
-            runtime_session_id("0193b1c2-7d4e-7a00-9f00-123456789abc", "planner")
-        );
     }
 }

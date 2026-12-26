@@ -4,16 +4,17 @@
 //! of them recur. An item recurs when its fingerprint matches one an earlier round answered: a
 //! finding the fixer reported fixed, a gate failure it fixed, or a plan objection the planner
 //! revised against. A round without progress is a stall. Each stall changes angle, in
-//! [`Angle::ALL`] order; the stall after the last angle escalates to the owner.
+//! [`Shift::ALL`] order; the stall after the last angle escalates to the owner.
 
 use std::collections::BTreeSet;
 
+use pipelines_protocol::inputs::Angle;
+
 use crate::packet::line;
 
-/// How a stalled loop changes approach. The token leads the job's `angle` input, which the
-/// worker reads.
+/// How a stalled loop changes approach, in the order a loop tries them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Angle {
+pub(crate) enum Shift {
     /// Run the stalled role on the other model family.
     OtherModelFamily,
     /// Start a fresh agent session, given a summary of the attempts so far.
@@ -22,25 +23,32 @@ pub(crate) enum Angle {
     Replan,
 }
 
-impl Angle {
-    /// Every angle, in the order a loop tries them.
+impl Shift {
+    /// Every shift, in the order a loop tries them.
     pub(crate) const ALL: [Self; 3] = [Self::OtherModelFamily, Self::FreshSession, Self::Replan];
 
-    /// The `angle` job input: the token, then guidance for the agent.
-    pub(crate) fn input(self, attempts: &str, stuck: &str) -> String {
-        let text = match self {
-            Self::OtherModelFamily => {
-                "other-model-family: run this round on the other model family than the stalled \
-                 rounds"
-                    .to_owned()
-            }
-            Self::FreshSession => format!(
-                "fresh-session: start a new session instead of resuming; attempts so far: \
-                 {attempts}"
-            ),
-            Self::Replan => format!("re-plan: start over from the stuck point: {stuck}"),
-        };
-        line(&text, 2000)
+    /// The angle a job receives for this shift.
+    pub(crate) fn angle(self, attempts: &str, stuck: &str) -> Angle {
+        let stuck = line(stuck, 2000);
+        match self {
+            Self::OtherModelFamily => Angle::OtherModelFamily { stuck },
+            Self::FreshSession => Angle::FreshSession {
+                attempts: line(attempts, 2000),
+                stuck,
+            },
+            Self::Replan => Angle::Replan { stuck },
+        }
+    }
+}
+
+/// `angle` in words, for notes that carry it to a planner without a plan to revise.
+pub(crate) fn describe(angle: &Angle) -> String {
+    match angle {
+        Angle::OtherModelFamily { stuck } => format!("Stalled on: {stuck}"),
+        Angle::FreshSession { attempts, stuck } => {
+            format!("Stalled on: {stuck}. Attempts so far: {attempts}")
+        }
+        Angle::Replan { stuck } => format!("Re-plan from the stuck point: {stuck}"),
     }
 }
 
@@ -49,8 +57,8 @@ impl Angle {
 pub(crate) enum Next {
     /// The round made progress: keep going.
     Continue,
-    /// The round stalled: take this angle next.
-    Change(Angle),
+    /// The round stalled: take this shift next.
+    Change(Shift),
     /// The round stalled after every angle: bring the owner in.
     Escalate,
 }
@@ -77,10 +85,10 @@ impl Tracker {
         if progress {
             return Next::Continue;
         }
-        match Angle::ALL.get(self.tried) {
-            Some(&angle) => {
+        match Shift::ALL.get(self.tried) {
+            Some(&shift) => {
                 self.tried += 1;
-                Next::Change(angle)
+                Next::Change(shift)
             }
             None => Next::Escalate,
         }
@@ -137,7 +145,7 @@ mod tests {
         assert_eq!(tracker.observe("r2", &fps(&["c"])), Next::Continue);
         assert_eq!(
             tracker.observe("r3", &fps(&["d"])),
-            Next::Change(Angle::OtherModelFamily)
+            Next::Change(Shift::OtherModelFamily)
         );
     }
 
@@ -151,7 +159,7 @@ mod tests {
         tracker.answered(fps(&["a"]));
         assert_eq!(
             tracker.observe("r2", &fps(&["a"])),
-            Next::Change(Angle::OtherModelFamily)
+            Next::Change(Shift::OtherModelFamily)
         );
         assert_eq!(
             tracker.attempts(),
@@ -166,14 +174,14 @@ mod tests {
         assert_eq!(tracker.observe("r1", &open), Next::Continue);
         assert_eq!(
             tracker.observe("r2", &open),
-            Next::Change(Angle::OtherModelFamily)
+            Next::Change(Shift::OtherModelFamily)
         );
         assert_eq!(tracker.observe("r3", &fps(&[])), Next::Continue);
         assert_eq!(
             tracker.observe("r4", &open),
-            Next::Change(Angle::FreshSession)
+            Next::Change(Shift::FreshSession)
         );
-        assert_eq!(tracker.observe("r5", &open), Next::Change(Angle::Replan));
+        assert_eq!(tracker.observe("r5", &open), Next::Change(Shift::Replan));
         assert_eq!(tracker.observe("r6", &open), Next::Escalate);
     }
 
@@ -193,19 +201,25 @@ mod tests {
     }
 
     #[test]
-    fn angle_inputs_lead_with_their_token() {
-        assert!(
-            Angle::OtherModelFamily
-                .input("", "")
-                .starts_with("other-model-family:")
+    fn shifts_carry_the_stuck_point_and_the_attempts_as_typed_angles() {
+        assert_eq!(
+            Shift::OtherModelFamily.angle("r1: 2 open", "the retry test"),
+            Angle::OtherModelFamily {
+                stuck: "the retry test".into()
+            }
         );
         assert_eq!(
-            Angle::FreshSession.input("r1: 2 open", ""),
-            "fresh-session: start a new session instead of resuming; attempts so far: r1: 2 open"
+            Shift::FreshSession.angle("r1: 2 open", "the retry test"),
+            Angle::FreshSession {
+                attempts: "r1: 2 open".into(),
+                stuck: "the retry test".into()
+            }
         );
         assert_eq!(
-            Angle::Replan.input("", "the retry test"),
-            "re-plan: start over from the stuck point: the retry test"
+            Shift::Replan.angle("", "a\n b"),
+            Angle::Replan {
+                stuck: "a b".into()
+            }
         );
     }
 }

@@ -1,14 +1,20 @@
 //! The orchestrator Lambda: one durable execution per pipeline run.
+//!
+//! The environment names everything a run reaches, all set by the Pipelines stack:
+//! `PIPELINES_DESKTOP_QUEUE_URL`, `PIPELINES_SANDBOX_RUNTIME_ARN`, `PIPELINES_PUBLISH_FUNCTION`,
+//! `PIPELINES_RUN_TABLE` and `PIPELINES_CONTROL_TABLE`.
 
 use aws_config::BehaviorVersion;
 use aws_durable_execution_sdk as durable;
 use pipelines_orchestrator::Services;
 use pipelines_orchestrator::artifacts::S3ArtifactStore;
-use pipelines_orchestrator::contract::RunRequest;
+use pipelines_orchestrator::owner::DynamoPacketStore;
 use pipelines_orchestrator::pipelines;
-use pipelines_orchestrator::publish::LambdaPublisher;
 use pipelines_orchestrator::runlog::DynamoRunLog;
-use pipelines_orchestrator::transport::{AgentCoreTransport, SqsTransport, Transports};
+use pipelines_orchestrator::transport::{
+    AgentCoreTransport, LambdaTransport, SqsTransport, Transports,
+};
+use pipelines_protocol::inputs::StartRun;
 
 fn env(name: &str) -> Result<String, lambda_runtime::Error> {
     std::env::var(name).map_err(|_| format!("{name} is not set").into())
@@ -18,7 +24,7 @@ fn env(name: &str) -> Result<String, lambda_runtime::Error> {
 async fn main() -> Result<(), lambda_runtime::Error> {
     durable::init_default_subscriber()?;
     let config = aws_config::load_defaults(BehaviorVersion::latest()).await;
-    let agentcore = aws_sdk_bedrockagentcore::Client::new(&config);
+    let dynamodb = aws_sdk_dynamodb::Client::new(&config);
     let services = Services {
         jobs: Transports {
             desktop: SqsTransport::new(
@@ -26,22 +32,19 @@ async fn main() -> Result<(), lambda_runtime::Error> {
                 env("PIPELINES_DESKTOP_QUEUE_URL")?,
             ),
             sandbox: AgentCoreTransport::new(
-                agentcore.clone(),
+                aws_sdk_bedrockagentcore::Client::new(&config),
                 env("PIPELINES_SANDBOX_RUNTIME_ARN")?,
             ),
-            harness: AgentCoreTransport::new(agentcore, env("PIPELINES_HARNESS_RUNTIME_ARN")?),
+            publish: LambdaTransport::new(
+                aws_sdk_lambda::Client::new(&config),
+                env("PIPELINES_PUBLISH_FUNCTION")?,
+            ),
         },
-        log: DynamoRunLog::new(
-            aws_sdk_dynamodb::Client::new(&config),
-            env("PIPELINES_RUN_TABLE")?,
-        ),
+        log: DynamoRunLog::new(dynamodb.clone(), env("PIPELINES_RUN_TABLE")?),
         store: S3ArtifactStore::new(aws_sdk_s3::Client::new(&config)),
-        publisher: LambdaPublisher::new(
-            aws_sdk_lambda::Client::new(&config),
-            env("PIPELINES_PUBLISH_FUNCTION")?,
-        ),
+        packets: DynamoPacketStore::new(dynamodb, env("PIPELINES_CONTROL_TABLE")?),
     };
-    durable::run(move |request: RunRequest, ctx: durable::DurableContext| {
+    durable::run(move |request: StartRun, ctx: durable::DurableContext| {
         pipelines::run(ctx, services.clone(), request)
     })
     .await

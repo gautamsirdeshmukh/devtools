@@ -37,7 +37,10 @@ async fn a_planner_job_measures_its_result_and_stores_its_output() -> TestResult
     assert_eq!(result.outcome, Outcome::Completed, "{}", failed(&result));
     assert_eq!(result.measured.commit.as_deref(), Some(kit.head.as_str()));
     assert_eq!(result.measured.exit_code, Some(0));
-    assert_eq!(result.measured.model.as_deref(), Some("claude-fable-5-2"));
+    assert_eq!(
+        result.measured.hop.as_ref().map(|hop| hop.model.as_str()),
+        Some("claude-fable-5-2")
+    );
     assert_eq!(
         result.measured.diff,
         Some(DiffStats {
@@ -77,7 +80,10 @@ async fn denied_and_missing_models_fall_through_the_chain_in_one_session() -> Te
     let result = run(&kit, "planner", kit.planner_input(), LIMITS).await;
 
     assert_eq!(result.outcome, Outcome::Completed, "{}", failed(&result));
-    assert_eq!(result.measured.model.as_deref(), Some("claude-fable-5"));
+    assert_eq!(
+        result.measured.hop.as_ref().map(|hop| hop.model.as_str()),
+        Some("claude-fable-5")
+    );
     let calls = kit.calls("claude");
     let models: Vec<_> = calls.iter().map(|c| c[0].as_str()).collect();
     assert_eq!(
@@ -133,7 +139,7 @@ async fn throttling_retries_each_hop_three_times_then_moves_on() -> TestResult {
         .chain(["claude-fable-5"; 4])
         .collect();
     assert_eq!(models, expected, "1 + 3 retries on each of 3 hops");
-    assert_eq!(result.measured.model, None, "no hop completed");
+    assert_eq!(result.measured.hop, None, "no hop completed");
     Ok(())
 }
 
@@ -351,7 +357,7 @@ async fn a_codex_role_keeps_its_thread_across_jobs() -> TestResult {
     let first = run(&kit, "critic", kit.critic_input(), LIMITS).await;
     assert_eq!(first.outcome, Outcome::Completed, "{}", failed(&first));
     assert_eq!(
-        first.measured.model.as_deref(),
+        first.measured.hop.as_ref().map(|hop| hop.model.as_str()),
         Some("global.openai.gpt-6.2-astra")
     );
     let second = run(&kit, "critic", kit.critic_input(), LIMITS).await;
@@ -376,7 +382,7 @@ async fn codex_falls_back_on_an_invalid_model_and_reports_its_summary() -> TestR
     let result = run(&kit, "critic", kit.critic_input(), LIMITS).await;
     assert_eq!(result.outcome, Outcome::Completed, "{}", failed(&result));
     assert_eq!(
-        result.measured.model.as_deref(),
+        result.measured.hop.as_ref().map(|hop| hop.model.as_str()),
         Some("global.openai.gpt-6.1")
     );
     assert_eq!(result.claim.as_deref(), Some("did ok"));
@@ -388,7 +394,6 @@ async fn jobs_the_desktop_cannot_run_fail_with_a_reason() -> TestResult {
     let kit = Kit::new()?;
     let cases = [
         ("nobody", kit.planner_input(), "no agent definition"),
-        ("packer", kit.planner_input(), "harness runtime"),
         (
             "planner",
             serde_json::json!({"role": "planner"}),
@@ -453,5 +458,106 @@ async fn old_run_directories_are_swept() -> TestResult {
     }
     assert_eq!(kit.worker.sweep(), 1);
     assert!(!run_dir.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_other_model_family_angle_runs_the_role_on_its_alternate() -> TestResult {
+    let kit = Kit::new()?;
+    kit.plan("codex", &["ok"])?;
+    kit.output("codex", &common::plan())?;
+    kit.store
+        .put("runs/run-1/plan/planner/plan.json", b"{}".to_vec())
+        .await?;
+    let angle = serde_json::json!({"kind": "other-model-family", "stuck": "the retry test"});
+    let result = run(&kit, "planner", kit.replan_input(&angle), LIMITS).await;
+
+    assert_eq!(result.outcome, Outcome::Completed, "{}", failed(&result));
+    assert!(
+        kit.calls("claude").is_empty(),
+        "the stalled family is not run"
+    );
+    assert_eq!(kit.calls("codex").len(), 1);
+    let hop = result.measured.hop.ok_or("no hop")?;
+    assert_eq!(hop.model, "global.openai.gpt-6.2-astra");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_other_model_family_angle_fails_a_role_without_an_alternate() -> TestResult {
+    let kit = Kit::new()?;
+    let input = serde_json::json!({
+        "role": "fixer", "workspace": kit.workspace(&kit.head), "plan": null, "items": [],
+        "angle": {"kind": "other-model-family", "stuck": "x"},
+    });
+    let result = run(&kit, "implementer", input, LIMITS).await;
+    assert!(
+        failed(&result).contains("implementer has no alternate model family"),
+        "{}",
+        failed(&result)
+    );
+    assert!(kit.calls("claude").is_empty() && kit.calls("codex").is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_fresh_session_angle_starts_the_role_s_next_session_which_later_jobs_resume() -> TestResult
+{
+    let kit = Kit::new()?;
+    kit.plan("claude", &["ok"])?;
+    let first = run(&kit, "planner", kit.planner_input(), LIMITS).await;
+    let angle =
+        serde_json::json!({"kind": "fresh-session", "attempts": "r1: 1 open", "stuck": "x"});
+    let fresh = run(&kit, "planner", kit.replan_input(&angle), LIMITS).await;
+    let after = run(&kit, "planner", kit.planner_input(), LIMITS).await;
+
+    for result in [&first, &fresh, &after] {
+        assert_eq!(result.outcome, Outcome::Completed, "{}", failed(result));
+    }
+    let calls = kit.calls("claude");
+    let sessions: Vec<(&str, &str)> = calls
+        .iter()
+        .map(|c| (c[1].as_str(), c[2].as_str()))
+        .collect();
+    assert_eq!(sessions[0].0, "new");
+    assert_eq!(sessions[1].0, "new", "the angle starts a new session");
+    assert_ne!(sessions[1].1, sessions[0].1);
+    assert_eq!(
+        sessions[2],
+        ("resume", sessions[1].1),
+        "later jobs resume the fresh session"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_arbiter_job_runs_the_arbiter_skill_on_the_raising_role_s_definition() -> TestResult {
+    let kit = Kit::new()?;
+    kit.plan("codex", &["ok"])?;
+    kit.output(
+        "codex",
+        &serde_json::json!({"item": "r1", "outcome": "upheld", "reason": "still broken"}),
+    )?;
+    let input = serde_json::json!({
+        "role": "arbiter", "workspace": kit.workspace(&kit.head),
+        "item": {"id": "r1", "source": "critic", "description": "the retry drops the timeout", "detail": null},
+        "dispute": "s3://artifacts/runs/run-1/fix-2/fixer/fix.json",
+    });
+    kit.store
+        .put(
+            "runs/run-1/fix-2/fixer/fix.json",
+            br#"{"responses": []}"#.to_vec(),
+        )
+        .await?;
+    let result = run(&kit, "critic", input, LIMITS).await;
+
+    assert_eq!(result.outcome, Outcome::Completed, "{}", failed(&result));
+    let calls = kit.calls("codex");
+    assert_eq!(
+        calls[0][0], "global.openai.gpt-6.2-astra",
+        "the critic's model"
+    );
+    assert_eq!(calls[0][3], "THE ARBITER SKILL");
+    assert!(names(&result).contains(&"ruling.json".to_owned()));
     Ok(())
 }

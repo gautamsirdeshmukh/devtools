@@ -2,7 +2,11 @@
 //!
 //! The job's `Measured` facts come from this code, never from the agent: the commit is `HEAD`
 //! after the agent exits, the diff is measured against the job's base, the exit code is the
-//! CLI's, and the model is the hop that completed. The agent's summary is only its claim.
+//! CLI's, and the hop is the one that completed. The agent's summary is only its claim.
+//!
+//! A job's angle changes how it runs: `other-model-family` runs the role on its alternate
+//! definition, and `fresh-session` starts the role's next session instead of resuming. An
+//! arbiter job runs on the definition of the role that raised the item, with the arbiter skill.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -10,17 +14,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pipelines_protocol::inputs::RoleInput;
-use pipelines_protocol::job::{Artifact, Job, JobResult, Measured, Outcome};
+use pipelines_protocol::ask::{AskAnswer, AskRequest};
+use pipelines_protocol::inputs::{Angle, RoleInput, Workspace};
+use pipelines_protocol::job::{Artifact, Hop, Job, JobResult, Measured, Outcome};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::agent::{Attempt, OwnSession, Request, Runner, SessionPlan};
-use crate::agents::{Agents, Definition, Harness};
-use crate::ask::{self, AskReply, AskRequest, Asker};
-use crate::aws::{AwsError, BoxFut, RunLog, Runtime, Store};
+use crate::agents::{ARBITER_SKILL, Agents, Definition, Tool};
+use crate::ask::{self, Asker};
+use crate::aws::{AwsError, BoxFut, RunLog, Store};
 use crate::cli::AskServer;
 use crate::git::Git;
 use crate::output::{self, Contract, OutputKind};
@@ -92,8 +97,6 @@ pub struct Services {
     pub store: Arc<dyn Store>,
     /// The run record.
     pub runlog: Arc<dyn RunLog>,
-    /// The harness runtime, for asks to harness roles.
-    pub runtime: Arc<dyn Runtime>,
 }
 
 /// The worker's shared state.
@@ -108,8 +111,6 @@ pub struct Worker {
     pub store: Arc<dyn Store>,
     /// The run record.
     pub runlog: Arc<dyn RunLog>,
-    /// The harness runtime, for asks to harness roles.
-    pub runtime: Arc<dyn Runtime>,
     /// The bot token.
     pub token: BotToken,
     /// Paths and limits.
@@ -118,8 +119,11 @@ pub struct Worker {
 }
 
 /// A job that passed its checks.
-struct Accepted<'a> {
-    definition: &'a Definition,
+struct Accepted {
+    /// The definition the job runs on, after its angle.
+    definition: Definition,
+    /// The skill it runs.
+    skill: String,
     input: RoleInput,
     contract: Contract,
     deadline: Instant,
@@ -204,19 +208,13 @@ impl Worker {
         token: BotToken,
         settings: Settings,
     ) -> Self {
-        let Services {
-            git,
-            store,
-            runlog,
-            runtime,
-        } = services;
+        let Services { git, store, runlog } = services;
         Self {
             agents,
             runner,
             git,
             store,
             runlog,
-            runtime,
             token,
             settings,
             busy: Mutex::default(),
@@ -291,7 +289,7 @@ impl Worker {
     }
 
     /// Checks that `job` can run on the desktop.
-    fn accept<'a>(&'a self, job: &Job) -> Result<Accepted<'a>, String> {
+    fn accept(&self, job: &Job) -> Result<Accepted, String> {
         for (what, name) in [
             ("run_id", &job.run_id),
             ("step", &job.step),
@@ -307,21 +305,25 @@ impl Worker {
             .agents
             .get(&job.role)
             .ok_or_else(|| format!("no agent definition for role {}", job.role))?;
-        if definition.harness == Harness::Strands {
-            return Err(format!(
-                "{} runs on the harness runtime, not the desktop",
-                job.role
-            ));
-        }
         let input: RoleInput = serde_json::from_value(job.input.clone())
             .map_err(|e| format!("invalid role input: {e}"))?;
         let contract =
             output::contract(&input).ok_or("this role input doesn't run on the desktop")?;
+        let definition = match input.angle() {
+            Some(Angle::OtherModelFamily { .. }) => definition.on_other_family()?,
+            _ => definition.clone(),
+        };
+        let skill = if matches!(input, RoleInput::Arbiter { .. }) {
+            ARBITER_SKILL.to_owned()
+        } else {
+            definition.skill.clone()
+        };
         let limits = job.limits.validate().map_err(|e| e.to_string())?;
         let budget = Duration::from_secs(limits.timeout_secs.min(definition.timeout_secs));
         let deadline = Instant::now() + budget - (budget / 10).min(Duration::from_secs(60));
         Ok(Accepted {
             definition,
+            skill,
             input,
             contract,
             deadline,
@@ -337,10 +339,12 @@ impl Worker {
         let accepted = self.accept(job)?;
         let Accepted {
             definition,
+            skill,
+            input,
             contract,
             deadline,
-            ..
-        } = accepted;
+        } = &accepted;
+        let deadline = *deadline;
         let _claim = loop {
             if let Some(claim) = self.claim(&job.run_id, &job.role) {
                 break claim;
@@ -350,18 +354,11 @@ impl Worker {
                 () = tokio::time::sleep(Duration::from_secs(1)) => {}
             }
         };
-        let checkout = self.checkout(job, &accepted.input).await?;
+        let checkout = self.checkout(job, input).await?;
         let dirs = &checkout.dirs;
-        let output = contract.output.map(|kind| (dirs.out.join(kind.file), kind));
+        let output = Some((dirs.out.join(contract.output.file), contract.output.clone()));
         let inputs = self.download_inputs(&job.input, &dirs.inputs).await?;
-        let prompt = self.prompt(
-            job,
-            &accepted.input,
-            dirs,
-            &inputs,
-            output.as_ref(),
-            contract,
-        )?;
+        let prompt = self.prompt(job, input, skill, dirs, &inputs, output.as_ref(), contract)?;
         let verdict = if contract.verdict_first {
             output.clone()
         } else {
@@ -371,6 +368,10 @@ impl Worker {
             self.start_asks(job, verdict, dirs, deadline, cancel)?;
 
         let role_dir = self.role_dir(&job.run_id, &job.role);
+        if matches!(input.angle(), Some(Angle::FreshSession { .. })) {
+            OwnSession::rotate(&role_dir)
+                .map_err(|e| format!("could not start a fresh session: {e}"))?;
+        }
         let writable = [dirs.out.clone(), dirs.cache.clone(), dirs.tmp.clone()];
         let request = Request {
             definition,
@@ -378,7 +379,7 @@ impl Worker {
             repo: &dirs.repo,
             writable: &writable,
             output: output.as_ref().map(|(path, _)| path.as_path()),
-            ask: Some(&ask_server),
+            ask: definition.has(Tool::Ask).then_some(&ask_server),
             prompt: &prompt,
             logs: &dirs.logs,
             label: "job",
@@ -390,7 +391,11 @@ impl Worker {
         report.measured.exit_code = attempts.last().and_then(|a| a.exit_code);
         let finished = async {
             let success = outcome.result?;
-            report.measured.model = Some(definition.chain[success.hop].model.clone());
+            let hop = &definition.chain[success.hop];
+            report.measured.hop = Some(Hop {
+                model: hop.model.clone(),
+                account: hop.account,
+            });
             report.claim = success.summary;
             if let Some((path, kind)) = &output {
                 let bytes = self
@@ -402,7 +407,7 @@ impl Worker {
             }
             self.finish_git(
                 job,
-                &accepted.input,
+                input,
                 &checkout,
                 contract.writes_code,
                 &mut report.measured,
@@ -430,7 +435,7 @@ impl Worker {
             .map_err(|e| self.aws_failure("read the bot token", &e))?;
         let tip = self
             .git
-            .checkout(output::workspace(input), &dirs.repo, &token)
+            .checkout(workspace(input)?, &dirs.repo, &token)
             .await?;
         Ok(Checkout { dirs, token, tip })
     }
@@ -460,7 +465,7 @@ impl Worker {
         let handler: ask::Handler = {
             let worker = Arc::clone(self);
             let asker = Arc::clone(&asker);
-            Arc::new(move |request: AskRequest| -> BoxFut<'static, AskReply> {
+            Arc::new(move |request: AskRequest| -> BoxFut<'static, AskAnswer> {
                 let worker = Arc::clone(&worker);
                 let asker = Arc::clone(&asker);
                 Box::pin(async move { worker.ask(&asker, request).await })
@@ -502,7 +507,7 @@ impl Worker {
             "Your output file {} is invalid: {problem}. Rewrite only that file so it validates \
              against the JSON Schema at {}. Change nothing else.",
             path.display(),
-            dirs.schemas.join(kind.schema).display()
+            dirs.schemas.join(&kind.schema).display()
         );
         let mut from_hop = request.definition.clone();
         from_hop.chain.drain(..hop);
@@ -535,7 +540,7 @@ impl Worker {
         writes_code: bool,
         measured: &mut Measured,
     ) -> Result<(), String> {
-        let workspace = output::workspace(input);
+        let workspace = workspace(input)?;
         let repo = &checkout.dirs.repo;
         if writes_code {
             let message = format!("{}: {} work left uncommitted", job.step, job.role);
@@ -649,23 +654,23 @@ impl Worker {
         self.settings.socket_dir.join(format!("{name}.sock"))
     }
 
+    #[allow(clippy::too_many_arguments)] // reason: one call site, every argument distinct
     fn prompt(
         &self,
         job: &Job,
         input: &RoleInput,
+        skill: &str,
         dirs: &Dirs,
         inputs: &[(String, PathBuf)],
         output: Option<&(PathBuf, OutputKind)>,
-        contract: Contract,
+        contract: &Contract,
     ) -> Result<String, String> {
-        let definition = self.agents.get(&job.role).ok_or("no definition")?;
-        let skill = self.agents.skill_text(definition).map_err(|e| {
-            format!(
-                "could not read the skill {}: {e}",
-                definition.skill.display()
-            )
-        })?;
-        let workspace = output::workspace(input);
+        let skill_name = skill;
+        let skill = self
+            .agents
+            .skill_text(skill_name)
+            .map_err(|e| format!("could not read the skill {skill_name}: {e}"))?;
+        let workspace = workspace(input)?;
         let input_json = serde_json::to_string_pretty(input).map_err(|e| e.to_string())?;
         let mut prompt = format!(
             "{skill}\n\n---\n\n# This job\n\n- Run `{}`, step `{}`, role `{}`.\n- The working tree \
@@ -697,7 +702,7 @@ impl Worker {
                     prompt,
                     "Write your output as JSON to `{}`. It must validate against the JSON Schema at `{}`.",
                     path.display(),
-                    dirs.schemas.join(kind.schema).display()
+                    dirs.schemas.join(&kind.schema).display()
                 );
             }
             None => prompt.push_str("This role's output is its commits.\n"),
@@ -715,6 +720,13 @@ impl Worker {
         }
         Ok(prompt)
     }
+}
+
+/// The workspace of a desktop role's input.
+fn workspace(input: &RoleInput) -> Result<&Workspace, String> {
+    input
+        .workspace()
+        .ok_or_else(|| "this role input has no workspace".to_owned())
 }
 
 fn read_valid(path: &Path, kind: &OutputKind) -> Result<Vec<u8>, String> {

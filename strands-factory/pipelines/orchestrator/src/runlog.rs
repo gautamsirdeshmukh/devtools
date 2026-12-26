@@ -4,8 +4,10 @@
 //! retried write keeps its sequence number.
 
 use std::future::Future;
+use std::time::SystemTime;
 
 use aws_durable_execution_sdk::{BoxError, DurableContext, OperationError};
+use aws_sdk_dynamodb::primitives::{DateTime, DateTimeFormat};
 use aws_sdk_dynamodb::types::AttributeValue;
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +35,8 @@ pub trait RunLog: Clone + Send + Sync + 'static {
     fn put(&self, event: RunEvent) -> impl Future<Output = Result<(), BoxError>> + Send;
 }
 
-/// Stores run events in `DynamoDB`: partition key `run_id`, sort key `seq`.
+/// Stores run events in `DynamoDB`: partition key `run_id`, sort key `seq`, and `at`, when the
+/// event was written (RFC 3339, UTC), for timelines.
 #[derive(Clone, Debug)]
 pub struct DynamoRunLog {
     client: aws_sdk_dynamodb::Client,
@@ -60,6 +63,7 @@ impl RunLog for DynamoRunLog {
             .item("run_id", AttributeValue::S(event.run_id))
             .item("seq", AttributeValue::N(event.seq.to_string()))
             .item("kind", AttributeValue::S(event.kind))
+            .item("at", AttributeValue::S(written_at(SystemTime::now())?))
             .item(
                 "detail",
                 AttributeValue::S(serde_json::to_string(&event.detail)?),
@@ -70,6 +74,16 @@ impl RunLog for DynamoRunLog {
         request.send().await?;
         Ok(())
     }
+}
+
+/// `now` as the run log writes it: RFC 3339 in UTC, to the second.
+///
+/// # Errors
+///
+/// Returns an error when `now` is outside the range a `DateTime` formats.
+pub fn written_at(now: SystemTime) -> Result<String, BoxError> {
+    let secs = DateTime::from(now).secs();
+    Ok(DateTime::from_secs(secs).fmt(DateTimeFormat::DateTime)?)
 }
 
 /// Records `event` in `log` as a durable step named after its sequence number.
@@ -87,4 +101,19 @@ pub async fn record<L: RunLog>(
     ctx.step(move |_| async move { log.put(event).await })
         .name(name)
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::written_at;
+
+    #[test]
+    fn written_at_is_rfc3339_utc_to_the_second() -> Result<(), aws_durable_execution_sdk::BoxError>
+    {
+        let now = UNIX_EPOCH + Duration::from_millis(1_797_724_326_279);
+        assert_eq!(written_at(now)?, "2026-12-19T23:52:06Z");
+        Ok(())
+    }
 }

@@ -7,10 +7,8 @@
 use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use aws_durable_execution_sdk::{
-    BoxError, Branch, CallbackErrorKind, DurableContext, OperationErrorKind,
-};
-use pipelines_protocol::inputs::{Decision, ItemChoice, OwnerDecision, SubjectRef};
+use aws_durable_execution_sdk::{BoxError, Branch, DurableContext};
+use pipelines_protocol::inputs::{Decision, ItemChoice, PacketRef, RoleInput};
 use pipelines_protocol::job::{Executor, Job, JobResult, Limits, Outcome};
 use pipelines_protocol::packet::Packet;
 use serde::de::DeserializeOwned;
@@ -18,52 +16,38 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::artifacts::ArtifactStore;
-use crate::contract::{PublishRequest, Published};
 use crate::dispatch::{DispatchError, dispatch};
-use crate::publish::Publisher;
+use crate::owner::{AwaitError, OWNER_TIMEOUT, PacketStore, await_owner};
 use crate::runlog::{RunEvent, RunLog, record};
 use crate::transport::Transport;
 
 /// What a run uses to reach the world.
 #[derive(Clone, Debug)]
 pub struct Services<T, L, A, P> {
-    /// Delivers jobs to their executors.
+    /// Delivers jobs to their executors, the publish function included.
     pub jobs: T,
-    /// Stores run events, including the packets that await the owner.
+    /// Stores run events.
     pub log: L,
     /// Reads the artifacts jobs return.
     pub store: A,
-    /// Delivers approved actions to the publish function.
-    pub publisher: P,
+    /// Hands packets to delivery, with the callback the owner's decision completes.
+    pub packets: P,
 }
 
 /// How a run ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "end", rename_all = "snake_case")]
 pub enum RunOutcome {
-    /// The owner approved the packet, and its actions were published.
+    /// The owner approved the packet, and its actions were published. The publish function
+    /// records what it published and watches the pull requests it published to.
     Approved {
         /// How many actions were published.
         published: usize,
-        /// The pull request the ingress now watches: its CI failures and review comments start
-        /// a new review-own run.
-        watch: Option<SubjectRef>,
     },
     /// The owner discarded the packet.
     Discarded,
     /// The owner didn't decide in time.
     Expired,
-}
-
-/// Which pull request a run watches once its actions are published.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Watch {
-    /// None.
-    Nothing,
-    /// The one the actions open.
-    Opened,
-    /// The run's subject.
-    Subject,
 }
 
 /// What the owner sent back.
@@ -93,9 +77,9 @@ const CHECKS: Limits = Limits {
     timeout_secs: 4 * 3600,
     heartbeat_secs: 15 * 60,
 };
-/// Glue roles in the agent runtime.
-const GLUE: Limits = Limits {
-    timeout_secs: 3600,
+/// The publish function, which publishes a packet's actions within one Lambda invocation.
+const PUBLISH: Limits = Limits {
+    timeout_secs: 15 * 60,
     heartbeat_secs: 5 * 60,
 };
 /// How long a job whose heartbeat stopped waits before each resend. Desktop jobs stop
@@ -105,17 +89,19 @@ const RESEND_WAITS: [Duration; 3] = [
     Duration::from_secs(3600),
     Duration::from_secs(4 * 3600),
 ];
-/// The longest wait for the owner, which leaves a day of the 30-day execution limit to publish.
+/// The run's budget for its owner waits, which leaves a day of the 30-day execution limit to
+/// publish.
 pub(crate) const OWNER_WAIT: Duration = Duration::from_secs(29 * 24 * 3600);
 /// The shortest wait for the owner.
 const OWNER_WAIT_MIN: Duration = Duration::from_secs(3600);
-/// How long the publish function may take.
-const PUBLISH_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// How long the owner has to decide, `elapsed` into the run: the run as a whole stays inside
-/// [`OWNER_WAIT`], so a send-back late in the run still ends before the execution limit.
+/// How long the owner has to decide, `elapsed` into the run: at most [`OWNER_TIMEOUT`], the life
+/// of a decision token, and short enough that the run as a whole stays inside [`OWNER_WAIT`].
 pub(crate) fn owner_timeout(elapsed: Duration) -> Duration {
-    OWNER_WAIT.saturating_sub(elapsed).max(OWNER_WAIT_MIN)
+    OWNER_WAIT
+        .saturating_sub(elapsed)
+        .min(OWNER_TIMEOUT)
+        .max(OWNER_WAIT_MIN)
 }
 
 /// One pipeline run.
@@ -135,7 +121,7 @@ pub(crate) struct Run<T, L, A, P> {
     packets: u32,
 }
 
-impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
+impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> {
     /// A run that hasn't recorded anything yet.
     pub(crate) fn new(ctx: DurableContext, services: Services<T, L, A, P>, id: String) -> Self {
         Self {
@@ -204,7 +190,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
             limits: match executor {
                 Executor::Desktop => AGENT,
                 Executor::Sandbox => CHECKS,
-                Executor::Harness => GLUE,
+                Executor::Publish => PUBLISH,
             },
         })
     }
@@ -253,7 +239,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
         }
         let detail = json!({
             "commit": result.measured.commit,
-            "model": result.measured.model,
+            "hop": result.measured.hop,
             "exit_code": result.measured.exit_code,
         });
         self.event("completed", Some(name), detail).await
@@ -283,40 +269,34 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
     /// Puts the last packet in front of the owner and acts on the decision: Approve publishes
     /// exactly the packet's `on_approve`, Discard and an expired wait end the run, and a
     /// send-back returns the notes and the valid item choices.
-    pub(crate) async fn present(
-        &mut self,
-        packet: &Packet,
-        watch: Watch,
-    ) -> Result<Reply, BoxError> {
+    pub(crate) async fn present(&mut self, packet: &Packet) -> Result<Reply, BoxError> {
         let n = self.packets;
         let now = self.clock(format!("clock/owner-{n}")).await?;
         let timeout = owner_timeout(Duration::from_secs(now.saturating_sub(self.started)));
         let name = format!("owner-{n}");
-        let event = self.next_event("awaiting_owner", Some(&name), json!({ "packet": packet }));
-        let log = self.services.log.clone();
-        let decision = self
-            .ctx
-            .wait_for_callback::<OwnerDecision>(move |_, callback_id| async move {
-                let mut event = event;
-                event.detail["callback_id"] = Value::String(callback_id);
-                log.put(event).await
-            })
-            .name(name.clone())
-            .timeout(timeout)
-            .await;
-        let decision = match decision {
+        self.event(
+            "awaiting_owner",
+            Some(&name),
+            json!({ "packet": n, "verdict": packet.verdict, "headline": packet.headline }),
+        )
+        .await?;
+        let decision = match await_owner(
+            &self.ctx,
+            &self.services.packets,
+            &self.id,
+            n,
+            packet.clone(),
+            timeout,
+        )
+        .await
+        {
             Ok(decision) => decision,
-            Err(error) => {
-                let OperationErrorKind::Callback(callback) = error.kind() else {
-                    return Err(error.into());
-                };
-                if !matches!(callback.kind(), CallbackErrorKind::TimedOut { .. }) {
-                    return Err(error.into());
-                }
+            Err(AwaitError::TimedOut(_)) => {
                 self.event("ended", Some(&name), json!({ "end": "expired" }))
                     .await?;
                 return Ok(Reply::Done(RunOutcome::Expired));
             }
+            Err(error) => return Err(error.into()),
         };
         self.event(
             "decided",
@@ -329,7 +309,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
         )
         .await?;
         match decision.decision {
-            Decision::Approve => Ok(Reply::Done(self.approve(packet, watch).await?)),
+            Decision::Approve => Ok(Reply::Done(self.approve(packet).await?)),
             Decision::Discard => {
                 self.event("ended", None, json!({ "end": "discarded" }))
                     .await?;
@@ -350,64 +330,32 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: Publisher> Run<T, L, A, P> {
         }
     }
 
-    async fn approve(&mut self, packet: &Packet, watch: Watch) -> Result<RunOutcome, BoxError> {
-        let actions = packet.on_approve.clone();
-        let count = actions.len();
-        let mut watched = None;
-        if !actions.is_empty() {
-            let name = format!("publish-{}", self.packets);
-            self.event("dispatched", Some(&name), json!({ "actions": count }))
-                .await?;
-            let sink = self.services.publisher.clone();
-            let request = PublishRequest {
-                run_id: self.id.clone(),
-                step: name.clone(),
-                actions,
-                callback_id: String::new(),
+    /// Publishes the approved packet: one publish job, which reads the packet and its decision
+    /// itself and publishes exactly its `on_approve`.
+    async fn approve(&mut self, packet: &Packet) -> Result<RunOutcome, BoxError> {
+        let count = packet.on_approve.len();
+        if count > 0 {
+            let input = RoleInput::Publish {
+                packet: PacketRef {
+                    run_id: self.id.clone(),
+                    seq: self.packets,
+                },
             };
-            let published = self
-                .ctx
-                .wait_for_callback::<Published>(move |_, callback_id| async move {
-                    sink.send(PublishRequest {
-                        callback_id,
-                        ..request
-                    })
-                    .await
-                })
-                .name(name.clone())
-                .timeout(PUBLISH_TIMEOUT)
-                .await?;
-            self.event(
-                "published",
-                Some(&name),
-                json!({ "pull_request": published.pull_request }),
-            )
-            .await?;
-            let number = match watch {
-                Watch::Nothing => None,
-                Watch::Opened => published.pull_request,
-                Watch::Subject => Some(packet.subject.number),
-            };
-            watched = number.map(|number| SubjectRef {
-                repo: packet.subject.repo.clone(),
-                number,
-                pull_request: true,
-            });
-            if let Some(pr) = &watched {
-                self.event(
-                    "watching",
-                    None,
-                    json!({ "repo": pr.repo, "number": pr.number }),
-                )
-                .await?;
-            }
+            let job = self.job(
+                &format!("publish-{}", self.packets),
+                "publish",
+                Executor::Publish,
+                &input,
+            )?;
+            self.run_job(job).await?;
         }
-        self.event("ended", None, json!({ "end": "approved" }))
-            .await?;
-        Ok(RunOutcome::Approved {
-            published: count,
-            watch: watched,
-        })
+        self.event(
+            "ended",
+            None,
+            json!({ "end": "approved", "published": count }),
+        )
+        .await?;
+        Ok(RunOutcome::Approved { published: count })
     }
 }
 
@@ -439,10 +387,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_owner_wait_shrinks_with_the_run_but_never_below_an_hour() {
+    fn the_owner_wait_is_capped_by_the_token_life_and_shrinks_with_the_run() {
         let day = Duration::from_secs(24 * 3600);
-        assert_eq!(owner_timeout(Duration::ZERO), OWNER_WAIT);
-        assert_eq!(owner_timeout(10 * day), 19 * day);
+        assert_eq!(owner_timeout(Duration::ZERO), OWNER_TIMEOUT);
+        assert_eq!(owner_timeout(20 * day), 9 * day);
         assert_eq!(owner_timeout(40 * day), OWNER_WAIT_MIN);
     }
 }

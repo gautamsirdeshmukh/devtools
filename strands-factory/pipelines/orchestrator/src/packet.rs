@@ -10,7 +10,8 @@ use pipelines_protocol::packet::{
 };
 use pipelines_protocol::roles::{Critique, OpenQuestion, Plan};
 
-use crate::contract::Intake;
+use pipelines_protocol::roles::Intake;
+
 use crate::items::{Item, kebab};
 
 /// The longest headline.
@@ -189,7 +190,7 @@ pub(crate) fn risk(index: usize, risk: &str) -> NeedsYou {
 pub(crate) fn parity(index: usize, language: &str) -> NeedsYou {
     needs_you(
         format!("parity-{index}"),
-        NeedsYouKind::OpenQuestion,
+        NeedsYouKind::ParityGap,
         &format!("{language} keeps the old behavior: start a port run?"),
         &format!("The plan leaves {language} out of scope, so it no longer matches."),
         vec![PORT.into()],
@@ -242,13 +243,14 @@ pub(crate) fn pr_body(plan: &Plan, number: u64, port_target: Option<&str>) -> St
     )
 }
 
-/// The issue comment for a bug that isn't treated as real: the planner's assessment and each
-/// critic's independent check.
+/// The issue comment for a bug that isn't treated as real: the comment the planner drafted (or,
+/// without one, its reasoning), then each critic's independent check.
 pub(crate) fn not_real_comment(plan: &Plan, critiques: &[Critique]) -> String {
     let mut body = String::from("We looked into this and aren't treating it as a bug for now.\n");
     if let Some(bug) = &plan.bug {
+        let drafted = bug.issue_comment.as_deref().unwrap_or(&bug.reasoning);
         body.push('\n');
-        body.push_str(bug.reasoning.trim());
+        body.push_str(drafted.trim());
         body.push('\n');
     }
     let checks: Vec<String> = critiques
@@ -316,6 +318,7 @@ mod tests {
             needs_property_tests: false,
             critical_rust: Vec::new(),
             parity_out_of_scope: Vec::new(),
+            port_map: Vec::new(),
             bug: None,
             risks: Vec::new(),
             open_questions: Vec::new(),
