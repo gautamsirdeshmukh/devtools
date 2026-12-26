@@ -1,4 +1,5 @@
-"""PipelinesStack: a durable orchestrator, a desktop job queue with a DLQ, and a kept run table."""
+"""PipelinesStack: a durable orchestrator, the checks runtime, a desktop job queue with a DLQ, a kept
+run table and an artifacts bucket."""
 
 from __future__ import annotations
 
@@ -17,17 +18,34 @@ from stacks.pipelines_stack import CALLBACK_ACTIONS, PipelinesStack  # noqa: E40
 
 _ENV = cdk.Environment(account="111111111111", region="us-east-1")
 _NAMING = Naming(name="example-agent", env="dev")
-SANDBOX = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/example_agent_dev_sandbox-AbCd"
 HARNESS = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/example_agent_dev_agent-EfGh"
+
+
+def _render(value: Any) -> Any:
+    """``Fn::Join`` with the partition pseudo-parameter rendered as ``aws``."""
+    if isinstance(value, list):
+        return [_render(v) for v in value]
+    if isinstance(value, dict) and "Fn::Join" in value:
+        sep, parts = value["Fn::Join"]
+        return sep.join("aws" if p == {"Ref": "AWS::Partition"} else p for p in parts)
+    return value
 
 
 def _stack(tmp_path: Path, **kwargs: Any) -> PipelinesStack:
     (tmp_path / "bootstrap").write_text("")
+    pipelines = tmp_path / "pipelines"
+    (pipelines / "gates").mkdir(parents=True, exist_ok=True)
+    (pipelines / "gates" / "Dockerfile").write_text("FROM scratch\n")
     args: dict[str, Any] = {
         "naming": _NAMING,
         "code_asset_dir": str(tmp_path),
-        "sandbox_runtime_arn": SANDBOX,
+        "pipelines_dir": str(pipelines),
+        "checks_vpc_id": "vpc-0123456789abcdef0",
+        "checks_subnet_ids": ["subnet-0123456789abcdef0"],
         "harness_runtime_arn": HARNESS,
+        "agent_account": "example-agent-account",
+        "owner_account": "example-owner",
+        "github_secret_arn": "arn:aws:secretsmanager:us-east-1:111111111111:secret:example-AbCdEf",
         "env": _ENV,
         **kwargs,
     }
@@ -39,9 +57,27 @@ def template(tmp_path: Path) -> Template:
     return Template.from_stack(_stack(tmp_path))
 
 
+def _checks_runtime_id(t: Template) -> str:
+    (runtime_id,) = t.find_resources("AWS::BedrockAgentCore::Runtime")
+    return runtime_id
+
+
+def _bucket_id(t: Template) -> str:
+    (bucket_id,) = t.find_resources("AWS::S3::Bucket")
+    return bucket_id
+
+
 def _orchestrator_statements(t: Template) -> dict[str, dict[str, Any]]:
+    (function,) = [
+        fn
+        for fn in t.find_resources("AWS::Lambda::Function").values()
+        if fn["Properties"].get("FunctionName") == "example-agent-dev-pipelines-orchestrator"
+    ]
+    role_ref = {"Ref": function["Properties"]["Role"]["Fn::GetAtt"][0]}
     out: dict[str, dict[str, Any]] = {}
     for res in t.find_resources("AWS::IAM::Policy").values():
+        if role_ref not in res["Properties"]["Roles"]:
+            continue
         for st in res["Properties"]["PolicyDocument"]["Statement"]:
             actions = st["Action"] if isinstance(st["Action"], list) else [st["Action"]]
             out[st.get("Sid") or ",".join(sorted(actions))] = st
@@ -63,8 +99,11 @@ def test_orchestrator_is_a_durable_arm_function_with_its_executor_environment(
                 "Variables": {
                     "PIPELINES_DESKTOP_QUEUE_URL": Match.any_value(),
                     "PIPELINES_RUN_TABLE": Match.any_value(),
-                    "PIPELINES_SANDBOX_RUNTIME_ARN": SANDBOX,
+                    "PIPELINES_SANDBOX_RUNTIME_ARN": {
+                        "Fn::GetAtt": [_checks_runtime_id(template), "AgentRuntimeArn"]
+                    },
                     "PIPELINES_HARNESS_RUNTIME_ARN": HARNESS,
+                    "PIPELINES_ARTIFACTS_BUCKET": {"Ref": _bucket_id(template)},
                 }
             },
         },
@@ -79,13 +118,60 @@ def test_orchestrator_may_checkpoint_itself_and_invoke_only_its_two_runtimes(
         "lambda:CheckpointDurableExecution",
         "lambda:GetDurableExecutionState",
     ]
+    function = (
+        "arn:aws:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-orchestrator"
+    )
+    assert _render(statements["DurableExecution"]["Resource"]) == [function, f"{function}:*"]
     assert statements["InvokeExecutors"]["Action"] == "bedrock-agentcore:InvokeAgentRuntime"
+    checks = {"Fn::GetAtt": [_checks_runtime_id(template), "AgentRuntimeArn"]}
     assert statements["InvokeExecutors"]["Resource"] == [
-        SANDBOX,
-        f"{SANDBOX}/*",
+        checks,
+        {"Fn::Join": ["", [checks, "/*"]]},
         HARNESS,
         f"{HARNESS}/*",
     ]
+
+
+def test_orchestrator_reads_artifacts_but_cannot_write_them(template: Template) -> None:
+    statements = _orchestrator_statements(template)
+    assert statements["ReadArtifacts"]["Action"] == "s3:GetObject"
+    assert statements["ReadArtifacts"]["Resource"]["Fn::Join"][1][0] == {
+        "Fn::GetAtt": [_bucket_id(template), "Arn"]
+    }
+    s3_actions = {
+        action
+        for st in statements.values()
+        for action in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])
+        if action.startswith("s3:")
+    }
+    assert s3_actions == {"s3:GetObject"}
+
+
+def test_artifacts_bucket_is_private_encrypted_tls_only_and_kept(template: Template) -> None:
+    template.has_resource(
+        "AWS::S3::Bucket",
+        {
+            "DeletionPolicy": "Retain",
+            "Properties": {
+                "BucketEncryption": {
+                    "ServerSideEncryptionConfiguration": [
+                        {"ServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}
+                    ]
+                },
+                "PublicAccessBlockConfiguration": {
+                    "BlockPublicAcls": True,
+                    "BlockPublicPolicy": True,
+                    "IgnorePublicAcls": True,
+                    "RestrictPublicBuckets": True,
+                },
+                "OwnershipControls": {"Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}]},
+            },
+        },
+    )
+    (policy,) = template.find_resources("AWS::S3::BucketPolicy").values()
+    (deny,) = policy["Properties"]["PolicyDocument"]["Statement"]
+    assert deny["Effect"] == "Deny"
+    assert deny["Condition"] == {"Bool": {"aws:SecureTransport": "false"}}
 
 
 def test_orchestrator_writes_run_events_but_cannot_read_or_delete_them(template: Template) -> None:
@@ -139,10 +225,23 @@ def test_grant_callbacks_scopes_executors_to_the_orchestrator(tmp_path: Path) ->
         for st in res["Properties"]["PolicyDocument"]["Statement"]
         if st["Action"] == list(CALLBACK_ACTIONS)
     )
-    assert len(statement["Resource"]) == 2
+    function = (
+        "arn:aws:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-orchestrator"
+    )
+    assert _render(statement["Resource"]) == [function, f"{function}:*"]
 
 
-@pytest.mark.parametrize("missing", ["sandbox_runtime_arn", "harness_runtime_arn"])
-def test_required_runtime_arns(tmp_path: Path, missing: str) -> None:
+@pytest.mark.parametrize(
+    ("missing", "empty"),
+    [
+        ("checks_vpc_id", ""),
+        ("checks_subnet_ids", []),
+        ("harness_runtime_arn", ""),
+        ("agent_account", ""),
+        ("owner_account", ""),
+        ("github_secret_arn", ""),
+    ],
+)
+def test_required_inputs(tmp_path: Path, missing: str, empty: object) -> None:
     with pytest.raises(ValueError, match=missing):
-        _stack(tmp_path, **{missing: ""})
+        _stack(tmp_path, **{missing: empty})

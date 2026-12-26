@@ -1,0 +1,727 @@
+# Gates config for strands-agents/harness-sdk.
+#
+# Mirrors the repository's merge gate, .github/workflows/ci.yml: each package below is one of its
+# path filters (dorny/paths-filter's `**/!(*.md)` is written as `paths` plus `exclude: ["**/*.md"]`),
+# and its `ci` jobs are the Linux legs of the workflows ci.yml calls, with their commands verbatim.
+# Commands run as an unprivileged user with no sudo, so OS packages CI installs with apt (PortAudio,
+# tmux, Playwright's browser libraries) are in the checks image, and `npx playwright install
+# --with-deps chromium` becomes `npx playwright install chromium`.
+#
+# Not mirrored, on purpose:
+# - Windows and macOS legs: the checks runtime is Linux. Every Python and Node version they use is
+#   in a Linux matrix below.
+# - Dependency Review and the npm / pip-audit / cargo-deny advisory audits: the audits are
+#   `continue-on-error` in CI, and the Dependencies gate blocks any dependency the plan didn't call
+#   for (the design lists dependency audit as not a gate).
+# - Codecov uploads, artifact uploads and CloudWatch metric publishing: reporting, not checks.
+# - `cargo install --locked cargo-deny` and `pip install --no-cache-dir hatch`-style installs of
+#   tools the image already pins.
+#
+# Integration: the live-model suites CI runs on pull requests (python-, harness-py-, typescript- and
+# harness-ts-integration-test.yml), the same commands, against Bedrock with the checks runtime's
+# credentials in the dev account. No provider API keys are supplied (CI's
+# STRANDS_TEST_API_KEYS_SECRET_NAME), so OpenAI, Anthropic, Gemini and other non-Bedrock provider
+# tests skip themselves, as they do locally. Tests that need provisioned infrastructure resolve it
+# from SSM and skip when it's absent. Excluded, because the runtime role may invoke models but not
+# create or read other resources: S3 bucket, S3 Vectors, Knowledge Base, guardrail and Polly tests.
+# strands-rs adds its Bedrock `live_bedrock` tests (TESTING.md), which CI doesn't run.
+
+repo: strands-agents/harness-sdk
+timeout_secs: 3600
+env:
+  LOG_LEVEL: DEBUG
+  CARGO_TERM_COLOR: never
+  NODE_OPTIONS: --max-old-space-size=8192
+
+security:
+  semgrep: [p/python, p/typescript, p/rust, p/secrets]
+
+packages:
+  # ---------------------------------------------------------------------------------------------
+  # Python SDK: python-test-lint.yml, python-test-package-build.yml, python-integration-test.yml.
+  strands-py:
+    dir: strands-py
+    language: python
+    paths:
+      - strands-py/**
+      - shared/**
+      - .github/workflows/python-*
+      - .github/workflows/ci.yml
+    exclude: ["**/*.md"]
+    tests: [strands-py/tests/**, strands-py/tests_integ/**, strands-py/tests_typing/**]
+    sources: [strands-py/src/**]
+    ci:
+      - name: Lint
+        python: "3.10"
+        steps:
+          - run: pip install --no-cache-dir hatch
+          - run: hatch fmt --check
+      - name: MCP 1.x Compat
+        python: "3.10"
+        steps:
+          - run: |
+              pip install --no-cache-dir -e . \
+                "pytest>=9.0.0,<10.0.0" \
+                "pytest-asyncio>=1.0.0,<1.5.0" \
+                "pytest-timeout>=2.0.0,<3.0.0" \
+                "pytest-cov>=6.0.0,<8.0.0" \
+                "moto>=5.1.0,<6.0.0"
+              pip install --no-cache-dir "mcp>=1.23.0,<2.0.0"
+          - run: python -c "import strands; from strands.tools.mcp import _compat; assert not _compat.MCP_V2"
+          - run: pytest tests/strands/tools/mcp -vv --cov=src/strands --cov-report=xml
+      - name: Wheel install
+        python: "3.10"
+        steps:
+          - run: pip install --no-cache-dir build
+          - run: python -m build
+          - run: |
+              WORK=$(mktemp -d)
+              trap 'rm -rf "$WORK"' EXIT
+              WHEEL=$(find "$PWD/dist" -maxdepth 1 -name '*.whl' -print -quit)
+              test -n "$WHEEL"
+              python -m venv "$WORK/venv"
+              "$WORK/venv/bin/pip" install --upgrade pip
+              "$WORK/venv/bin/pip" install "$WHEEL"
+              cd "$WORK"
+              "$WORK/venv/bin/python" -c "import strands; from importlib.metadata import version; print('strands version:', version('strands-agents'))"
+    suite:
+      framework: pytest
+      python: "3.10"
+      setup:
+        - run: pip install --no-cache-dir hatch
+      # CI's unit-test command, plus per-test coverage contexts (for ChangedLineCoverage and the
+      # mutants' test selection) exported as JSON even when tests fail.
+      run: |
+        status=0
+        hatch test --python 3.10 --cover --reruns 2 --reruns-delay 5 -- tests --cov-context=test || status=$?
+        coverage json --show-contexts --data-file .coverage -o build/coverage.json
+        exit "$status"
+      results: build/test-results.xml
+      coverage: {format: coverage-py, path: build/coverage.json}
+      select: hatch test --python 3.10 -- {args}
+    matrix:
+      python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+      steps:
+        - run: pip install --no-cache-dir hatch
+        - run: hatch test tests --python {python} --reruns 2 --reruns-delay 5
+    integration:
+      tests: [strands-py/tests_integ/**]
+      suite:
+        framework: pytest
+        env: {AWS_REGION: us-east-1, AWS_DEFAULT_REGION: us-east-1}
+        python: "3.10"
+        setup:
+          - run: pip install --no-cache-dir hatch
+        run: >-
+          hatch test --python 3.10 -- tests_integ
+          --ignore=tests_integ/bidi
+          --ignore=tests_integ/memory
+          --ignore=tests_integ/test_bedrock_guardrails.py
+          --ignore=tests_integ/test_bedrock_s3_location.py
+          --ignore=tests_integ/test_s3_vector_search_strategy.py
+          -k "not s3_session and not s3_snapshot_session"
+        results: build/test-results.xml
+        select: hatch test --python 3.10 -- {args}
+    mutation:
+      tool: cosmic-ray
+      test: hatch test --python 3.10 -- -x -q -p no:cacheprovider -n 0 {tests}
+      workers: 8
+      timeout_secs: 300
+    api:
+      tool: griffe
+      version: 2.5.0
+      package: strands
+      search: src
+
+  # ---------------------------------------------------------------------------------------------
+  # TypeScript SDK: typescript-pr-and-push.yml (ts-check, ts-test, test-package-pack) and
+  # typescript-integration-test.yml. npm commands run at the repository root (npm workspace).
+  strands-ts:
+    dir: strands-ts
+    language: typescript
+    paths:
+      - strands-ts/**
+      - shared/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/typescript-*
+      - .github/workflows/ci.yml
+    exclude: ["**/*.md"]
+    tests:
+      - strands-ts/src/**/__tests__/**
+      - strands-ts/src/**/__fixtures__/**
+      - strands-ts/test/**
+    sources: [strands-ts/src/**]
+    ci:
+      - name: Code Quality
+        node: "22"
+        dir: ""
+        steps:
+          - run: npm ci
+          - run: npm run build
+          - run: npm run lint
+          - run: npm run format:check
+          - run: npm run type-check
+          - run: npm run check:browser-bundle
+          - run: |
+              npm install --no-save --ignore-scripts @anthropic-ai/sdk@0.109.1 -w strands-ts
+              npm run type-check
+              npm run test -w strands-ts -- src/models/__tests__/anthropic.test.ts
+      - name: Build and test packaging
+        node: "22"
+        dir: ""
+        steps:
+          - run: npm ci
+          - run: npm run build
+          - run: npm run test:package
+      - name: Pack Install
+        node: "22"
+        dir: ""
+        steps:
+          - run: npm ci
+          - run: npm run build
+          - run: |
+              TARBALL=$(cd strands-ts && npm pack --silent)
+              TARBALL_PATH="$PWD/strands-ts/$TARBALL"
+              WORK=$(mktemp -d)
+              trap 'rm -rf "$WORK"' EXIT
+              cp strands-ts/test/packages/npm-pack/package.json strands-ts/test/packages/npm-pack/tsconfig.json strands-ts/test/packages/npm-pack/verify.ts "$WORK/"
+              cd "$WORK"
+              npm install --ignore-scripts --no-audit --no-fund
+              npm install --ignore-scripts --no-audit --no-fund "$TARBALL_PATH"
+              npx tsc --noEmit
+              npx tsx verify.ts
+              npm install --ignore-scripts --no-audit --no-fund --omit=dev "$TARBALL_PATH"
+              SIZE_MB=$(( $(du -sb node_modules | cut -f1) / 1048576 ))
+              echo "[pack-test] consumer node_modules install size: ${SIZE_MB} MB"
+              test "$SIZE_MB" -le 150
+    suite:
+      framework: vitest
+      node: "22"
+      setup:
+        - run: npm ci
+          dir: ""
+        - run: npx playwright install chromium
+      run: npm run test:all:coverage -- --coverage.reporter=lcov --coverage.reporter=text-summary
+      results: test/.artifacts/test-report/junit/report.xml
+      coverage: {format: lcov, path: test/.artifacts/coverage/lcov.info}
+      select: npx vitest run --project unit-node --project unit-browser {args}
+    matrix:
+      node: ["22", "24"]
+      steps:
+        - run: npm ci
+          dir: ""
+        - run: npx playwright install chromium
+        - run: npm run test:all
+    integration:
+      tests: [strands-ts/test/integ/**]
+      suite:
+        framework: vitest
+        env: {AWS_REGION: us-east-1, AWS_DEFAULT_REGION: us-east-1}
+        node: "22"
+        setup:
+          - run: |
+              npm ci --ignore-scripts
+              npm install --no-save "@tobilu/qmd@^2.8.0"
+              npm run build
+            dir: ""
+          - run: npx playwright install chromium
+        run: cd .. && SELECTIVE_BASE_REF={base} npm run test:integ:selective
+        results: test/.artifacts/test-report/junit/report.xml
+        select: npx vitest run --project integ-node {args}
+    mutation:
+      tool: stryker
+      # Stryker runs the unit-node project only: the browser and integ projects need a browser or
+      # live models for every mutant.
+      args: |
+        (cd .. && npm install --no-save --ignore-scripts -w strands-ts @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0)
+        cat > vitest.stryker.config.ts <<'EOF'
+        import config from './vitest.config'
+        const projects = (config.test?.projects ?? []) as { test?: { name?: { label?: string } } }[]
+        export default { ...config, test: { ...config.test, reporters: ['default'], projects: projects.filter((p) => p.test?.name?.label === 'unit-node') } }
+        EOF
+        npx stryker run --testRunner vitest --vitest.configFile vitest.stryker.config.ts {mutate} \
+          --reporters json --jsonReporter.fileName {report} --incremental --incrementalFile {incremental} \
+          --concurrency 8 --coverageAnalysis perTest --thresholds.break 0
+    api:
+      tool: typescript
+      build: npm run build
+
+  # ---------------------------------------------------------------------------------------------
+  # Python harness: harness-py-test-lint.yml (against the checked-out strands-py when its sources
+  # change, like CI's local-strands-py) and harness-py-integration-test.yml.
+  harness-py:
+    dir: harness-py
+    language: python
+    paths:
+      - harness-py/**
+      - .github/workflows/harness-py-*
+      - .github/workflows/ci.yml
+      - strands-py/src/**
+      - strands-py/pyproject.toml
+      - shared/**
+    exclude: ["**/*.md"]
+    tests: [harness-py/tests/**, harness-py/tests_integ/**]
+    sources: [harness-py/src/**]
+    ci:
+      - name: Lint
+        python: "3.12"
+        steps:
+          - run: pip install --no-cache-dir -e '.[dev]'
+          - run: ruff format --check .
+          - run: ruff check .
+    suite:
+      framework: pytest
+      python: "3.10"
+      setup:
+        - run: pip install --no-cache-dir -e '.[dev]' "pytest-cov>=6,<8"
+        - run: SETUPTOOLS_SCM_PRETEND_VERSION=1.999.0 pip install --no-cache-dir -e '.[dev]' -e '../strands-py[otel]'
+          if_changed: [strands-py/src/**, strands-py/pyproject.toml, "shared/**/*.json"]
+      run: |
+        status=0
+        pytest --junit-xml=build/junit.xml --cov=src --cov-context=test --cov-report= || status=$?
+        python -m coverage json --show-contexts -o build/coverage.json
+        exit "$status"
+      results: build/junit.xml
+      coverage: {format: coverage-py, path: build/coverage.json}
+      select: pytest --junit-xml=build/junit.xml {args}
+    matrix:
+      python: ["3.10", "3.11", "3.12", "3.13"]
+      steps:
+        - run: pip install --no-cache-dir -e '.[dev]'
+        - run: SETUPTOOLS_SCM_PRETEND_VERSION=1.999.0 pip install --no-cache-dir -e '.[dev]' -e '../strands-py[otel]'
+          if_changed: [strands-py/src/**, strands-py/pyproject.toml, "shared/**/*.json"]
+        - run: pytest
+    integration:
+      tests: [harness-py/tests_integ/**]
+      suite:
+        framework: pytest
+        env: {AWS_REGION: us-east-1, AWS_DEFAULT_REGION: us-east-1}
+        python: "3.12"
+        setup:
+          - run: pip install --no-cache-dir -e '.[dev,integ]'
+        run: pytest tests_integ --reruns 2 --reruns-delay 3 --junit-xml=build/integ.xml
+        results: build/integ.xml
+        select: pytest --junit-xml=build/integ.xml {args}
+    mutation:
+      tool: cosmic-ray
+      test: python -m pytest -x -q -p no:cacheprovider {tests}
+      workers: 8
+      timeout_secs: 300
+    api:
+      tool: griffe
+      version: 2.5.0
+      package: strands_harness
+      search: src
+
+  # ---------------------------------------------------------------------------------------------
+  # TypeScript harness: harness-ts-test-lint.yml (standalone install; the packed local strands-ts
+  # when its sources change) and harness-ts-integration-test.yml.
+  harness-ts:
+    dir: harness-ts
+    language: typescript
+    paths:
+      - harness-ts/**
+      - .github/workflows/harness-ts-*
+      - .github/workflows/ci.yml
+      - strands-ts/src/**
+      - strands-ts/package.json
+      - strands-ts/tsconfig.base.json
+      - shared/**
+    exclude: ["**/*.md"]
+    tests: [harness-ts/test/**, harness-ts/src/**/__tests__/**]
+    sources: [harness-ts/src/**]
+    ci:
+      - name: Test and Lint
+        node: "22"
+        steps:
+          - run: npm ci
+          - run: &harness-ts-local-sdk |
+              (cd .. && npm ci --no-audit --no-fund)
+              PACKED=$(mktemp -d)
+              TARBALL=$(cd ../strands-ts && npm version 1.999.0 --no-git-tag-version >/dev/null && npm pack --silent --pack-destination "$PACKED")
+              npm install --no-save --no-audit --no-fund "$PACKED/$TARBALL"
+              node -e "const v = require('./node_modules/@strands-agents/sdk/package.json').version; if (v !== '1.999.0') throw new Error('expected local SDK, got ' + v)"
+            if_changed: &strands-ts-src [strands-ts/src/**, strands-ts/package.json, strands-ts/tsconfig.base.json, "shared/**/*.json"]
+          - run: npm run build
+          - run: npm run lint && npm run format:check && npm run type-check
+    suite:
+      framework: vitest
+      node: "22"
+      setup:
+        - run: npm ci
+        - run: *harness-ts-local-sdk
+          if_changed: *strands-ts-src
+        - run: npm run build
+      run: npx vitest run --coverage --coverage.reporter=lcov --reporter=default --reporter=junit --outputFile.junit=build/junit.xml
+      results: build/junit.xml
+      coverage: {format: lcov, path: coverage/lcov.info}
+      select: npx vitest run --reporter=default --reporter=junit --outputFile.junit=build/junit.xml {args}
+    integration:
+      tests: [harness-ts/test/integ/**]
+      suite:
+        framework: vitest
+        env: {AWS_REGION: us-east-1, AWS_DEFAULT_REGION: us-east-1}
+        node: "22"
+        setup:
+          - run: npm ci
+          - run: npm run build
+        run: npx vitest run --config vitest.integration.config.ts --reporter=default --reporter=junit --outputFile.junit=build/integ.xml
+        results: build/integ.xml
+        select: npx vitest run --config vitest.integration.config.ts --reporter=default --reporter=junit --outputFile.junit=build/integ.xml {args}
+    mutation:
+      tool: stryker
+      args: |
+        npm install --no-save --ignore-scripts @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0
+        npx stryker run --testRunner vitest {mutate} --reporters json --jsonReporter.fileName {report} \
+          --incremental --incrementalFile {incremental} --concurrency 8 --coverageAnalysis perTest --thresholds.break 0
+    api:
+      tool: typescript
+      build: npm run build
+
+  # ---------------------------------------------------------------------------------------------
+  # Rust: strands-rs-test-lint.yml for the cargo workspace (strands-rs, and the harness against the
+  # repository's strands when the SDK's sources change) and the conformance fixtures.
+  strands-rs:
+    dir: ""
+    language: rust
+    paths:
+      - strands-rs/**
+      - harness-rs/**
+      - shared/model-info.json
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - deny.toml
+      - rustfmt.toml
+      - clippy.toml
+      - .github/workflows/strands-rs-*
+      - .github/workflows/ci.yml
+    exclude: ["**/*.md"]
+    tests: ["strands-rs/**/tests/**", "strands-rs/**/src/**/tests.rs", "strands-rs/**/src/**/tests/**"]
+    sources: ["strands-rs/**/src/**/*.rs"]
+    ci:
+      - name: Test and Lint
+        if_changed: &rust-filter
+          - "strands-rs/**/*.{rs,toml,json,ts}"
+          - "harness-rs/**/*.{rs,toml,json}"
+          - shared/model-info.json
+          - Cargo.toml
+          - Cargo.lock
+          - rust-toolchain.toml
+          - deny.toml
+          - rustfmt.toml
+          - clippy.toml
+          - .github/workflows/strands-rs-*
+          - .github/workflows/ci.yml
+        env:
+          CARGO_INCREMENTAL: "0"
+          RUSTFLAGS: -D warnings -C debuginfo=0
+        steps:
+          - run: rustup toolchain install
+          - run: cargo fmt --all --check
+          - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+          - run: cargo build --workspace --examples --all-features
+          # CI tests the harness here unless only the harness changed (then it's tested against
+          # the published strands, in harness-rs below).
+          - run: cargo test --workspace --all-features --no-fail-fast
+            unless_changed: ["harness-rs/**/*.{rs,toml,json}", .github/workflows/harness-rs-*]
+          - run: cargo test --workspace --all-features --no-fail-fast
+            if_changed: &strands-rs-src ["strands-rs/**/*.{rs,toml,json}", shared/model-info.json, Cargo.toml, Cargo.lock]
+          - run: cargo test --workspace --exclude strands-harness --all-features --no-fail-fast
+            if_changed: ["harness-rs/**/*.{rs,toml,json}", .github/workflows/harness-rs-*]
+            unless_changed: *strands-rs-src
+          - run: cargo test --workspace --no-default-features --no-fail-fast
+            unless_changed: ["harness-rs/**/*.{rs,toml,json}", .github/workflows/harness-rs-*]
+          - run: cargo test --workspace --no-default-features --no-fail-fast
+            if_changed: *strands-rs-src
+          - run: cargo test --workspace --exclude strands-harness --no-default-features --no-fail-fast
+            if_changed: ["harness-rs/**/*.{rs,toml,json}", .github/workflows/harness-rs-*]
+            unless_changed: *strands-rs-src
+          - run: |
+              RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
+              RUSTDOCFLAGS="-D warnings" cargo doc -p strands --no-deps
+              RUSTDOCFLAGS="-D warnings" cargo doc -p strands --no-deps --no-default-features
+      - name: MSRV
+        if_changed: *rust-filter
+        steps:
+          - run: rustup toolchain install 1.96.0 --profile minimal
+          - run: cargo +1.96.0 check --workspace --all-features --locked
+      - name: Dependency policy
+        if_changed: *rust-filter
+        steps:
+          - run: cargo deny check licenses bans sources
+    suite:
+      framework: cargo
+      setup:
+        - run: rustup toolchain install
+      run: cargo llvm-cov --workspace --exclude strands-harness --all-features --no-fail-fast --lcov --output-path lcov.info
+      coverage: {format: lcov, path: lcov.info}
+      select: cargo test --all-features {args}
+    integration:
+      tests: [strands-rs/strands/tests/live_bedrock.rs]
+      suite:
+        framework: cargo
+        env: {AWS_REGION: us-east-1, AWS_DEFAULT_REGION: us-east-1}
+        setup:
+          - run: rustup toolchain install
+        run: cargo test -p strands --all-features --test live_bedrock -- --ignored
+        select: cargo test --all-features {args} --ignored
+    mutation:
+      tool: cargo-mutants
+      args: cargo mutants --in-diff {diff} --output {output} --package strands --all-features --jobs 8 --no-shuffle
+    api:
+      tool: cargo-semver-checks
+      package: strands
+      args: --all-features
+    proofs:
+      run: cargo kani -p {crate} --harness {harness}
+
+  # ---------------------------------------------------------------------------------------------
+  # strands-rs-test-lint.yml's conformance job, which also runs when only the TypeScript sources
+  # the Rust fixtures are generated from change.
+  rust-conformance:
+    dir: ""
+    language: other
+    paths:
+      - strands-rs/**
+      - harness-rs/**
+      - shared/model-info.json
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - deny.toml
+      - rustfmt.toml
+      - clippy.toml
+      - .github/workflows/strands-rs-*
+      - .github/workflows/ci.yml
+      - strands-ts/src/**
+      - strands-ts/package.json
+      - harness-ts/src/**
+      - harness-ts/package.json
+      - harness-ts/package-lock.json
+      - package-lock.json
+    exclude: ["**/*.md"]
+    ci:
+      - name: Conformance fixtures
+        node: "22"
+        steps:
+          - run: npm ci
+          - run: npm ci --prefix harness-ts --legacy-peer-deps --ignore-scripts
+          - run: npm run build -w strands-ts
+          - run: npx tsx strands-rs/conformance/generate.ts
+          - run: git diff --exit-code -- strands-rs/conformance/fixtures
+
+  # ---------------------------------------------------------------------------------------------
+  # Rust harness: harness-rs-test-lint.yml, against the newest published strands.
+  harness-rs:
+    dir: ""
+    language: rust
+    paths:
+      - harness-rs/**
+      - .github/workflows/harness-rs-*
+      - .github/workflows/ci.yml
+    exclude: ["**/*.md"]
+    tests: ["harness-rs/**/tests/**", "harness-rs/**/src/**/tests.rs", "harness-rs/**/src/**/tests/**"]
+    sources: ["harness-rs/**/src/**/*.rs"]
+    ci:
+      - name: Test and Lint
+        env:
+          RUSTFLAGS: -D warnings
+        steps: &harness-rs-steps
+          - run: rustup toolchain install
+          - run: &published-strands |
+              STRANDS_VERSION=$(curl -sSf --retry 3 --retry-all-errors -A "strands-agents/harness-sdk CI" \
+                https://index.crates.io/st/ra/strands | jq -r 'select(.yanked | not).vers' \
+                | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
+              sed -i -E "s|^strands = \{ path = \"strands-rs/strands\", version = \"[^\"]*\"|strands = { version = \"=$STRANDS_VERSION\"|" Cargo.toml
+              grep -q "^strands = { version = \"=$STRANDS_VERSION\"" Cargo.toml
+          - run: cargo clippy -p strands-harness --all-targets --all-features -- -D warnings
+          - run: cargo test -p strands-harness --all-features --no-fail-fast -- --skip model_info::tests::matches_each_id_to_the_same_entry_as_the_sdk
+          - run: cargo test -p strands-harness --no-default-features --no-fail-fast -- --skip model_info::tests::matches_each_id_to_the_same_entry_as_the_sdk
+          - run: RUSTDOCFLAGS="-D warnings" cargo doc -p strands-harness --all-features --no-deps
+    suite:
+      framework: cargo
+      setup:
+        - run: rustup toolchain install
+        - run: *published-strands
+      run: cargo llvm-cov -p strands-harness --all-features --no-fail-fast --lcov --output-path lcov.info -- --skip model_info::tests::matches_each_id_to_the_same_entry_as_the_sdk
+      coverage: {format: lcov, path: lcov.info}
+      select: cargo test --all-features {args}
+    mutation:
+      tool: cargo-mutants
+      args: cargo mutants --in-diff {diff} --output {output} --package strands-harness --all-features --jobs 8 --no-shuffle -- -- --skip model_info::tests::matches_each_id_to_the_same_entry_as_the_sdk
+    api:
+      tool: cargo-semver-checks
+      package: strands-harness
+      args: --all-features
+    proofs:
+      run: cargo kani -p {crate} --harness {harness}
+
+  # ---------------------------------------------------------------------------------------------
+  # The CLI: harness-cli-test-lint.yml, -tui-integration-test.yml and -test-package-pack.yml.
+  strands-cli:
+    dir: strands-cli
+    language: typescript
+    paths:
+      - strands-cli/**
+      - .github/workflows/harness-cli-*
+      - .github/workflows/ci.yml
+    exclude: ["**/*.md"]
+    tests: [strands-cli/test/**]
+    sources: [strands-cli/src/**]
+    ci:
+      - name: Test and Lint
+        node: "22"
+        python: "3.12"
+        steps:
+          - run: |
+              python -m venv ../harness-py/.venv
+              ../harness-py/.venv/bin/python -m pip install --disable-pip-version-check -e ../strands-py -e '../harness-py[openai]'
+              export PYTHON="$PWD/../harness-py/.venv/bin/python" STRANDS_TEST_PYTHON="$PWD/../harness-py/.venv/bin/python"
+              npm ci
+              npm run build
+              requirement=$(node --input-type=module -e "const { STRANDS_EVALS_REQUIREMENT } = await import('./dist/src/dev/evals/package.js'); console.log(STRANDS_EVALS_REQUIREMENT)")
+              EVALS=$(mktemp -d)
+              python -m venv "$EVALS/evals-venv"
+              "$EVALS/evals-venv/bin/python" -m pip install --disable-pip-version-check --prefer-binary "$requirement" pytest
+              export STRANDS_TEST_EVALS_PYTHON="$EVALS/evals-venv/bin/python"
+              npm run check
+              npm run test:voice
+      - name: TUI Integration
+        if_changed: &cli-runtime ["strands-cli/[!t]*/**", "strands-cli/t[!e]*/**", "strands-cli/test?*/**", "strands-cli/test/*", "strands-cli/test/fixtures/**", "strands-cli/*", .github/workflows/harness-cli-*, .github/workflows/ci.yml]
+        node: "22"
+        python: "3.12"
+        steps:
+          - run: npm ci
+          - run: npm run build
+          - run: PYTHON="$(command -v python)" npm run test:tui-integration
+          - run: PYTHON="$(command -v python)" npm run test:platform-integration
+      - name: Package
+        if_changed: *cli-runtime
+        node: "22"
+        python: "3.12"
+        steps:
+          - run: npm ci
+          - run: npm run test:package-install
+
+  # ---------------------------------------------------------------------------------------------
+  # Docs MCP server: mcp-test-lint.yml and mcp-test-package-build.yml.
+  strands-mcp:
+    dir: strands-mcp
+    language: python
+    paths:
+      - strands-mcp/**
+      - .github/workflows/mcp-*
+      - .github/workflows/ci.yml
+    exclude: ["**/*.md"]
+    tests: [strands-mcp/tests/**]
+    sources: [strands-mcp/src/**]
+    ci:
+      - name: Test and Lint
+        python: "3.10"
+        steps:
+          - run: pip install --no-cache-dir hatch
+          - run: hatch run lint
+          - run: hatch run test
+
+  # ---------------------------------------------------------------------------------------------
+  # The documentation site: docs-ci.yml, which ci.yml also runs for any SDK change.
+  docs:
+    dir: site
+    language: other
+    paths:
+      - site/**
+      - .github/workflows/docs-*
+      - .github/workflows/ci.yml
+      - strands-py/**
+      - shared/**
+      - strands-ts/**
+      - package.json
+      - package-lock.json
+      - strands-rs/**
+      - harness-rs/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+    exclude: ["strands-py/**/*.md", "strands-ts/**/*.md", "strands-rs/**/*.md", "harness-rs/**/*.md", "shared/**/*.md"]
+    ci:
+      - name: CI
+        node: "22"
+        python: "3.12"
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        steps:
+          - run: git clone --quiet --depth 1 https://github.com/strands-agents/samples.git samples-source
+          - run: npm ci
+          - run: rustup toolchain install
+            dir: ""
+          - run: npm run format:check
+          - run: SAMPLES_SOURCE_DIR="$PWD/samples-source" SAMPLES_REQUIRE_SOURCE=1 npm run cms:build
+          - run: npm run typecheck
+          - run: npm install --ignore-scripts && npm run build && rm -rf node_modules
+            dir: strands-ts
+          - run: npm install
+          - run: |
+              npm ci
+              npm install --no-save ../strands-ts
+              npm run build -- --preserveSymlinks
+            dir: harness-ts
+          - run: npm run typecheck:snippets
+          - run: python -m py_compile src/content/docs/user-guide/harness/homepage-*.py
+          - run: |
+              python -m pip install strands-agents-evals==1.13.2
+              python src/content/docs/user-guide/evals-sdk/landing-example.py
+          - run: npm test
+
+  # ---------------------------------------------------------------------------------------------
+  # ci.yml's own small jobs.
+  markdown:
+    dir: ""
+    language: other
+    paths: ["**/*.md", .markdownlint-cli2.jsonc, .github/workflows/ci.yml]
+    ci:
+      - name: Markdown Line Length
+        node: "22"
+        steps:
+          - run: npx --yes markdownlint-cli2@0.22.1
+
+  pr-metrics:
+    dir: ""
+    language: other
+    paths: [.github/scripts/pr-metrics/**, .github/workflows/pr-metrics-*, .github/workflows/ci.yml, package.json]
+    ci:
+      - name: PR Metrics Scripts
+        node: "22"
+        steps:
+          - run: npm ci --ignore-scripts --no-audit --no-fund --prefix .github/scripts/pr-metrics/tools
+          - run: npm run test:pr-metrics
+          - run: npx --yes prettier@3 --check '.github/scripts/pr-metrics/*.mjs'
+
+  integ-metrics:
+    dir: ""
+    language: other
+    paths:
+      - .github/scripts/upload-integ-test-metrics.py
+      - .github/scripts/test_upload_integ_test_metrics.py
+      - test-infra/dashboards/**
+      - .github/workflows/ci.yml
+    ci:
+      - name: Integ Metrics
+        python: "3.12"
+        steps:
+          - run: pip install --no-cache-dir boto3 pytest 'ruff>=0.16.0,<0.17.0'
+          - run: python -m pytest .github/scripts -q
+          - run: |
+              ruff check .github/scripts/*.py test-infra/dashboards/*.py
+              ruff format --check .github/scripts/upload-integ-test-metrics.py .github/scripts/test_upload_integ_test_metrics.py test-infra/dashboards/generate.py test-infra/dashboards/check_series.py
+          - run: python test-infra/dashboards/generate.py --check
+
+  parity:
+    dir: ""
+    language: other
+    paths: [strands-rs/docs/**, strands-ts/src/**/__tests__/**, strands-ts/test/integ/**, .github/workflows/ci.yml]
+    ci:
+      - name: Rust Parity Map
+        steps:
+          - run: python3 strands-rs/docs/parity-sweep.py

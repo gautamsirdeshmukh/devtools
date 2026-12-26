@@ -346,6 +346,15 @@ class SandboxStack(Stack):
             value=agent_security_group.security_group_id,
             description="Becomes -c agent_security_group_id (the agent's egress-only SG).",
         )
+        CfnOutput(
+            self,
+            "VpcId",
+            value=vpc.vpc_id,
+            description=(
+                "Becomes -c pipelines_checks_vpc_id (with AgentSubnetIds as "
+                "-c pipelines_checks_subnet_ids): the checks runtime's own security group lives here."
+            ),
+        )
 
     def _add_provider_federation_grant(
         self, role: iam.Role, federation: dict[str, dict[str, str]]

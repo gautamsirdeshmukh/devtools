@@ -77,6 +77,27 @@ Sandbox code can call Anthropic, OpenAI, and Google Vertex AI without stored API
 
 Any code in the sandbox can mint these credentials, so this is not per-task authorization. Use separate provider workspaces with model restrictions and spending limits.
 
+## The pipelines checks runtime
+
+With `-c pipelines_enabled=true`, the Pipelines stack adds a third AgentCore Runtime that runs a pipeline run's deterministic jobs (`pipelines/gates`): `intake`, which resolves the issue or pull request into the run's workspace, push target, review threads and failing checks and pushes the starting commit to the agent fork, and the gates. No agent runs there and no agent writes their output. Intake reads GitHub with the read token and pushes with the agent token, both from the secret named by `-c pipelines_github_secret_arn` (JSON `read_token`, `agent_token`); `-c pipelines_agent_account` and `-c pipelines_owner_account` name the accounts whose forks it uses. It is not the sandbox, for three reasons:
+
+- **Toolchains.** The gates run a repository's whole CI: every Python and Node.js version of its matrices, the pinned Rust toolchains, coverage, mutation and API tools, Kani, and the scanners. That image ([`pipelines/gates/Dockerfile`](../pipelines/gates/Dockerfile)) is many times the sandbox's 500 MB budget, which keeps the agent's cold start fast.
+- **Grants.** The checks role may complete the orchestrator's callbacks and write reports. A model-facing sandbox must never hold either.
+- **Lifecycle.** One session per pipeline run, on its own instance with a persistent workspace, so the run's repeated gates jobs reuse its git cache, dependency caches and builds.
+
+The runner runs as root in the container. Every repository command runs as the unprivileged `checks` user (uid 1001) with a cleared environment, in its own process group that is killed when the command ends. The command can't read the runner's memory, environment or logs, and nothing it starts outlives it. AgentCore's metadata service gives the execution role's credentials to any process in the container, so the role holds only what code under test may hold: Bedrock model invocation for the integration suites, reads of the run's artifacts, writes under `gates/` in the artifacts bucket, its own session TTL, the GitHub token secret (the agent token is one agents hold anyway), and the callbacks, which need a callback id that only the runner knows.
+
+| Limit | Value |
+|---|---|
+| Instance types | `c7g.8xlarge`, `c8g.8xlarge`, `m7g.8xlarge` (arm64, 32 vCPUs) |
+| Workspace volume | 150 GiB gp3, encrypted, mounted at `/mnt/workspace` |
+| Root volume free space | 50 GiB |
+| Idle stop | 1 hour between jobs (a running job keeps the session busy) |
+| Session maximum lifetime | 14 days |
+| Deletion after the last job | 24 hours |
+
+Like the sandbox, a checks session is deleted by a one-time EventBridge Scheduler schedule that each job moves to 24 hours later. The schedule runs as a role that may only delete this capacity provider's sessions. The checks instances use the Sandbox stack's private subnets (`-c pipelines_checks_vpc_id` from its `VpcId` output and `-c pipelines_checks_subnet_ids` from `AgentSubnetIds`), with their own egress-only security group.
+
 ## Observability
 
 Start with the run ledger: every run writes a row when it starts and ends, and the portal's session list is that table. For deeper detail, go to the logs.
