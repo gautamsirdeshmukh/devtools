@@ -78,11 +78,8 @@ async fn the_happy_path_plans_tests_first_implements_reviews_and_publishes_on_ap
     };
     assert_eq!(gates.len(), 15, "every gate runs on the change");
     assert_eq!(workspace.head, "impl1");
-    assert_eq!(
-        tests_commit.as_deref(),
-        Some("tests1"),
-        "the fail-first gate still runs on the tests commit"
-    );
+    // The fail-first gate still runs on the tests commit.
+    assert_eq!(tests_commit.as_deref(), Some("tests1"));
 
     let packet = run.packet(1);
     assert_eq!(packet.verdict, Verdict::Ready);

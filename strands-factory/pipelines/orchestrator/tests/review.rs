@@ -64,6 +64,7 @@ async fn review_own_fixes_threads_ci_and_notes_then_pushes_replies_and_watches_t
     let RoleInput::Gates {
         gates,
         plan,
+        tests_commit,
         workspace,
     } = run.input("round-1/gates")
     else {
@@ -71,6 +72,7 @@ async fn review_own_fixes_threads_ci_and_notes_then_pushes_replies_and_watches_t
     };
     assert_eq!(workspace.head, "pr1");
     assert_eq!(plan, None);
+    assert_eq!(tests_commit, None);
     assert!(!gates.contains(&Gate::ChangeMap) && !gates.contains(&Gate::TestsFailFirst));
     assert!(gates.contains(&Gate::RepoCi) && gates.contains(&Gate::Mutation));
     let RoleInput::Fixer { items, .. } = run.input("fix-1/fixer") else {

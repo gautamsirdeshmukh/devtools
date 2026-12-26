@@ -221,11 +221,40 @@ impl Harness {
             )
             .await
             .expect("the runner drives the run");
-        Run {
+        let run = Run {
             result,
             fake: self.fake.clone(),
+        };
+        for envelope in run.envelopes() {
+            let job = &envelope.job;
+            if job.executor == Executor::Desktop {
+                assert!(
+                    is_agent_role(&job.role),
+                    "{} dispatches `{}`, which no skill defines",
+                    job.operation_name(),
+                    job.role
+                );
+            }
         }
+        run
     }
+}
+
+/// Whether a skill defines `role`: a skill of that name, or `<skill>-<focus>` for a focus the
+/// skill declares. Agent definitions, and the worker that loads them, use the same names.
+fn is_agent_role(role: &str) -> bool {
+    let skills = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills");
+    let skill = |name: &str| std::fs::read_to_string(skills.join(name).join("SKILL.md")).ok();
+    if role != "arbiter" && skill(role).is_some() {
+        return true;
+    }
+    role.rsplit_once('-').is_some_and(|(name, focus)| {
+        skill(name).is_some_and(|text| {
+            text.lines()
+                .filter_map(|line| line.strip_prefix("focus:"))
+                .any(|focuses| focuses.split(',').any(|f| f.trim() == focus))
+        })
+    })
 }
 
 /// A finished, or suspended, run.

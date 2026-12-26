@@ -531,7 +531,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             plan: work.plan.clone(),
             tests_commit: match stage {
                 Stage::Tests => Some(workspace.head.clone()),
-                _ => work.tests_commit.clone(),
+                Stage::Review => work.tests_commit.clone(),
             },
             gates: gates(stage, work.plan.is_some()),
         };
