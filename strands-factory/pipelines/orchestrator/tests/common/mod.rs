@@ -1,0 +1,679 @@
+//! A scripted world for pipeline tests: fake executors whose role outputs arrive through the
+//! local runner's callbacks, a fake artifact store, run log and publisher, and builders for every
+//! role output.
+
+#![allow(dead_code)] // reason: each test file uses a different part of the harness
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use aws_durable_execution_sdk::test_util::{CallbackReply, LocalRunner, TestResult};
+use aws_durable_execution_sdk::{BoxError, DurableContext};
+use pipelines_orchestrator::artifacts::ArtifactStore;
+use pipelines_orchestrator::contract::{
+    Intake, PublishRequest, Published, PushTarget, RunRequest, artifact,
+};
+use pipelines_orchestrator::publish::Publisher;
+use pipelines_orchestrator::runlog::{RunEvent, RunLog};
+use pipelines_orchestrator::transport::Transport;
+use pipelines_orchestrator::{RunOutcome, Services, pipelines};
+use pipelines_protocol::gates::{Gate, GateFailure, GateResult, GateStatus, GatesReport};
+use pipelines_protocol::inputs::{
+    Decision, ItemChoice, OwnerDecision, Pipeline, RoleInput, StartRun, SubjectRef, Workspace,
+};
+use pipelines_protocol::job::{Artifact, JobEnvelope, JobResult, Measured, Outcome};
+use pipelines_protocol::packet::Packet;
+use pipelines_protocol::roles::{
+    BugAssessment, CodeRef, Contract, Critique, CritiqueVerdict, Disposition, Evidence, Finding,
+    FindingVerdict, FixAction, FixReport, FixResponse, Lens, LensReport, Objection, Plan,
+    PlannedChange, PlannedTest, Reach, ReviewDraft, Ruling, RulingOutcome, TestKind, Tier,
+    Verification,
+};
+use serde::Serialize;
+
+pub const BASE: &str = "base0";
+pub const REPO: &str = "strands-agents/harness-sdk";
+
+/// Every outside service at once, recording what the run did.
+#[derive(Clone, Default)]
+pub struct Fake {
+    sent: Arc<Mutex<Vec<JobEnvelope>>>,
+    store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    log: Arc<Mutex<Vec<RunEvent>>>,
+    published: Arc<Mutex<Vec<PublishRequest>>>,
+}
+
+impl Transport for Fake {
+    async fn send(&self, envelope: JobEnvelope) -> Result<(), BoxError> {
+        self.sent.lock().expect("lock").push(envelope);
+        Ok(())
+    }
+}
+
+impl ArtifactStore for Fake {
+    async fn get(&self, uri: &str) -> Result<Vec<u8>, BoxError> {
+        self.store
+            .lock()
+            .expect("lock")
+            .get(uri)
+            .cloned()
+            .ok_or_else(|| format!("no artifact {uri}").into())
+    }
+}
+
+impl RunLog for Fake {
+    async fn put(&self, event: RunEvent) -> Result<(), BoxError> {
+        let mut log = self.log.lock().expect("lock");
+        if !log.iter().any(|e| e.seq == event.seq) {
+            log.push(event);
+        }
+        Ok(())
+    }
+}
+
+impl Publisher for Fake {
+    async fn send(&self, request: PublishRequest) -> Result<(), BoxError> {
+        self.published.lock().expect("lock").push(request);
+        Ok(())
+    }
+}
+
+/// A run's script: the result of every job, decision and publish, queued by operation name.
+pub struct Harness {
+    runner: Option<LocalRunner>,
+    fake: Fake,
+    artifacts: usize,
+}
+
+impl Default for Harness {
+    fn default() -> Self {
+        Self {
+            runner: Some(LocalRunner::new().max_invocations(5000)),
+            fake: Fake::default(),
+            artifacts: 0,
+        }
+    }
+}
+
+impl Harness {
+    fn queue(&mut self, op: &str, reply: CallbackReply) -> &mut Self {
+        let runner = self.runner.take().expect("runner");
+        self.runner = Some(runner.callback_for(op, reply));
+        self
+    }
+
+    fn store(&mut self, op: &str, name: &str, output: &impl Serialize) -> Artifact {
+        self.artifacts += 1;
+        let uri = format!("mem://{op}/{}/{name}", self.artifacts);
+        let bytes = serde_json::to_vec(output).expect("encode");
+        let artifact = Artifact {
+            name: name.into(),
+            uri: uri.clone(),
+            sha256: "0".repeat(64),
+            bytes: bytes.len() as u64,
+        };
+        self.fake.store.lock().expect("lock").insert(uri, bytes);
+        artifact
+    }
+
+    /// The job `op` completes with `output` as its `name` artifact.
+    pub fn job(&mut self, op: &str, name: &str, output: &impl Serialize) -> &mut Self {
+        let artifact = self.store(op, name, output);
+        self.result(op, None, vec![artifact])
+    }
+
+    /// The job `op` completes with `output` as its `name` artifact, on `commit`.
+    pub fn commit_with(
+        &mut self,
+        op: &str,
+        name: &str,
+        output: &impl Serialize,
+        commit: &str,
+    ) -> &mut Self {
+        let artifact = self.store(op, name, output);
+        self.result(op, Some(commit), vec![artifact])
+    }
+
+    /// The job `op` completes on `commit` with no output.
+    pub fn commit(&mut self, op: &str, commit: &str) -> &mut Self {
+        self.result(op, Some(commit), Vec::new())
+    }
+
+    fn result(&mut self, op: &str, commit: Option<&str>, artifacts: Vec<Artifact>) -> &mut Self {
+        let result = JobResult {
+            outcome: Outcome::Completed,
+            measured: Measured {
+                commit: commit.map(str::to_owned),
+                exit_code: Some(0),
+                model: Some("model".into()),
+                diff: None,
+            },
+            claim: Some("done".into()),
+            artifacts,
+        };
+        self.queue(op, CallbackReply::success(&result).expect("reply"))
+    }
+
+    /// The callback of `op` gets `reply`.
+    pub fn reply(&mut self, op: &str, reply: CallbackReply) -> &mut Self {
+        self.queue(op, reply)
+    }
+
+    /// The owner decides packet `n`.
+    pub fn owner(&mut self, n: u32, decision: Decision) -> &mut Self {
+        self.owner_items(n, decision, Vec::new())
+    }
+
+    /// The owner decides packet `n`, with item choices.
+    pub fn owner_items(&mut self, n: u32, decision: Decision, items: Vec<ItemChoice>) -> &mut Self {
+        let decision = OwnerDecision {
+            decision,
+            items,
+            decided_by: "owner".into(),
+        };
+        self.queue(
+            &format!("owner-{n}"),
+            CallbackReply::success(&decision).expect("reply"),
+        )
+    }
+
+    /// The publish function reports for packet `n`.
+    pub fn publish(&mut self, n: u32, pull_request: Option<u64>) -> &mut Self {
+        self.queue(
+            &format!("publish-{n}"),
+            CallbackReply::success(&Published { pull_request }).expect("reply"),
+        )
+    }
+
+    /// Runs `request` to its end, or to the first callback with no reply.
+    pub async fn run(&mut self, request: RunRequest) -> Run {
+        let runner = self.runner.take().expect("runner");
+        let fake = self.fake.clone();
+        let result = runner
+            .run(
+                move |request: RunRequest, ctx: DurableContext| {
+                    let services = Services {
+                        jobs: fake.clone(),
+                        log: fake.clone(),
+                        store: fake.clone(),
+                        publisher: fake.clone(),
+                    };
+                    async move {
+                        let outcome = pipelines::run(ctx, services, request).await;
+                        Ok::<_, BoxError>(outcome.map_err(|error| error.to_string()))
+                    }
+                },
+                request,
+            )
+            .await
+            .expect("the runner drives the run");
+        Run {
+            result,
+            fake: self.fake.clone(),
+        }
+    }
+}
+
+/// A finished, or suspended, run.
+pub struct Run {
+    pub result: TestResult<Result<RunOutcome, String>>,
+    pub fake: Fake,
+}
+
+impl Run {
+    /// How the run ended; `None` while it waits for a callback.
+    pub fn outcome(&self) -> Option<Result<RunOutcome, String>> {
+        self.result.output().cloned()
+    }
+
+    /// The operation name of every job sent, in order.
+    pub fn sent(&self) -> Vec<String> {
+        self.envelopes()
+            .iter()
+            .map(|e| e.job.operation_name())
+            .collect()
+    }
+
+    pub fn envelopes(&self) -> Vec<JobEnvelope> {
+        self.fake.sent.lock().expect("lock").clone()
+    }
+
+    /// The input of the job `op`.
+    pub fn input(&self, op: &str) -> RoleInput {
+        let envelope = self
+            .envelopes()
+            .into_iter()
+            .find(|e| e.job.operation_name() == op)
+            .unwrap_or_else(|| panic!("{op} was not sent: {:?}", self.sent()));
+        serde_json::from_value(envelope.job.input).expect("a role input")
+    }
+
+    /// The raw input of the job `op`.
+    pub fn raw_input(&self, op: &str) -> serde_json::Value {
+        self.envelopes()
+            .into_iter()
+            .find(|e| e.job.operation_name() == op)
+            .unwrap_or_else(|| panic!("{op} was not sent: {:?}", self.sent()))
+            .job
+            .input
+    }
+
+    pub fn events(&self) -> Vec<RunEvent> {
+        let mut events = self.fake.log.lock().expect("lock").clone();
+        events.sort_by_key(|e| e.seq);
+        events
+    }
+
+    pub fn kinds(&self) -> Vec<String> {
+        self.events().into_iter().map(|e| e.kind).collect()
+    }
+
+    /// Every packet put in front of the owner, in order.
+    pub fn packets(&self) -> Vec<Packet> {
+        self.events()
+            .into_iter()
+            .filter(|e| e.kind == "awaiting_owner")
+            .map(|e| serde_json::from_value(e.detail["packet"].clone()).expect("a packet"))
+            .collect()
+    }
+
+    pub fn packet(&self, n: usize) -> Packet {
+        self.packets()
+            .get(n - 1)
+            .cloned()
+            .unwrap_or_else(|| panic!("no packet {n}: {:?}", self.kinds()))
+    }
+
+    pub fn published(&self) -> Vec<PublishRequest> {
+        self.fake.published.lock().expect("lock").clone()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Requests and intake
+
+pub fn request(pipeline: Pipeline, number: u64, notes: Option<&str>) -> RunRequest {
+    RunRequest {
+        start: StartRun {
+            run_id: "run-1".into(),
+            pipeline,
+            subject: SubjectRef {
+                repo: REPO.into(),
+                number,
+                pull_request: !matches!(pipeline, Pipeline::Implement),
+            },
+            notes: notes.map(str::to_owned),
+            trigger: "desktop".into(),
+            dedup_key: "key".into(),
+        },
+        port_target: matches!(pipeline, Pipeline::Port).then(|| "rust".to_owned()),
+    }
+}
+
+pub fn workspace(head: &str) -> Workspace {
+    Workspace {
+        repo: REPO.into(),
+        fork: "agent/harness-sdk".into(),
+        branch: "pipelines/run-1".into(),
+        base: BASE.into(),
+        head: head.into(),
+    }
+}
+
+pub fn intake(head: &str) -> Intake {
+    Intake {
+        workspace: workspace(head),
+        title: "Retries drop the request timeout".into(),
+        url: format!("https://github.com/{REPO}/issues/12"),
+        push: PushTarget {
+            repo: "owner/harness-sdk".into(),
+            branch: "fix-12".into(),
+        },
+        base_branch: "main".into(),
+        threads: Vec::new(),
+        failing_checks: Vec::new(),
+        port: None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Role outputs
+
+pub fn plan() -> Plan {
+    Plan {
+        contract: Contract {
+            summary: "Keep the request timeout when a call is retried.".into(),
+            acceptance_criteria: vec!["A retried call keeps its timeout".into()],
+            out_of_scope: Vec::new(),
+            rejected_claims: Vec::new(),
+        },
+        tests: vec![PlannedTest {
+            criterion: 0,
+            name: "test_retry_keeps_timeout".into(),
+            kind: TestKind::Normal,
+            input: "a call with timeout=5 that fails once".into(),
+            expected: "the retry has timeout=5".into(),
+        }],
+        change_map: vec![PlannedChange {
+            path: "src/retry.py".into(),
+            behavior: "pass the timeout to the retried call".into(),
+        }],
+        reuse: Vec::new(),
+        public_api_changes: Vec::new(),
+        new_dependencies: Vec::new(),
+        needs_property_tests: false,
+        critical_rust: Vec::new(),
+        parity_out_of_scope: Vec::new(),
+        bug: None,
+        risks: Vec::new(),
+        open_questions: Vec::new(),
+    }
+}
+
+fn assessment(legitimate: bool, reasoning: &str) -> BugAssessment {
+    BugAssessment {
+        repro: None,
+        reach: Reach::Unclear,
+        legitimate,
+        reasoning: reasoning.into(),
+    }
+}
+
+/// A plan whose bug the planner couldn't reproduce.
+pub fn unreproduced() -> Plan {
+    Plan {
+        bug: Some(assessment(
+            false,
+            "No public caller passes a timeout to the retry.",
+        )),
+        ..plan()
+    }
+}
+
+/// A plan whose bug the planner reproduced but judged contrived.
+pub fn contrived() -> Plan {
+    let mut bug = assessment(false, "Only an internal caller reaches it.");
+    bug.repro = Some(pipelines_protocol::roles::Probe {
+        command: "pytest -k retry".into(),
+        commit: BASE.into(),
+        expected: "timeout=5".into(),
+        observed: "timeout=None".into(),
+        exit_code: 1,
+    });
+    Plan {
+        bug: Some(bug),
+        ..plan()
+    }
+}
+
+pub fn accept() -> Critique {
+    Critique {
+        verdict: CritiqueVerdict::Accept,
+        objections: Vec::new(),
+        suggestions: Vec::new(),
+        bug_check: None,
+    }
+}
+
+/// A revise verdict with one blocking objection, with evidence when `evidenced`.
+pub fn revise(claim: &str, evidenced: bool) -> Critique {
+    Critique {
+        verdict: CritiqueVerdict::Revise,
+        objections: vec![Objection {
+            blocking: true,
+            section: "tests".into(),
+            claim: claim.into(),
+            evidence: evidenced.then(|| Evidence::Code {
+                at: CodeRef {
+                    path: "src/retry.py".into(),
+                    line: 3,
+                    quote: "def retry(".into(),
+                },
+            }),
+        }],
+        suggestions: Vec::new(),
+        bug_check: None,
+    }
+}
+
+pub fn bug_check(real: bool) -> Critique {
+    Critique {
+        bug_check: Some(assessment(
+            real,
+            if real {
+                "Reproduced it."
+            } else {
+                "Couldn't reproduce it."
+            },
+        )),
+        ..accept()
+    }
+}
+
+pub fn gate_failure(gate: Gate, id: &str) -> GateResult {
+    GateResult {
+        gate,
+        status: GateStatus::Failed,
+        summary: format!("{id} failed"),
+        failures: vec![GateFailure {
+            id: id.into(),
+            message: format!("{id} failed"),
+            path: None,
+            line: None,
+        }],
+        commands: Vec::new(),
+        log_uri: None,
+    }
+}
+
+pub fn pass() -> GatesReport {
+    gates(Vec::new())
+}
+
+/// A report with repo-ci passing and `failures`.
+pub fn gates(failures: Vec<GateResult>) -> GatesReport {
+    let mut results = vec![GateResult {
+        gate: Gate::RepoCi,
+        status: GateStatus::Passed,
+        summary: "412/412 passed".into(),
+        failures: Vec::new(),
+        commands: Vec::new(),
+        log_uri: None,
+    }];
+    results.extend(failures);
+    GatesReport {
+        head: "head".into(),
+        base: BASE.into(),
+        results,
+    }
+}
+
+pub fn finding(id: &str, title: &str) -> Finding {
+    Finding {
+        id: id.into(),
+        category: "correctness".into(),
+        title: title.into(),
+        at: CodeRef {
+            path: "src/retry.py".into(),
+            line: 10,
+            quote: "retry(call)".into(),
+        },
+        explanation: "the timeout is dropped".into(),
+        reach: Reach::Reachable {
+            caller: "Agent(...)".into(),
+            input: "timeout=5".into(),
+        },
+        pre_existing: false,
+        repro: None,
+        suggestion: None,
+    }
+}
+
+pub fn lens(lens: Lens, findings: Vec<Finding>) -> LensReport {
+    LensReport {
+        lens,
+        head: "head".into(),
+        base: BASE.into(),
+        findings,
+        checked: vec!["the retry path".into()],
+        held: Vec::new(),
+        questions: Vec::new(),
+    }
+}
+
+pub fn verdicts(kept: &[(&str, Tier)]) -> Verification {
+    Verification {
+        verdicts: kept
+            .iter()
+            .map(|&(finding, tier)| FindingVerdict {
+                finding: finding.into(),
+                disposition: Disposition::Kept { tier },
+                reason: "re-checked".into(),
+            })
+            .collect(),
+        issue_drafts: Vec::new(),
+    }
+}
+
+pub fn fixed(item: &str) -> FixResponse {
+    FixResponse {
+        item: item.into(),
+        action: FixAction::Fixed {
+            test: format!("test_{item}"),
+        },
+    }
+}
+
+pub fn disputed(item: &str) -> FixResponse {
+    FixResponse {
+        item: item.into(),
+        action: FixAction::Disputed {
+            evidence: Evidence::Contract {
+                quote: "out of scope".into(),
+                source: "plan".into(),
+            },
+            argument: format!("{item} is out of scope"),
+        },
+    }
+}
+
+pub fn fix_report(responses: Vec<FixResponse>) -> FixReport {
+    FixReport { responses }
+}
+
+pub fn ruling(item: &str, outcome: RulingOutcome) -> Ruling {
+    Ruling {
+        item: item.into(),
+        outcome,
+        reason: "ruled".into(),
+    }
+}
+
+pub fn draft(body: &str) -> ReviewDraft {
+    ReviewDraft {
+        event: "request_changes".into(),
+        body: body.into(),
+        comments: Vec::new(),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Common stretches of a run
+
+/// Intake of an issue at the base.
+pub fn intake_issue(h: &mut Harness) {
+    h.job("intake/intake", artifact::INTAKE, &intake(BASE));
+}
+
+/// Plan round `p`, which both critics accept independently.
+pub fn plan_accepted(h: &mut Harness, p: u32, plan: &Plan) {
+    h.job(&format!("plan-{p}/planner"), artifact::PLAN, plan);
+    critics(h, &format!("critique-{p}"), &accept(), &accept());
+}
+
+/// Both critics of `step` return their critiques.
+pub fn critics(h: &mut Harness, step: &str, correctness: &Critique, buildability: &Critique) {
+    h.job(
+        &format!("{step}/correctness-critic"),
+        artifact::CRITIQUE,
+        correctness,
+    );
+    h.job(
+        &format!("{step}/buildability-critic"),
+        artifact::CRITIQUE,
+        buildability,
+    );
+}
+
+/// The tests commit, and test-first round `r` passing.
+pub fn tests_written(h: &mut Harness, r: u32) {
+    h.commit("build/test-writer", "tests1");
+    h.job(&format!("round-{r}/gates"), artifact::GATES, &pass());
+}
+
+/// Review round `r`: `gates`, the reviewer reporting `findings`, the other lenses nothing, and
+/// the verifier keeping `kept`.
+pub fn round(
+    h: &mut Harness,
+    r: u32,
+    gates: &GatesReport,
+    findings: Vec<Finding>,
+    kept: &[(&str, Tier)],
+) {
+    h.job(&format!("round-{r}/gates"), artifact::GATES, gates);
+    lenses(h, r, findings, kept);
+}
+
+/// The lenses and verifier of round `r`.
+pub fn lenses(h: &mut Harness, r: u32, findings: Vec<Finding>, kept: &[(&str, Tier)]) {
+    h.job(
+        &format!("round-{r}/reviewer"),
+        artifact::FINDINGS,
+        &lens(Lens::Reviewer, findings),
+    );
+    h.job(
+        &format!("round-{r}/api-bar-raiser"),
+        artifact::FINDINGS,
+        &lens(Lens::ApiBarRaiser, Vec::new()),
+    );
+    h.job(
+        &format!("round-{r}/adversarial-tester"),
+        artifact::FINDINGS,
+        &lens(Lens::AdversarialTester, Vec::new()),
+    );
+    h.job(
+        &format!("round-{r}/verifier"),
+        artifact::VERDICTS,
+        &verdicts(kept),
+    );
+}
+
+/// A review round with nothing to fix.
+pub fn clean_round(h: &mut Harness, r: u32) {
+    round(h, r, &pass(), Vec::new(), &[]);
+}
+
+/// Everything up to the first review round of an issue: intake, an accepted plan, the tests and
+/// the implementation. The first review round is round 2.
+pub fn built(h: &mut Harness) {
+    intake_issue(h);
+    plan_accepted(h, 1, &plan());
+    tests_written(h, 1);
+    h.commit("build/implementer", "impl1");
+}
+
+/// The fixer of round `r` answers on `commit`.
+pub fn fix(h: &mut Harness, r: u32, commit: &str, responses: Vec<FixResponse>) {
+    h.commit_with(
+        &format!("fix-{r}/fixer"),
+        artifact::FIX,
+        &fix_report(responses),
+        commit,
+    );
+}
+
+pub fn send_back(notes: &str) -> Decision {
+    Decision::SendBack {
+        notes: notes.into(),
+    }
+}

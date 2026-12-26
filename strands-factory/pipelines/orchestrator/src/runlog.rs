@@ -33,7 +33,7 @@ pub trait RunLog: Clone + Send + Sync + 'static {
     fn put(&self, event: RunEvent) -> impl Future<Output = Result<(), BoxError>> + Send;
 }
 
-/// Stores run events in DynamoDB: partition key `run_id`, sort key `seq`.
+/// Stores run events in `DynamoDB`: partition key `run_id`, sort key `seq`.
 #[derive(Clone, Debug)]
 pub struct DynamoRunLog {
     client: aws_sdk_dynamodb::Client,

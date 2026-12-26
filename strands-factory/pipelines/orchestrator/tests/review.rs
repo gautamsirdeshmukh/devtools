@@ -1,0 +1,481 @@
+//! Review (own), Review (others) and Port, against the local durable runner.
+
+#![expect(clippy::expect_used)] // reason: test assertions
+
+mod common;
+
+use common::*;
+use pipelines_orchestrator::RunOutcome;
+use pipelines_orchestrator::contract::{
+    FailingCheck, Intake, PushTarget, ReviewThread, RunRequest, artifact,
+};
+use pipelines_protocol::gates::Gate;
+use pipelines_protocol::inputs::{Decision, Pipeline, PortInput, RoleInput, SubjectRef};
+use pipelines_protocol::job::Executor;
+use pipelines_protocol::packet::{NeedsYouKind, PublishAction, Verdict};
+use pipelines_protocol::roles::{Lens, PortValidation, Tier};
+
+fn own_pr() -> Intake {
+    Intake {
+        threads: vec![ReviewThread {
+            comment_id: 901,
+            summary: "Use the shared helper".into(),
+        }],
+        failing_checks: vec![FailingCheck {
+            name: "lint".into(),
+            summary: "ruff E501".into(),
+        }],
+        push: PushTarget {
+            repo: "owner/harness-sdk".into(),
+            branch: "feature".into(),
+        },
+        ..intake("pr1")
+    }
+}
+
+fn review_own() -> RunRequest {
+    request(Pipeline::ReviewOwn, 34, Some("also update the docs"))
+}
+
+#[tokio::test]
+async fn review_own_fixes_threads_ci_and_notes_then_pushes_replies_and_watches_the_pr() {
+    let mut h = Harness::default();
+    h.job("intake/intake", artifact::INTAKE, &own_pr());
+    clean_round(&mut h, 1);
+    fix(
+        &mut h,
+        1,
+        "own2",
+        vec![fixed("thread-901"), fixed("ci-lint"), fixed("owner-0")],
+    );
+    clean_round(&mut h, 2);
+    h.owner(1, Decision::Approve).publish(1, None);
+
+    let run = h.run(review_own()).await;
+
+    assert_eq!(
+        run.outcome(),
+        Some(Ok(RunOutcome::Approved {
+            published: 2,
+            watch: Some(SubjectRef {
+                repo: REPO.into(),
+                number: 34,
+                pull_request: true
+            }),
+        }))
+    );
+    assert!(
+        !run.sent()
+            .iter()
+            .any(|op| op.contains("planner") || op.starts_with("build/"))
+    );
+    let RoleInput::Gates {
+        gates,
+        plan,
+        workspace,
+    } = run.input("round-1/gates")
+    else {
+        panic!("gates input");
+    };
+    assert_eq!(workspace.head, "pr1");
+    assert_eq!(plan, None);
+    assert!(!gates.contains(&Gate::ChangeMap) && !gates.contains(&Gate::TestsFailFirst));
+    assert!(gates.contains(&Gate::RepoCi) && gates.contains(&Gate::Mutation));
+    let RoleInput::Fixer { items, .. } = run.input("fix-1/fixer") else {
+        panic!("fixer input");
+    };
+    let items: Vec<(&str, &str)> = items
+        .iter()
+        .map(|i| (i.id.as_str(), i.source.as_str()))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            ("thread-901", "review-thread"),
+            ("ci-lint", "ci"),
+            ("owner-0", "owner")
+        ]
+    );
+    let packet = run.packet(1);
+    assert_eq!(packet.verdict, Verdict::Ready);
+    assert_eq!(
+        packet.on_approve,
+        [
+            PublishAction::PushBranch {
+                repo: "owner/harness-sdk".into(),
+                branch: "feature".into(),
+                commit: "own2".into()
+            },
+            PublishAction::ReplyToThread {
+                repo: REPO.into(),
+                number: 34,
+                comment_id: 901,
+                body: "Fixed in own2; `test_thread-901` covers it.".into()
+            },
+        ]
+    );
+    assert_eq!(run.published()[0].actions, packet.on_approve);
+}
+
+#[tokio::test]
+async fn review_own_puts_a_disputed_review_thread_to_the_owner_and_approve_posts_the_reply() {
+    let mut h = Harness::default();
+    h.job(
+        "intake/intake",
+        artifact::INTAKE,
+        &Intake {
+            failing_checks: Vec::new(),
+            ..own_pr()
+        },
+    );
+    clean_round(&mut h, 1);
+    fix(
+        &mut h,
+        1,
+        "own2",
+        vec![disputed("thread-901"), fixed("owner-0")],
+    );
+    clean_round(&mut h, 2);
+    h.owner(1, Decision::Approve).publish(1, None);
+
+    let run = h.run(review_own()).await;
+
+    assert!(!run.sent().iter().any(|op| op.starts_with("dispute-")));
+    let packet = run.packet(1);
+    assert_eq!(packet.verdict, Verdict::NeedsDecision);
+    assert_eq!(packet.needs_you[0].kind, NeedsYouKind::Dispute);
+    assert_eq!(packet.needs_you[0].id, "thread-901");
+    assert!(packet.on_approve.contains(&PublishAction::ReplyToThread {
+        repo: REPO.into(),
+        number: 34,
+        comment_id: 901,
+        body: "thread-901 is out of scope".into()
+    }));
+}
+
+#[tokio::test]
+async fn review_others_drafts_one_review_and_redrafts_with_the_owners_notes() {
+    let mut h = Harness::default();
+    h.job("intake/intake", artifact::INTAKE, &intake("theirs"));
+    lenses(
+        &mut h,
+        1,
+        vec![
+            finding("r1", "the retry drops the timeout"),
+            finding("w1", "a name could be clearer"),
+        ],
+        &[("r1", Tier::Red), ("w1", Tier::White)],
+    );
+    h.job(
+        "review-draft-1/review-drafter",
+        artifact::REVIEW_DRAFT,
+        &draft("first"),
+    );
+    h.owner(1, send_back("be more concise"));
+    h.job(
+        "review-draft-2/review-drafter",
+        artifact::REVIEW_DRAFT,
+        &draft("second"),
+    );
+    h.owner(2, Decision::Approve).publish(2, None);
+
+    let run = h.run(request(Pipeline::ReviewOthers, 56, None)).await;
+
+    assert_eq!(
+        run.outcome(),
+        Some(Ok(RunOutcome::Approved {
+            published: 1,
+            watch: None
+        }))
+    );
+    assert!(
+        !run.sent()
+            .iter()
+            .any(|op| op.ends_with("/gates") || op.contains("fixer"))
+    );
+    let drafter = run
+        .envelopes()
+        .into_iter()
+        .find(|e| e.job.role == "review-drafter")
+        .expect("drafter");
+    assert_eq!(drafter.job.executor, Executor::Harness);
+    let RoleInput::ReviewDrafter {
+        notes,
+        reports,
+        verification,
+        ..
+    } = run.input("review-draft-2/review-drafter")
+    else {
+        panic!("drafter input");
+    };
+    assert_eq!(notes.as_deref(), Some("be more concise"));
+    assert_eq!(reports.len(), 3);
+    assert!(verification.starts_with("mem://round-1/verifier/"));
+    let packet = run.packet(1);
+    assert_eq!(packet.verdict, Verdict::ReviewReady);
+    assert_eq!(
+        packet.headline,
+        "Review ready: request changes with 1 🔴 and 0 🟡 (#56)"
+    );
+    assert_eq!(packet.details.findings.len(), 2);
+    let packet = run.packet(2);
+    assert_eq!(packet.details.review, Some(draft("second")));
+    assert_eq!(
+        run.published()[0].actions,
+        [PublishAction::PostReview {
+            repo: REPO.into(),
+            number: 56,
+            review: draft("second")
+        }]
+    );
+}
+
+fn port_intake() -> Intake {
+    Intake {
+        port: Some(PortInput {
+            source_language: "python".into(),
+            target_language: "rust".into(),
+            source_paths: vec!["src/retry.py".into()],
+        }),
+        ..intake(BASE)
+    }
+}
+
+fn validation(
+    passed: bool,
+    findings: Vec<pipelines_protocol::roles::Finding>,
+    risks: &[&str],
+) -> PortValidation {
+    PortValidation {
+        passed,
+        matrix: Vec::new(),
+        sensitive_surface: risks.iter().map(|&r| r.to_owned()).collect(),
+        findings,
+    }
+}
+
+#[tokio::test]
+async fn a_port_plans_for_its_target_validates_alongside_the_lenses_and_flags_new_surface() {
+    let mut h = Harness::default();
+    h.job("intake/intake", artifact::INTAKE, &port_intake());
+    plan_accepted(&mut h, 1, &plan());
+    tests_written(&mut h, 1);
+    h.commit("build/implementer", "impl1");
+    clean_round(&mut h, 2);
+    h.job(
+        "round-2/port-validator",
+        artifact::PORT_VALIDATION,
+        &validation(
+            false,
+            vec![finding("p1", "the retry loses its jitter")],
+            &[],
+        ),
+    );
+    fix(&mut h, 2, "fix2", vec![fixed("p1")]);
+    clean_round(&mut h, 3);
+    h.job(
+        "round-3/port-validator",
+        artifact::PORT_VALIDATION,
+        &validation(true, Vec::new(), &["spawns a subprocess"]),
+    );
+    h.owner(1, Decision::Approve).publish(1, Some(88));
+
+    let run = h.run(request(Pipeline::Port, 45, None)).await;
+
+    let RoleInput::Planner { port_target, .. } = run.input("plan-1/planner") else {
+        panic!("planner input");
+    };
+    assert_eq!(port_target.as_deref(), Some("rust"));
+    let RoleInput::Implementer { port, .. } = run.input("build/implementer") else {
+        panic!("implementer input");
+    };
+    assert_eq!(port, port_intake().port);
+    let RoleInput::Fixer { items, .. } = run.input("fix-2/fixer") else {
+        panic!("fixer input");
+    };
+    assert_eq!(
+        (items[0].id.as_str(), items[0].source.as_str()),
+        ("p1", "port-validator")
+    );
+    let packet = run.packet(1);
+    assert_eq!(packet.verdict, Verdict::NeedsDecision);
+    assert_eq!(packet.needs_you[0].kind, NeedsYouKind::UnverifiedRisk);
+    assert_eq!(packet.needs_you[0].summary, "spawns a subprocess");
+    let PublishAction::OpenPullRequest { title, body, .. } = &packet.on_approve[1] else {
+        panic!("a PR");
+    };
+    assert_eq!(title, "Retries drop the request timeout (rust port)");
+    assert!(body.contains("Ports #45 to rust."));
+    assert!(matches!(
+        run.outcome(),
+        Some(Ok(RunOutcome::Approved {
+            watch: Some(SubjectRef { number: 88, .. }),
+            ..
+        }))
+    ));
+}
+
+#[tokio::test]
+async fn a_port_dispute_goes_to_the_port_validator() {
+    use pipelines_protocol::roles::RulingOutcome;
+    let mut h = Harness::default();
+    h.job("intake/intake", artifact::INTAKE, &port_intake());
+    plan_accepted(&mut h, 1, &plan());
+    tests_written(&mut h, 1);
+    h.commit("build/implementer", "impl1");
+    let failing = || {
+        validation(
+            false,
+            vec![finding("p1", "the retry loses its jitter")],
+            &[],
+        )
+    };
+    clean_round(&mut h, 2);
+    h.job(
+        "round-2/port-validator",
+        artifact::PORT_VALIDATION,
+        &failing(),
+    );
+    fix(&mut h, 2, "fix2", vec![disputed("p1")]);
+    h.job(
+        "dispute-2-1/port-validator",
+        artifact::RULING,
+        &ruling("p1", RulingOutcome::Withdrawn),
+    );
+    clean_round(&mut h, 3);
+    h.job(
+        "round-3/port-validator",
+        artifact::PORT_VALIDATION,
+        &failing(),
+    );
+
+    let run = h.run(request(Pipeline::Port, 45, None)).await;
+
+    assert!(
+        run.sent()
+            .contains(&"dispute-2-1/port-validator".to_owned())
+    );
+    assert_eq!(run.packet(1).verdict, Verdict::Ready);
+}
+
+#[tokio::test]
+async fn a_port_without_a_target_or_a_source_fails_before_any_agent_runs() {
+    let mut request_without_target = request(Pipeline::Port, 45, None);
+    request_without_target.port_target = None;
+    let run = Harness::default().run(request_without_target).await;
+    assert_eq!(
+        run.outcome(),
+        Some(Err("a port run needs port_target".into()))
+    );
+    assert!(run.sent().is_empty());
+
+    let mut h = Harness::default();
+    h.job("intake/intake", artifact::INTAKE, &intake(BASE));
+    let run = h.run(request(Pipeline::Port, 45, None)).await;
+    assert_eq!(
+        run.outcome(),
+        Some(Err("intake resolved no port source".into()))
+    );
+    assert_eq!(run.sent(), ["intake/intake"]);
+}
+
+#[tokio::test]
+async fn role_outputs_larger_than_a_checkpoint_stay_out_of_the_checkpoints() {
+    let mut h = Harness::default();
+    built(&mut h);
+    let mut huge = finding("r1", "the retry drops the timeout");
+    huge.explanation = "x".repeat(2 * 1024 * 1024);
+    h.job("round-2/gates", artifact::GATES, &pass());
+    h.job(
+        "round-2/reviewer",
+        artifact::FINDINGS,
+        &lens(Lens::Reviewer, vec![huge]),
+    );
+    h.job(
+        "round-2/api-bar-raiser",
+        artifact::FINDINGS,
+        &lens(Lens::ApiBarRaiser, Vec::new()),
+    );
+    h.job(
+        "round-2/adversarial-tester",
+        artifact::FINDINGS,
+        &lens(Lens::AdversarialTester, Vec::new()),
+    );
+    h.job(
+        "round-2/verifier",
+        artifact::VERDICTS,
+        &verdicts(&[("r1", Tier::Red)]),
+    );
+
+    let run = h.run(request(Pipeline::Implement, 12, None)).await;
+
+    assert!(!run.result.is_failure(), "{:?}", run.result.error_message());
+    assert!(run.sent().contains(&"fix-2/fixer".to_owned()));
+}
+
+#[tokio::test]
+async fn review_own_carries_an_unanswered_thread_to_the_next_fix() {
+    let mut h = Harness::default();
+    h.job("intake/intake", artifact::INTAKE, &own_pr());
+    clean_round(&mut h, 1);
+    fix(&mut h, 1, "own2", vec![fixed("owner-0")]);
+    clean_round(&mut h, 2);
+    fix(
+        &mut h,
+        2,
+        "own3",
+        vec![fixed("thread-901"), fixed("ci-lint")],
+    );
+    clean_round(&mut h, 3);
+
+    let run = h.run(review_own()).await;
+
+    let RoleInput::Fixer { items, angle, .. } = run.input("fix-2/fixer") else {
+        panic!("fixer input");
+    };
+    let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, ["thread-901", "ci-lint"]);
+    assert_eq!(angle, None, "fewer open items is progress");
+    assert_eq!(run.packet(1).verdict, Verdict::Ready);
+}
+
+#[tokio::test]
+async fn a_dismissed_thread_dispute_still_posts_its_reply() {
+    use pipelines_protocol::inputs::ItemChoice;
+    let mut h = Harness::default();
+    h.job(
+        "intake/intake",
+        artifact::INTAKE,
+        &Intake {
+            failing_checks: Vec::new(),
+            ..own_pr()
+        },
+    );
+    clean_round(&mut h, 1);
+    fix(
+        &mut h,
+        1,
+        "own2",
+        vec![disputed("thread-901"), fixed("owner-0")],
+    );
+    clean_round(&mut h, 2);
+    h.owner_items(
+        1,
+        send_back(""),
+        vec![ItemChoice {
+            id: "thread-901".into(),
+            choice: "dismiss".into(),
+        }],
+    );
+
+    let run = h.run(review_own()).await;
+
+    let packet = run.packet(2);
+    assert!(packet.needs_you.is_empty());
+    assert!(packet.on_approve.contains(&PublishAction::ReplyToThread {
+        repo: REPO.into(),
+        number: 34,
+        comment_id: 901,
+        body: "thread-901 is out of scope".into()
+    }));
+}
