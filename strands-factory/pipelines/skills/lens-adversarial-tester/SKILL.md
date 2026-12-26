@@ -110,10 +110,9 @@ code.
 ## Earlier rounds
 
 `previous` holds the findings of earlier rounds and their status. Re-run each repro against the new
-`head`, and attack the fix itself. If the fix holds, add a `checked` line
-`<id>: fixed at <head>, repro now <result>`. If it is still open, report it again under its
-original `id`. A defect the fix introduced is a new finding. Never re-raise what was resolved or
-withdrawn.
+`head`, attack the fix itself, and record each in `previous_status`, with the repro's result now
+in `note`. If it is still open, report it again under its original `id`. A defect the fix
+introduced is a new finding. Never re-raise what was resolved or withdrawn.
 
 ## Report
 
@@ -127,15 +126,23 @@ withdrawn.
   - `reach`: `reachable` with that caller and input.
   - `pre_existing`: true when base fails the same way.
   - `suggestion`: the fix, or the killing test.
-- **A `bug` finding requires a `repro`.** `base` and `head` are `Probe`s with the same command
-  and inputs, and `repeats` gives the attempts and failures, plus any differing or unexecuted
-  conditions.
+- **A `bug` finding requires a `repro` of `kind: base_head`.** `base` and `head` are `Probe`s with
+  the same command and inputs, and `repeats` gives the attempts and failures, plus any differing
+  or unexecuted conditions.
+- **A `coverage` finding requires a `repro` of `kind: mutation`.** `mutation` is the deliberate
+  change, `caught_by` the probe that fails on it, and `missed_by` the existing tests passing on the
+  same mutant.
 - **Never invent a run, a result, a control or a measurement.**
 - **`checked`.** Every attack you ran, with the commit, the command and the count, and the suites
   you ran with their collected, passed and skipped counts.
 - **`held`.** Every attack that didn't break, one line each, including repros you dropped as
   unreachable, with the reason.
 - **`questions`.** Behavior whose intent you couldn't establish from the contract.
+- **`verdict`.** `changes_requested` when any finding of yours stands, else `approve`.
+- **`alternative`.** `null`.
+- **`previous_status`.** One entry per earlier finding: its `finding` id, its `status` (`fixed`,
+  `fixed_but_introduced` with the new defect reported as its own finding, `still_open`, or
+  `withdrawn`), and a `note` saying how you established it.
 
 If nothing breaks, say so: empty `findings`, with the attacks you tried in `checked` and `held`.
 Don't pad.

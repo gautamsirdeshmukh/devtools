@@ -124,7 +124,7 @@ describe("publishSummary", () => {
       body: "Fixes #1",
     });
     expect(
-      publishSummary({ kind: "post_review", repo: "o/r", number: 4, review: { event: "request_changes", body: "b", comments: [{ path: "a", line: 1, body: "c" }] } }).summary,
+      publishSummary({ kind: "post_review", repo: "o/r", number: 4, commit_id: "c".repeat(40), review: { event: "request_changes", body: "b", comments: [{ path: "a", line: 1, body: "c" }] } }).summary,
     ).toBe("Post a review requesting changes on o/r#4 with 1 inline comment");
     expect(publishSummary({ kind: "reply_to_thread", repo: "o/r", number: 4, comment_id: 9, body: "done" }).summary).toBe("Reply on a review thread of o/r#4");
     expect(publishSummary({ kind: "comment", repo: "o/r", number: 4, body: "hi" }).summary).toBe("Comment on o/r#4");

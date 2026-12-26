@@ -242,7 +242,7 @@ def test_implement_pushes_opens_a_pr_records_it_and_watches_it() -> None:
 
     assert result == {
         "outcome": {"status": "completed"},
-        "measured": {"commit": SHA, "exit_code": None, "model": None, "diff": None},
+        "measured": {"commit": SHA, "exit_code": None, "hop": None, "diff": None},
         "claim": None,
         "artifacts": [],
     }
@@ -332,6 +332,7 @@ def test_reviews_replies_comments_and_issues_post_once_with_their_marker() -> No
         "kind": "post_review",
         "repo": "acme/widgets",
         "number": 12,
+        "commit_id": SHA,
         "review": {
             "event": "request_changes",
             "body": "TL;DR",
@@ -382,6 +383,7 @@ def test_reviews_replies_comments_and_issues_post_once_with_their_marker() -> No
             "/repos/acme/widgets/pulls/12/reviews",
             {},
             {
+                "commit_id": SHA,
                 "body": f"TL;DR\n\n{marker(RUN, 3, 0)}",
                 "event": "REQUEST_CHANGES",
                 "comments": [{"path": "a.py", "line": 3, "side": "RIGHT", "body": "off by one"}],
@@ -429,9 +431,23 @@ def test_the_handler_always_completes_the_callback(monkeypatch: pytest.MonkeyPat
                     "status": "failed",
                     "reason": "publish failed: RuntimeError: table unavailable",
                 },
-                "measured": {"commit": None, "exit_code": None, "model": None, "diff": None},
+                "measured": {"commit": None, "exit_code": None, "hop": None, "diff": None},
                 "claim": None,
                 "artifacts": [],
             },
         }
     ]
+
+
+def test_a_review_without_the_drafted_commit_is_refused() -> None:
+    review = {
+        "kind": "post_review",
+        "repo": "acme/widgets",
+        "number": 12,
+        "commit_id": "head",
+        "review": {"event": "comment", "body": "TL;DR", "comments": []},
+    }
+    fake = FakeGitHub()
+    result = _run(_approved_store(sample_packet(on_approve=[review])), fake)
+    assert "commit_id must be a full commit SHA" in result["outcome"]["reason"]
+    assert not [m for m, *_ in fake.sent() if m == "POST"]

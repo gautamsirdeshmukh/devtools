@@ -129,6 +129,8 @@ pub(crate) struct Work {
     pub workspace: Workspace,
     /// The accepted plan, when the run has one.
     pub plan: Option<String>,
+    /// The implementer's report, once it has run.
+    implementation: Option<String>,
     /// Items the fixer answers once: review threads, CI failures, the owner's notes.
     pending: Vec<Item>,
     /// The measured items a stuck loop left open, for a send-back to resume from.
@@ -156,6 +158,7 @@ impl Work {
         Self {
             workspace,
             plan,
+            implementation: None,
             pending,
             carry: Vec::new(),
             withdrawn: BTreeSet::new(),
@@ -382,7 +385,10 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
     ) -> Result<(), BoxError> {
         let job = self.job(step, role, Executor::Desktop, input)?;
         let result = self.run_job(job.clone()).await?;
-        output(&job, &result)?;
+        let report = output(&job, &result)?;
+        if matches!(input, RoleInput::Implementer { .. }) {
+            work.implementation = Some(report);
+        }
         if let Some(commit) = result.measured.commit {
             work.workspace.head = commit;
         }
@@ -528,6 +534,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                 let input = RoleInput::PortValidator {
                     workspace: workspace.clone(),
                     port: port.clone(),
+                    implementation: work.implementation.clone(),
                 };
                 jobs.push(self.job(&step, "port-validator", Executor::Desktop, &input)?);
             }

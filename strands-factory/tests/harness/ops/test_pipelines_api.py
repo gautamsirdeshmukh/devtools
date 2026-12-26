@@ -102,6 +102,7 @@ START = {
     "pipeline": "port",
     "subject": {"repo": "Acme/Widgets", "number": 456, "pull_request": True},
     "notes": "to Rust",
+    "port_target": "rust",
     "request_id": "turn-1",
 }
 
@@ -230,6 +231,7 @@ def test_a_start_invokes_the_orchestrator_once_per_dedup_key(h: Harness) -> None
         "notes": "to Rust",
         "trigger": "slack:jarvis",
         "dedup_key": "slack:jarvis:turn-1",
+        "port_target": "rust",
     }
     again = h.call("POST", "runs", AGENT, {**START, "notes": "different notes"})
     assert again == (200, {"run_id": run_id, "created": False})
@@ -278,6 +280,16 @@ def test_lambda_already_running_the_execution_counts_as_started(h: Harness) -> N
             "positive",
         ),
         ({**START, "notes": "x" * 4001}, "at most"),
+        ({**START, "port_target": None}, "needs port_target"),
+        ({**START, "port_target": "cobol"}, "needs port_target"),
+        (
+            {
+                **START,
+                "pipeline": "review-own",
+                "port_target": "rust",
+            },
+            "only a port run",
+        ),
     ],
 )
 def test_invalid_starts_are_refused_before_anything_is_written(

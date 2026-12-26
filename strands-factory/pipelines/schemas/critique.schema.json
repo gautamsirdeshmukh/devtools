@@ -3,6 +3,14 @@
     "BugAssessment": {
       "description": "The planner's assessment of a reported bug.",
       "properties": {
+        "issue_comment": {
+          "default": null,
+          "description": "When the bug isn't legitimate: the comment to post on the issue, explaining what was\ntried and why it doesn't hold.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "legitimate": {
           "description": "Whether the bug is worth fixing: reproduced and reachable with realistic input.",
           "type": "boolean"
@@ -161,7 +169,7 @@
           "description": "The evidence. A blocking objection without evidence is treated as a suggestion."
         },
         "section": {
-          "description": "The plan section it concerns: contract, tests, change_map, reuse, risks, bug.",
+          "description": "The plan section it concerns: `contract`, `tests`, `change_map`, `reuse`, `risks` or `bug`.",
           "type": "string"
         }
       },

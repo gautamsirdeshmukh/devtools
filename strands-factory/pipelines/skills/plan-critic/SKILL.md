@@ -21,7 +21,10 @@ concrete, evidenced problem that the plan doesn't already handle. Precision over
 ## Contract
 
 - **Input:** the `plan-critic` variant of `RoleInput` (`role-input.schema.json`): `workspace`,
-  `subject`, `plan`, `focus`, `check_bug`. Artifact URIs in it are local file paths.
+  `subject`, `plan`, `focus`, `check_bug`, and `peer`. Artifact URIs in it are local file paths.
+- **`peer` set means the dialogue round.** You already gave an independent critique of this
+  plan; `peer` is the other critic's. Question it, and the planner, with `ask`, then write your
+  final critique. Concede an objection the evidence defeats, and keep one it doesn't.
 - **Output:** one JSON object, valid against `critique.schema.json`, written to the output path
   your prompt gives. Invalid JSON fails the job. Free text anywhere else is ignored.
 - You read, run and probe in a scratch copy. You don't edit the checkout, commit, push, comment or

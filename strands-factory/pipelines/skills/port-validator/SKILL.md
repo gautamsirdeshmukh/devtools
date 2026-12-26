@@ -33,16 +33,18 @@ pair), and the source and target packages' `docs/PORTING.md` and `docs/TESTING.m
 1. **Traceability.** List every source test, unit and integration, in `port.source_paths`. Map
    each one to its target test at `head`. A source test with no counterpart is a
    `missing-behavior` finding.
-2. **Run.** Run the target tests, lint, format check and type check, from the repo root. Quote
-   failures verbatim in the finding's `explanation`; don't summarize them. A matrix row is `pass`
-   only when that target test ran and passed.
+2. **Run.** Run the target tests, lint, format check and type check, from the repo root, and
+   record each in `runs` as a `Probe` with its verbatim output. Quote failures verbatim in the
+   finding's `explanation` too; don't summarize them. A matrix row is `pass` only when that target
+   test ran and passed.
 3. **Equivalence.** Where feasible (pure functions, serializable I/O), run the same inputs through
    both implementations and compare the outputs.
 4. **Sensitive surface.** List anything in the target that isn't in the source: credentials,
    network, subprocess, deserialization, new dependencies, environment variables.
 5. **Fidelity.** Look for behavior changes, dropped edge cases, and "improvements" the source
    didn't have. Translate, don't improve: an unrequested fix is a finding too. Read the
-   `Decision:` and `Language gap:` lines in the port commit's message, and judge each one.
+   `decisions` and `language_gaps` of the implementer's report (`implementation`, a local path to
+   JSON valid against `implementation.schema.json`), and judge each one.
 
 **Rust target.** The source tests are the TypeScript specs. Read `strands-rs/docs/TESTING.md`, and
 the target's `docs/PARITY.md` and `docs/DIVERGENCES.md`.
@@ -74,7 +76,8 @@ the target's `docs/PARITY.md` and `docs/DIVERGENCES.md`.
     output.
   - `reach`: the public target entry point that exposes it.
   - `pre_existing`: false unless it is already true on `base`.
-  - `repro`: the base and head probes, when you ran an equivalence or regression comparison.
+  - `repro`: `kind: base_head` with the base and head probes, when you ran an equivalence or
+    regression comparison.
   - `suggestion`: the faithful translation.
 - **`passed`.** True only when `findings` is empty, and every matrix row is `pass`, or `missing`
   with an accepted `PARITY.md` reason.

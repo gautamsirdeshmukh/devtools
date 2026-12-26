@@ -69,6 +69,14 @@
       "$ref": "#/$defs/Pipeline",
       "description": "The pipeline."
     },
+    "port_target": {
+      "default": null,
+      "description": "For a port: the language to port to. Required by [`Pipeline::Port`].",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "run_id": {
       "description": "The run id.",
       "type": "string"

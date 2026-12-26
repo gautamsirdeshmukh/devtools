@@ -182,6 +182,7 @@ class Api:
             trigger=caller.trigger,
             dedup_key=f"{caller.trigger}:{request_id}",
             now=model.now_iso(),
+            port_target=body.get("port_target"),
         )
         return (202 if created else 200), {"run_id": run_id, "created": created}
 

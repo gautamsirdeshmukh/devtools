@@ -32,14 +32,27 @@ class Runs:
         self._orchestrator = orchestrator
 
     def start(
-        self, *, pipeline: Any, subject: Any, notes: Any, trigger: str, dedup_key: str, now: str
+        self,
+        *,
+        pipeline: Any,
+        subject: Any,
+        notes: Any,
+        trigger: str,
+        dedup_key: str,
+        now: str,
+        port_target: Any = None,
     ) -> tuple[str, bool]:
         """Start the run for ``dedup_key`` once; returns its id and whether this call created it.
 
         Raises :class:`~strandly.ops.pipelines.model.InvalidRequest` for an invalid request.
         """
         start = model.start_run(
-            pipeline=pipeline, subject=subject, notes=notes, trigger=trigger, dedup_key=dedup_key
+            pipeline=pipeline,
+            subject=subject,
+            notes=notes,
+            trigger=trigger,
+            dedup_key=dedup_key,
+            port_target=port_target,
         )
         run_id = start["run_id"]
         payload = model.canonical_json(start)

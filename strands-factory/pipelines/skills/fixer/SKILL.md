@@ -17,9 +17,10 @@ rules on your dispute, on evidence, so a weak dispute comes back upheld and cost
 ## Contract
 
 - **Input:** the `fixer` variant of `RoleInput` (`role-input.schema.json`): `workspace`, `plan`
-  (when the run has one), `items`, and `angle`. Each `FixItem` has an `id`, a `source` (a lens,
-  `gates`, `review-thread`, `ci` or `owner`), a `description`, and a `detail` (a local file path
-  with the full finding, gate report, mutant or thread).
+  (when the run has one), `items`, and `angle`. Each `FixItem` has an `id`, a `source` (a lens role
+  such as `lens-reviewer`, `port-validator`, `verifier`, `gates`, `review-thread`, `ci` or
+  `owner`), a `description`, and a `detail` (a local file path with the full finding, gate
+  report, mutant or thread).
 - **Output:** one JSON object, valid against `fix.schema.json`, written to the output path your
   prompt gives. It holds exactly one `responses` entry per item, with `item` set to its `id`.
   Invalid JSON fails the job. Free text elsewhere is ignored.
@@ -46,10 +47,13 @@ rules on your dispute, on evidence, so a weak dispute comes back upheld and cost
    - **An equivalent mutant:** argue that no input distinguishes it. Cite the code that makes
      the mutated value unobservable, and include the probe in which you tried to distinguish it
      and failed.
-   - **A design call or question in a review thread** that the code can't settle: dispute it with
-     `contract` evidence quoting the thread, and an `argument` starting `Needs owner:`. Never guess
-     a design decision.
    - Don't dispute what you can fix cheaply and correctly.
+4. **Deferred.** Only for a design call or question in a review thread that neither the code nor
+   the contract settles. `question` states what the owner must decide and your recommendation.
+   Never guess a design decision, and never defer what you can settle from the code.
+5. **Reply.** For a `review-thread` item, set `reply` to what you'd post on the thread when the
+   owner approves: what changed and the test that covers it, or why not. One short paragraph in a
+   maintainer's voice. Leave it `null` for every other source.
 
 ## Rules for every fix
 
@@ -63,8 +67,10 @@ rules on your dispute, on evidence, so a weak dispute comes back upheld and cost
   follow the package's `docs/TESTING.md`, and are deterministic.
 - **A `ci` item** caused by an unrelated flake or infrastructure is disputed with the log line as
   `probe` evidence. A policy check (approval counts, labels) isn't yours to fix.
-- **When `angle` is set,** the run is stalled, so take that angle. Read the earlier attempts in
-  `detail`, and don't repeat what failed.
+- **When `angle` is set,** the run is stalled, so take that angle. `other-model-family` already
+  runs you on the other model family; `fresh-session` starts you without the stalled session and
+  gives the earlier rounds in `attempts`; either way, `stuck` names what the stalled rounds left
+  open. Don't repeat what failed.
 - **Before committing,** run the package's test, lint, format and type-check commands, and read
   your diff cold. Then make one commit with a Conventional Commits message whose body lists the
   item ids fixed.

@@ -17,9 +17,11 @@ kill the review: precision over recall.** A finding that doesn't hold is dropped
 
 ## Contract
 
-- **Input:** the `verifier` variant of `RoleInput` (`role-input.schema.json`): `workspace` and
-  `reports`. Each report is a local file path to JSON valid against `findings.schema.json`.
-  `workspace.base` and `workspace.head` are the pinned comparison.
+- **Input:** the `verifier` variant of `RoleInput` (`role-input.schema.json`): `workspace`,
+  `subject`, `plan` and `reports`. Each report is a local file path to JSON valid against
+  `findings.schema.json`. `workspace.base` and `workspace.head` are the pinned comparison.
+  `plan`, when set, is the contract a `scope` finding is held to; without one, the subject's
+  thread is.
 - **Output:** one JSON object, valid against `verdicts.schema.json`, written to the output path
   your prompt gives. It holds exactly one `verdicts` entry for every finding in every report,
   keyed by the finding's `id`, plus `issue_drafts`. Invalid JSON fails the job. Free text

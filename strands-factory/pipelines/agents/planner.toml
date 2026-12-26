@@ -21,3 +21,12 @@ effort = "xhigh"
 model = "example-fallback-model"
 account = "shared"
 effort = "xhigh"
+
+# The other model family, for a job sent back with the `other-model-family` angle.
+[alternate]
+harness = "codex"
+
+[[alternate.chain]]
+model = "example-other-family-model"
+account = "shared"
+effort = "xhigh"

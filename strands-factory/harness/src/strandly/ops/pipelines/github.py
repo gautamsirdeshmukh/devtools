@@ -80,7 +80,9 @@ def _pull_request(body: Any) -> None:
 
 
 def _review(body: Any) -> None:
-    _keys(body, {"body", "event", "comments"})
+    _keys(body, {"commit_id", "body", "event", "comments"})
+    if not re.fullmatch(_SHA, body["commit_id"]):
+        raise Refused("a review is pinned to a full commit sha")
     if body["event"] not in _REVIEW_EVENTS:
         raise Refused("unknown review event")
     comments = body["comments"]

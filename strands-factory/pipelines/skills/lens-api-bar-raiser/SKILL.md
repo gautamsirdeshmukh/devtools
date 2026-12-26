@@ -78,8 +78,8 @@ names the same code.
 ## Earlier rounds
 
 `previous` holds the findings of earlier rounds and their status. Re-check each one against the new
-`head`. If it is fixed, add a `checked` line `<id>: fixed at <head>`. If it is still open, report it
-again under its original `id`. Never re-raise what was resolved or withdrawn.
+`head` and record it in `previous_status`. If it is still open, report it again under its original
+`id`. Never re-raise what was resolved or withdrawn.
 
 ## Report
 
@@ -94,9 +94,14 @@ again under its original `id`. Never re-raise what was resolved or withdrawn.
     `input`.
   - `pre_existing`: true only for surface that already exists on `base`.
   - `suggestion`: the concrete shape you'd propose.
-- **`questions`.** Begin with your verdict: `Verdict: accept`, `accept-with-conditions`,
-  `redesign`, or `needs-api-meeting`, with one line of why. Then the alternative API: 3–6 lines of
-  code, and why it is or isn't better. Then the use-case and intent questions for the author.
+- **`verdict`.** `accept`, `accept_with_conditions`, `redesign`, or `needs_api_meeting` for a new
+  primitive or abstraction that would be hard to change later.
+- **`alternative`.** The alternative API: 3–6 lines of code, and why it is or isn't better.
+- **`questions`.** The use-case and intent questions for the author, starting with one line on why
+  you gave your verdict.
+- **`previous_status`.** One entry per earlier finding: its `finding` id, its `status` (`fixed`,
+  `fixed_but_introduced` with the new defect reported as its own finding, `still_open`, or
+  `withdrawn`), and a `note` saying how you established it.
 - **`checked`.** The surface map, and the score of each dimension (pass, weak or fail) with its
   evidence.
 - **`held`.** The dimensions and siblings you checked that came out consistent.

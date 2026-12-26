@@ -131,9 +131,10 @@ this.
 diff, re-run its repro, and attack the fix itself, because a fix that trades one bug for another is
 the common failure.
 
-- **Fixed and verified:** add a `checked` line `<id>: fixed at <head>, verified by <how>`.
-- **Still open:** report it again under its original `id`.
-- **Fixed, but the fix introduced a new defect:** make it a new finding.
+- **Fixed and verified:** `previous_status` `fixed`, with how you verified it in `note`.
+- **Still open:** `still_open`, and report it again under its original `id`.
+- **Fixed, but the fix introduced a new defect:** `fixed_but_introduced`, and make the defect a new
+  finding.
 - **Resolved or withdrawn:** never re-raise it.
 
 ## Report
@@ -149,8 +150,10 @@ the common failure.
   - `reach`: `reachable` with the public caller and input, or `unclear`.
   - `pre_existing`: true when the bug is already true on `base`.
   - `suggestion`: a fix for the cause.
-  - `repro`: when you ran one, a `base` and a `head` `Probe`, each with the same command and
-    inputs.
+  - `repro`: when you ran one, `kind: base_head` with a `base` and a `head` `Probe`, each with the
+    same command and inputs. For a test gap proved by a mutation, `kind: mutation`: the
+    `mutation`, the probe that catches it (`caught_by`), and the existing tests passing on it
+    (`missed_by`).
 - **Never invent a run, a result, a control or a measurement.** A source-only finding says what
   you read, in `explanation`.
 - **`held`.** A candidate you traced and found unreachable goes here, one line each:
@@ -159,6 +162,11 @@ the common failure.
   suite commands and counts. Then "nothing found" is auditable.
 - **`questions`.** Scope, design and intent questions with no `file:line` defect, phrased as
   questions ("would it be simpler to…?").
+- **`verdict`.** `changes_requested` when any finding of yours stands, else `approve`.
+- **`alternative`.** `null`.
+- **`previous_status`.** One entry per earlier finding: its `finding` id, its `status` (`fixed`,
+  `fixed_but_introduced` with the new defect reported as its own finding, `still_open`, or
+  `withdrawn`), and a `note` saying how you established it.
 
 A write-up that has to say *unreachable*, *pre-existing*, *for the record* or *nothing to do* is
 telling you it isn't a finding. A "looks good" or a wall of nits is a failed review.

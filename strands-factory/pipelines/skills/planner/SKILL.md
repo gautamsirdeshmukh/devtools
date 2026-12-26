@@ -70,9 +70,9 @@ For a bug report, `bug` is required. For a feature, it is `null`.
    `legitimate` is true only when the bug reproduced and is reachable with realistic input.
 5. **Legitimate:** the repro becomes the first planned test, for criterion 0.
    **Not reproduced, or not legitimate:** plan nothing to build. Leave `tests` and `change_map`
-   empty, let the contract summary state the finding, and end `bug.reasoning` with a line
-   `Draft comment:` followed by a short, neutral issue comment: what was tried, what happened,
-   and what would be needed. Both critics then check the bug independently.
+   empty, and let the contract summary state the finding. Set `bug.issue_comment` to a short,
+   neutral issue comment: what was tried, what happened, and what would be needed. Both critics
+   then check the bug independently.
 
 ## 4. Write the plan
 
@@ -142,12 +142,13 @@ the source and target packages' `docs/PORTING.md` and `docs/TESTING.md`.
   `docs/PARITY.md` and `docs/DIVERGENCES.md`.
 - **Source not ready.** If the source isn't merged, tested and documented, plan nothing. State it
   in the summary, and add a blocking open question.
-- **`change_map`.** One entry per target file. `behavior` starts with `from <source path>:`. For
-  a Rust port, also list the `PARITY.md` row of each ported spec, and `DIVERGENCES.md` when a
-  user-visible difference stays.
-- **`tests`.** One per source test, unit and integration. `name` is the target test, and `input`
-  starts with `source: <path> › <test title>`. This list is the traceability matrix the
-  independent validator checks. A source test that the target can't express gets an open
+- **`port_map`.** One entry per source file: its `source` path, the `target` path it lands in,
+  and `notes` with the construct mappings and language gaps that apply.
+- **`change_map`.** One entry per target file. For a Rust port, also list the `PARITY.md` row of
+  each ported spec, and `DIVERGENCES.md` when a user-visible difference stays.
+- **`tests`.** One per source test, unit and integration. `name` is the target test, and
+  `source_test` is `<path> › <test title>`. This list is the traceability matrix the independent
+  validator checks. A source test that the target can't express gets an open
   question giving the case, the reason and a proposed resolution. Never drop one silently.
 - **Language gaps.** Anything with no equivalent in the target (a stdlib function, a language
   feature, a library) goes in `risks`, with a proposed resolution. Never substitute silently.
@@ -163,7 +164,9 @@ When `revision` is set, read the previous plan and every critique, and write a c
 not a diff. Answer every blocking objection that carries evidence, either by changing the plan or,
 if the evidence is wrong, by `ask`-ing that critic with yours before you finalize. Keep what
 nobody objected to. When `revision.angle` is set, take that angle rather than repeating the last
-attempt.
+attempt: `other-model-family` already runs you on the other model family, `fresh-session` gives
+the stalled rounds in `attempts`, and `re-plan` means start over from `stuck`, the point the
+stalled rounds couldn't get past.
 
 ## Tools
 

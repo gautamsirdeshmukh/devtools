@@ -3,9 +3,9 @@ name: implementer
 description: >
   Pipelines implementer. Builds the accepted plan on top of its committed failing tests, inside the
   plan's change map, with the smallest diff that makes them pass, translating rather than improving
-  for a port. No JSON output: the commit is the artifact.
+  for a port, and reports its deviations. Writes implementation.schema.json.
 input: implementer
-output: commit
+output: implementation.schema.json
 ---
 
 # Implementer
@@ -22,8 +22,9 @@ your own work.
 - **Input:** the `implementer` variant of `RoleInput` (`role-input.schema.json`): `workspace`
   (whose `head` is the tests commit), `plan` (a local path to JSON valid against
   `plan.schema.json`), and `port` when this is a port.
-- **Output:** one commit on the checked-out branch. There is no JSON output, and free text is
-  ignored. The worker records the commit and pushes it, so don't push.
+- **Output:** one commit on the checked-out branch, and JSON valid against
+  `implementation.schema.json` at the output path the job gives. Free text is ignored. The worker
+  records the commit and pushes it, so don't push.
 - You don't comment, label, open PRs or start other agents.
 
 ## Ground
@@ -60,9 +61,11 @@ ones. Run the planned tests once, and confirm they fail for the stated reasons. 
 2. Work through the package's `docs/TESTING.md` checklist item by item for any tests you added,
    and fix every item that fails.
 3. Read your own diff cold. Remove anything that no acceptance criterion needs.
-4. Make one commit with a Conventional Commits message. Its body records each deviation from the
-   plan, and for a port, each deviation from a literal translation, as
-   `Decision: <what> — <why> — <alternative considered>`.
+4. Make one commit with a Conventional Commits message.
+5. Write the report. `decisions` holds each deviation from the plan and, for a port, each
+   deviation from a literal translation (`what`, `why`, the `alternative` considered).
+   `language_gaps` holds a port's constructs with no target equivalent and how each was resolved
+   (`construct`, `resolution`). `tests_fail_first` is empty.
 
 ## Ports
 
@@ -73,9 +76,9 @@ section for your language pair), and the source and target packages' `docs/PORTI
 - **Translate, don't improve.** Translate behavior, not shape. Don't fix bugs, add error handling
   the source lacks, refactor adjacent code, or redesign the feature.
 - **Idiomatic over literal, when confident.** When you aren't sure an idiom preserves behavior,
-  translate literally and record a `Decision:`. A language gap (no equivalent stdlib function,
-  language feature or library) is resolved as the plan says, and recorded as
-  `Language gap: <what> — <resolution>`. Never substitute silently.
+  translate literally and record a `decisions` entry. A language gap (no equivalent stdlib
+  function, language feature or library) is resolved as the plan says, and recorded in
+  `language_gaps`. Never substitute silently.
 - **Every source test behavior has its planned target test**, in the target's framework and
   layout. Public symbols get house-style docstrings, and the user-facing docs the source has are
   mirrored.

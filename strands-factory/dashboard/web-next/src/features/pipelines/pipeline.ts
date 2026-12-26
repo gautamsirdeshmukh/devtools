@@ -49,6 +49,7 @@ export const NEEDS_YOU_LABELS: Record<NeedsYouItem["kind"], string> = {
   open_question: "Open question",
   unverified_risk: "Unverified risk",
   stuck: "Stuck",
+  parity_gap: "Parity gap",
 };
 
 export const TIER_COLORS: Record<FindingTier, string> = { red: "red", yellow: "yellow", white: "gray" };

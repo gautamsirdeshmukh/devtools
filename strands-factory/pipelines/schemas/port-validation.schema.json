@@ -87,29 +87,67 @@
       "type": "object"
     },
     "FindingRepro": {
-      "description": "A base-versus-head reproduction.",
-      "properties": {
-        "base": {
-          "$ref": "#/$defs/Probe",
-          "description": "The probe on the base commit."
+      "description": "The reproduction behind a finding.",
+      "oneOf": [
+        {
+          "description": "The same probe on the base and the head commit.",
+          "properties": {
+            "base": {
+              "$ref": "#/$defs/Probe",
+              "description": "The probe on the base commit."
+            },
+            "head": {
+              "$ref": "#/$defs/Probe",
+              "description": "The probe on the head commit."
+            },
+            "kind": {
+              "const": "base_head",
+              "type": "string"
+            },
+            "repeats": {
+              "description": "Attempts and failures, for timing-sensitive results.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "base",
+            "head"
+          ],
+          "type": "object"
         },
-        "head": {
-          "$ref": "#/$defs/Probe",
-          "description": "The probe on the head commit."
-        },
-        "repeats": {
-          "description": "Attempts and failures, for timing-sensitive results.",
-          "type": [
-            "string",
-            "null"
-          ]
+        {
+          "description": "A coverage gap: a deliberate mutation that a probe catches and the existing tests miss.",
+          "properties": {
+            "caught_by": {
+              "$ref": "#/$defs/Probe",
+              "description": "The probe that fails on the mutant."
+            },
+            "kind": {
+              "const": "mutation",
+              "type": "string"
+            },
+            "missed_by": {
+              "$ref": "#/$defs/Probe",
+              "description": "The existing tests, passing on the same mutant."
+            },
+            "mutation": {
+              "description": "The mutation, as a diff or a one-line description of the changed code.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "mutation",
+            "caught_by",
+            "missed_by"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "base",
-        "head"
-      ],
-      "type": "object"
+      ]
     },
     "Probe": {
       "description": "A command that was run, and what it did.",
@@ -250,6 +288,14 @@
     "passed": {
       "description": "Pass, or findings.",
       "type": "boolean"
+    },
+    "runs": {
+      "default": [],
+      "description": "Every runner, lint and type-check command, verbatim.",
+      "items": {
+        "$ref": "#/$defs/Probe"
+      },
+      "type": "array"
     },
     "sensitive_surface": {
       "description": "Anything in the target the source doesn't have: credentials, network, subprocess, deps.",

@@ -536,7 +536,7 @@ function awaitingReview(): MockPipelineRun {
       review,
       diff_url: `https://github.com/${TOOLS}/pull/331/files`,
     },
-    on_approve: [{ kind: "post_review", repo: TOOLS, number: 331, review }],
+    on_approve: [{ kind: "post_review", repo: TOOLS, number: 331, commit_id: "9f2c4e1a7b3d5c8e0f6a2b4d6c8e0a2b4d6f8a1c", review }],
   };
   return {
     run: {

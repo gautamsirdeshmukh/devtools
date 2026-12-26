@@ -7,7 +7,8 @@ the executor completes the callback.
 
 - Desktop jobs go on an SQS queue that the cloud desktop worker long-polls, because the desktop
   takes no inbound traffic. A message the worker can't take after three receives lands in the DLQ.
-- Sandbox and harness jobs invoke their AgentCore runtimes directly.
+- Sandbox jobs (intake and the gates) invoke the sandbox AgentCore runtime directly, and publish
+  jobs invoke the publish executor in the edges.
 - The run table keeps one item per run event (``run_id``, ``seq``), kept past the stack.
 - The control table keeps runs, packets (each written by the orchestrator with the callback it
   waits on), watched pull requests and the trigger poller's state (``strandly.ops.pipelines.store``).
@@ -87,30 +88,26 @@ class PipelinesStack(Stack):
         naming: Naming,
         code_asset_dir: str,
         sandbox_runtime_arn: str,
-        harness_runtime_arn: str,
-        edges: PipelinesEdges | None = None,
+        edges: PipelinesEdges,
         **kwargs: object,
     ) -> None:
         """Create the orchestrator, the desktop job queue, the run and control tables, the
-        artifacts bucket and, with ``edges``, the edges.
+        artifacts bucket and the edges.
 
         Args:
             naming: Deployment naming.
             code_asset_dir: The directory holding the orchestrator's ``bootstrap`` binary.
-            sandbox_runtime_arn: The sandbox AgentCore runtime that runs checks.
-            harness_runtime_arn: The agent AgentCore runtime that runs harness glue roles.
+            sandbox_runtime_arn: The sandbox AgentCore runtime that runs intake and the gates.
             edges: The Pipelines API, delivery, publish and trigger settings.
 
         Raises:
             ValueError: If a required input is empty.
         """
         super().__init__(scope, construct_id, **kwargs)
-        for label, value in (
-            ("sandbox_runtime_arn", sandbox_runtime_arn),
-            ("harness_runtime_arn", harness_runtime_arn),
-        ):
-            if not value:
-                raise ValueError(f"PipelinesStack needs {label} (pass -c pipelines_{label}=…)")
+        if not sandbox_runtime_arn:
+            raise ValueError(
+                "PipelinesStack needs sandbox_runtime_arn (pass -c pipelines_sandbox_runtime_arn=…)"
+            )
 
         self.runs = dynamodb.Table(
             self,
@@ -185,7 +182,6 @@ class PipelinesStack(Stack):
                 "PIPELINES_RUN_TABLE": self.runs.table_name,
                 "PIPELINES_CONTROL_TABLE": self.control.table_name,
                 "PIPELINES_SANDBOX_RUNTIME_ARN": sandbox_runtime_arn,
-                "PIPELINES_HARNESS_RUNTIME_ARN": harness_runtime_arn,
             },
             log_retention=logs.RetentionDays.ONE_YEAR,
         )
@@ -206,12 +202,7 @@ class PipelinesStack(Stack):
             iam.PolicyStatement(
                 sid="InvokeExecutors",
                 actions=["bedrock-agentcore:InvokeAgentRuntime"],
-                resources=[
-                    sandbox_runtime_arn,
-                    f"{sandbox_runtime_arn}/*",
-                    harness_runtime_arn,
-                    f"{harness_runtime_arn}/*",
-                ],
+                resources=[sandbox_runtime_arn, f"{sandbox_runtime_arn}/*"],
             )
         )
         self.desktop_jobs.grant_send_messages(self.orchestrator)
@@ -242,20 +233,18 @@ class PipelinesStack(Stack):
                 )
             ],
         )
-        self.edges = (
-            Edges(
-                self,
-                "Edges",
-                naming=naming,
-                edges=edges,
-                orchestrator=self.orchestrator,
-                orchestrator_name=function_name,
-                control=self.control,
-                runs=self.runs,
-                artifacts=self.artifacts,
-            )
-            if edges is not None
-            else None
+        # The orchestrator reads the role outputs jobs store, and nothing else in the bucket.
+        self.artifacts.grant_read(self.orchestrator, "runs/*")
+        self.edges = Edges(
+            self,
+            "Edges",
+            naming=naming,
+            edges=edges,
+            orchestrator=self.orchestrator,
+            orchestrator_name=function_name,
+            control=self.control,
+            runs=self.runs,
+            artifacts=self.artifacts,
         )
 
         self.agent_token = secretsmanager.Secret(
@@ -292,11 +281,6 @@ class PipelinesStack(Stack):
                     sid="RunRecord",
                     actions=["dynamodb:PutItem"],
                     resources=[self.runs.table_arn],
-                ),
-                iam.PolicyStatement(
-                    sid="AskHarnessRoles",
-                    actions=["bedrock-agentcore:InvokeAgentRuntime"],
-                    resources=[harness_runtime_arn, f"{harness_runtime_arn}/*"],
                 ),
                 iam.PolicyStatement(
                     sid="AgentToken",

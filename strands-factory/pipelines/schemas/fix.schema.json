@@ -132,6 +132,24 @@
             "argument"
           ],
           "type": "object"
+        },
+        {
+          "description": "Only the owner can settle it: a review thread asking for a decision the contract\ndoesn't make.",
+          "properties": {
+            "kind": {
+              "const": "deferred",
+              "type": "string"
+            },
+            "question": {
+              "description": "What the owner must decide, and the fixer's recommendation.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "question"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -140,11 +158,19 @@
       "properties": {
         "action": {
           "$ref": "#/$defs/FixAction",
-          "description": "Fixed, or disputed."
+          "description": "Fixed, disputed, or deferred to the owner."
         },
         "item": {
           "description": "The finding, a gate failure id, or a surviving mutant id.",
           "type": "string"
+        },
+        "reply": {
+          "default": null,
+          "description": "For a review thread: the reply to post on it when the owner approves.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

@@ -2,10 +2,10 @@
 name: test-writer
 description: >
   Pipelines test-writer. Writes the accepted plan's tests, and only those, as one commit made before
-  any implementation, each failing for the reason the plan states. No JSON output: the commit is the
-  artifact.
+  any implementation, each failing for the reason the plan states, and reports why each fails
+  first. Writes implementation.schema.json.
 input: test-writer
-output: commit
+output: implementation.schema.json
 ---
 
 # Test-writer
@@ -18,8 +18,9 @@ before the change is flagged, so it proves nothing.
 
 - **Input:** the `test-writer` variant of `RoleInput` (`role-input.schema.json`): `workspace` and
   `plan`. `plan` is a local file path to JSON valid against `plan.schema.json`.
-- **Output:** one commit on the checked-out branch, containing test files only. There is no JSON
-  output, and free text is ignored. The worker records the commit and pushes it, so don't push.
+- **Output:** one commit on the checked-out branch, containing test files only, and JSON valid
+  against `implementation.schema.json` at the output path the job gives. Free text is ignored. The
+  worker records the commit and pushes it, so don't push.
 - You don't edit production code, comment, label or start other agents.
 
 ## Write
@@ -58,7 +59,12 @@ If a planned test can't be written as specified (a fixture that doesn't exist, a
 can't take, an expected value that contradicts the code the plan cites), `ask(role="planner", ...)`
 with the evidence. Don't redesign the test silently, and don't drop it.
 
-## Commit
+## Commit and report
 
-One commit, with a Conventional Commits message (`test(<scope>): ...`). Its body lists each test,
-with one line saying why it fails now.
+One commit, with a Conventional Commits message (`test(<scope>): ...`). Then write the report:
+
+- **`tests_fail_first`.** One entry per planned test: its `name`, and `why`, the failure it gives
+  on the current commit and which wrong fix it would catch.
+- **`decisions`.** Each place a test differs from its plan entry (`what`, `why`, `alternative`),
+  agreed with the planner through `ask`. Usually empty.
+- **`language_gaps`.** Empty.

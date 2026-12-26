@@ -189,8 +189,8 @@ def test_run_events_come_back_oldest_first_with_their_detail(ddb: Any) -> None:
             },
         )
         assert store.run_events(RUN) == [
-            {"seq": 0, "kind": "dispatched", "job": "plan/planner", "detail": {}},
-            {"seq": 1, "kind": "completed", "job": None, "detail": {"ok": True}},
+            {"seq": 0, "at": None, "kind": "dispatched", "job": "plan/planner", "detail": {}},
+            {"seq": 1, "at": None, "kind": "completed", "job": None, "detail": {"ok": True}},
         ]
 
 

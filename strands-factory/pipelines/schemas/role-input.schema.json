@@ -1,5 +1,84 @@
 {
   "$defs": {
+    "Angle": {
+      "description": "How a stalled loop changes approach.",
+      "oneOf": [
+        {
+          "description": "Run this round on the other model family than the stalled rounds. The executor switches\nto the role's alternate definition.",
+          "properties": {
+            "kind": {
+              "const": "other-model-family",
+              "type": "string"
+            },
+            "stuck": {
+              "description": "What the stalled rounds left open.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "stuck"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Start a fresh session instead of resuming the stalled one.",
+          "properties": {
+            "attempts": {
+              "description": "One line per stalled round.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "fresh-session",
+              "type": "string"
+            },
+            "stuck": {
+              "description": "What the stalled rounds left open.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "attempts",
+            "stuck"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Start over from a new plan that addresses the stuck point.",
+          "properties": {
+            "kind": {
+              "const": "replan",
+              "type": "string"
+            },
+            "stuck": {
+              "description": "What the stalled rounds left open.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "stuck"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CriticFocus": {
+      "description": "Which plan critique a critic gives.",
+      "oneOf": [
+        {
+          "const": "correctness",
+          "description": "Does the plan solve the contract, and is it the right design.",
+          "type": "string"
+        },
+        {
+          "const": "buildability",
+          "description": "Can the plan be built as written.",
+          "type": "string"
+        }
+      ]
+    },
     "FixItem": {
       "description": "One item for the fixer.",
       "properties": {
@@ -130,6 +209,51 @@
         }
       ]
     },
+    "PacketRef": {
+      "description": "A packet of a run, by its position.",
+      "properties": {
+        "run_id": {
+          "description": "The run.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "The packet's position among the run's packets.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run_id",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "Pipeline": {
+      "description": "The pipelines.",
+      "oneOf": [
+        {
+          "const": "implement",
+          "description": "Issue to merge-ready PR.",
+          "type": "string"
+        },
+        {
+          "const": "port",
+          "description": "Feature to another language, as a merge-ready PR.",
+          "type": "string"
+        },
+        {
+          "const": "review-own",
+          "description": "The owner's PR to merge-ready.",
+          "type": "string"
+        },
+        {
+          "const": "review-others",
+          "description": "A drafted review of someone else's PR.",
+          "type": "string"
+        }
+      ]
+    },
     "PortInput": {
       "description": "What a port works from.",
       "properties": {
@@ -160,11 +284,15 @@
       "description": "A plan revision request.",
       "properties": {
         "angle": {
-          "description": "The angle this revision takes, when the planning loop is stalled.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Angle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The angle this revision takes, when the planning loop is stalled."
         },
         "critiques": {
           "description": "The critiques it must answer.",
@@ -244,8 +372,38 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "The input of each role, tagged by role.",
+  "description": "The input of each role, tagged by role.\n\nEvery role that produces structured output writes it as [`RoleInput::output`] names it, and\nvalidates against the schema [`RoleInput::schema`] names.",
   "oneOf": [
+    {
+      "description": "Measure the subject before any agent runs. Output: [`Intake`](crate::roles::Intake).",
+      "properties": {
+        "pipeline": {
+          "$ref": "#/$defs/Pipeline",
+          "description": "The pipeline the run belongs to."
+        },
+        "port_target": {
+          "description": "For a port: the language to port to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "const": "intake",
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "#/$defs/SubjectRef",
+          "description": "The issue or PR."
+        }
+      },
+      "required": [
+        "role",
+        "pipeline",
+        "subject"
+      ],
+      "type": "object"
+    },
     {
       "description": "Write or revise a plan. Output: [`Plan`](crate::roles::Plan).",
       "properties": {
@@ -302,8 +460,16 @@
           "type": "boolean"
         },
         "focus": {
-          "description": "Which critique: `correctness` or `buildability`.",
-          "type": "string"
+          "$ref": "#/$defs/CriticFocus",
+          "description": "Which critique."
+        },
+        "peer": {
+          "default": null,
+          "description": "For the dialogue after both critics formed their verdicts: the other critic's\nindependent critique, which this critic questions before its final verdict.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "plan": {
           "description": "The plan to critique.",
@@ -333,7 +499,7 @@
       "type": "object"
     },
     {
-      "description": "Write the plan's tests only, committed before any implementation. Output: none beyond the\ncommit.",
+      "description": "Write the plan's tests only, committed before any implementation. Output:\n[`ImplementationReport`](crate::roles::ImplementationReport), beside the commit.",
       "properties": {
         "plan": {
           "description": "The accepted plan.",
@@ -356,7 +522,7 @@
       "type": "object"
     },
     {
-      "description": "Implement the accepted plan on top of its tests. Output: none beyond the commit.",
+      "description": "Implement the accepted plan on top of its tests. Output:\n[`ImplementationReport`](crate::roles::ImplementationReport), beside the commit.",
       "properties": {
         "plan": {
           "description": "The accepted plan.",
@@ -393,11 +559,15 @@
       "description": "Answer review findings, gate failures and surviving mutants. Output:\n[`FixReport`](crate::roles::FixReport).",
       "properties": {
         "angle": {
-          "description": "The angle this round takes, when the run is stalled.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Angle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The angle this round takes, when the run is stalled."
         },
         "items": {
           "description": "The items to answer.",
@@ -475,6 +645,13 @@
     {
       "description": "Verify and tier every lens's findings. Output:\n[`Verification`](crate::roles::Verification).",
       "properties": {
+        "plan": {
+          "description": "The accepted plan, when the run has one: the contract scope findings are held to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reports": {
           "description": "Every lens report of this round.",
           "items": {
@@ -486,6 +663,10 @@
           "const": "verifier",
           "type": "string"
         },
+        "subject": {
+          "$ref": "#/$defs/SubjectRef",
+          "description": "The PR or issue the change claims to address, for checking scope findings."
+        },
         "workspace": {
           "$ref": "#/$defs/Workspace",
           "description": "The code."
@@ -494,6 +675,7 @@
       "required": [
         "role",
         "workspace",
+        "subject",
         "reports"
       ],
       "type": "object"
@@ -529,6 +711,14 @@
     {
       "description": "Validate a port. Output: [`PortValidation`](crate::roles::PortValidation).",
       "properties": {
+        "implementation": {
+          "default": null,
+          "description": "The implementer's report: its deviations and language gaps, which the validator\njudges.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "port": {
           "$ref": "#/$defs/PortInput",
           "description": "The source files and port guidance."
@@ -622,6 +812,24 @@
         "role",
         "workspace",
         "gates"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Publish an approved packet's actions, as the owner. Output: none beyond the result.",
+      "properties": {
+        "packet": {
+          "$ref": "#/$defs/PacketRef",
+          "description": "The approved packet."
+        },
+        "role": {
+          "const": "publish",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "packet"
       ],
       "type": "object"
     }

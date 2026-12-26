@@ -26,6 +26,14 @@
     "BugAssessment": {
       "description": "The planner's assessment of a reported bug.",
       "properties": {
+        "issue_comment": {
+          "default": null,
+          "description": "When the bug isn't legitimate: the comment to post on the issue, explaining what was\ntried and why it doesn't hold.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "legitimate": {
           "description": "Whether the bug is worth fixing: reproduced and reachable with realistic input.",
           "type": "boolean"
@@ -184,6 +192,14 @@
         "name": {
           "description": "The test's name as it will appear in the suite.",
           "type": "string"
+        },
+        "source_test": {
+          "default": null,
+          "description": "For a port: the source test this test reproduces.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -192,6 +208,29 @@
         "kind",
         "input",
         "expected"
+      ],
+      "type": "object"
+    },
+    "PortMapping": {
+      "description": "Where one source file of a port lands.",
+      "properties": {
+        "notes": {
+          "description": "The construct mappings and language gaps that apply to it.",
+          "type": "string"
+        },
+        "source": {
+          "description": "The source path.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The target path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "target",
+        "notes"
       ],
       "type": "object"
     },
@@ -391,6 +430,14 @@
       "description": "Languages the feature also exists in that this change deliberately leaves untouched.",
       "items": {
         "type": "string"
+      },
+      "type": "array"
+    },
+    "port_map": {
+      "default": [],
+      "description": "For a port: where each source file lands in the target. Empty for other changes.",
+      "items": {
+        "$ref": "#/$defs/PortMapping"
       },
       "type": "array"
     },

@@ -282,6 +282,16 @@ async fn a_port_plans_for_its_target_validates_alongside_the_lenses_and_flags_ne
         panic!("implementer input");
     };
     assert_eq!(port, port_intake().port);
+    let RoleInput::PortValidator { implementation, .. } = run.input("round-2/port-validator")
+    else {
+        panic!("validator input");
+    };
+    assert!(
+        implementation
+            .expect("the implementer's report")
+            .starts_with("mem://build/implementer/"),
+        "the validator judges the implementer's deviations"
+    );
     let RoleInput::Fixer { items, .. } = run.input("fix-2/fixer") else {
         panic!("fixer input");
     };

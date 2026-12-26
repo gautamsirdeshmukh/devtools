@@ -13,12 +13,22 @@ from aws_cdk.assertions import Match, Template
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra"))
 from stacks.common import Naming  # noqa: E402
+from stacks.pipelines_edges import PipelinesEdges  # noqa: E402
 from stacks.pipelines_stack import CALLBACK_ACTIONS, PipelinesStack  # noqa: E402
 
 _ENV = cdk.Environment(account="111111111111", region="us-east-1")
 _NAMING = Naming(name="example-agent", env="dev")
 SANDBOX = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/example_agent_dev_sandbox-AbCd"
-HARNESS = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/example_agent_dev_agent-EfGh"
+EDGES = PipelinesEdges(
+    repos=("acme/widgets",),
+    publish_repos=("acme/widgets",),
+    owner_github="Owner1",
+    owner_slack_user="U0OWNER1",
+    relay_function_arn="arn:aws:lambda:us-west-2:111111111111:function:relay",
+    agent_principals=("arn:aws:iam::111111111111:role/agent",),
+    relay_principals=("arn:aws:iam::111111111111:role/relay",),
+    owner_principals=("arn:aws:iam::111111111111:role/owner",),
+)
 
 
 def _stack(tmp_path: Path, **kwargs: Any) -> PipelinesStack:
@@ -27,7 +37,7 @@ def _stack(tmp_path: Path, **kwargs: Any) -> PipelinesStack:
         "naming": _NAMING,
         "code_asset_dir": str(tmp_path),
         "sandbox_runtime_arn": SANDBOX,
-        "harness_runtime_arn": HARNESS,
+        "edges": EDGES,
         "env": _ENV,
         **kwargs,
     }
@@ -40,8 +50,12 @@ def template(tmp_path: Path) -> Template:
 
 
 def _orchestrator_statements(t: Template) -> dict[str, dict[str, Any]]:
+    """The statements of the orchestrator's own role, not the edge functions'."""
     out: dict[str, dict[str, Any]] = {}
     for res in t.find_resources("AWS::IAM::Policy").values():
+        roles = [r.get("Ref", "") for r in res["Properties"].get("Roles", [])]
+        if not any(r.startswith("OrchestratorServiceRole") for r in roles):
+            continue
         for st in res["Properties"]["PolicyDocument"]["Statement"]:
             actions = st["Action"] if isinstance(st["Action"], list) else [st["Action"]]
             out[st.get("Sid") or ",".join(sorted(actions))] = st
@@ -63,15 +77,16 @@ def test_orchestrator_is_a_durable_arm_function_with_its_executor_environment(
                 "Variables": {
                     "PIPELINES_DESKTOP_QUEUE_URL": Match.any_value(),
                     "PIPELINES_RUN_TABLE": Match.any_value(),
+                    "PIPELINES_CONTROL_TABLE": Match.any_value(),
                     "PIPELINES_SANDBOX_RUNTIME_ARN": SANDBOX,
-                    "PIPELINES_HARNESS_RUNTIME_ARN": HARNESS,
+                    "PIPELINES_PUBLISH_FUNCTION": Match.any_value(),
                 }
             },
         },
     )
 
 
-def test_orchestrator_may_checkpoint_itself_and_invoke_only_its_two_runtimes(
+def test_orchestrator_may_checkpoint_itself_and_invoke_only_the_sandbox_runtime(
     template: Template,
 ) -> None:
     statements = _orchestrator_statements(template)
@@ -80,12 +95,24 @@ def test_orchestrator_may_checkpoint_itself_and_invoke_only_its_two_runtimes(
         "lambda:GetDurableExecutionState",
     ]
     assert statements["InvokeExecutors"]["Action"] == "bedrock-agentcore:InvokeAgentRuntime"
-    assert statements["InvokeExecutors"]["Resource"] == [
-        SANDBOX,
-        f"{SANDBOX}/*",
-        HARNESS,
-        f"{HARNESS}/*",
+    assert statements["InvokeExecutors"]["Resource"] == [SANDBOX, f"{SANDBOX}/*"]
+
+
+def test_orchestrator_reads_only_run_artifacts(template: Template) -> None:
+    reads = [
+        st
+        for st in _orchestrator_statements(template).values()
+        if "s3:GetObject*" in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])
     ]
+    resources = [
+        r
+        for st in reads
+        for r in (st["Resource"] if isinstance(st["Resource"], list) else [st["Resource"]])
+    ]
+    object_paths = [
+        r["Fn::Join"][1][-1] for r in resources if isinstance(r, dict) and "Fn::Join" in r
+    ]
+    assert object_paths == ["/runs/*"], resources
 
 
 def _dynamo_actions_by_table(t: Template) -> dict[str, set[str]]:
@@ -257,7 +284,6 @@ def test_worker_policy_grants_exactly_what_the_worker_uses(template: Template) -
         "DesktopJobs",
         "Artifacts",
         "RunRecord",
-        "AskHarnessRoles",
         "AgentToken",
     }
     orchestrator = _ref(
@@ -285,8 +311,6 @@ def test_worker_policy_grants_exactly_what_the_worker_uses(template: Template) -
     table = _ref(template, "AWS::DynamoDB::Table", {"TableName": "example-agent-dev-pipeline-runs"})
     assert statements["RunRecord"]["Action"] == "dynamodb:PutItem"
     assert statements["RunRecord"]["Resource"] == {"Fn::GetAtt": [table, "Arn"]}
-    assert statements["AskHarnessRoles"]["Action"] == "bedrock-agentcore:InvokeAgentRuntime"
-    assert statements["AskHarnessRoles"]["Resource"] == [HARNESS, f"{HARNESS}/*"]
     secret = _ref(
         template,
         "AWS::SecretsManager::Secret",
@@ -302,7 +326,6 @@ def test_worker_policy_and_its_resources_are_outputs(template: Template) -> None
         assert name in outputs
 
 
-@pytest.mark.parametrize("missing", ["sandbox_runtime_arn", "harness_runtime_arn"])
-def test_required_runtime_arns(tmp_path: Path, missing: str) -> None:
-    with pytest.raises(ValueError, match=missing):
-        _stack(tmp_path, **{missing: ""})
+def test_the_sandbox_runtime_is_required(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="sandbox_runtime_arn"):
+        _stack(tmp_path, sandbox_runtime_arn="")

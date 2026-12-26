@@ -41,7 +41,7 @@
       "type": "array"
     },
     "event": {
-      "description": "approve, request_changes, or comment.",
+      "description": "`approve`, `request_changes` or `comment`.",
       "type": "string"
     }
   },

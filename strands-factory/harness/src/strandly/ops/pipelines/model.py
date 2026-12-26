@@ -17,6 +17,8 @@ PIPELINES = ("implement", "port", "review-own", "review-others")
 #: Pipelines whose subject must be a pull request, and the one whose subject must be an issue.
 PR_PIPELINES = frozenset({"review-own", "review-others"})
 ISSUE_PIPELINES = frozenset({"implement"})
+#: The languages a port run may target.
+PORT_TARGETS = ("python", "typescript", "rust")
 #: Pipelines that publish to a pull request and then watch it.
 WATCHING_PIPELINES = frozenset({"implement", "port", "review-own"})
 
@@ -94,7 +96,13 @@ def notes_text(value: Any, *, required: bool) -> str | None:
 
 
 def start_run(
-    *, pipeline: Any, subject: Any, notes: Any, trigger: str, dedup_key: str
+    *,
+    pipeline: Any,
+    subject: Any,
+    notes: Any,
+    trigger: str,
+    dedup_key: str,
+    port_target: Any = None,
 ) -> dict[str, Any]:
     """A validated ``inputs::StartRun``. Raises :class:`InvalidRequest`."""
     if pipeline not in PIPELINES:
@@ -108,6 +116,10 @@ def start_run(
         raise InvalidRequest(f"{pipeline} runs on a pull request")
     if pipeline in ISSUE_PIPELINES and pull_request:
         raise InvalidRequest(f"{pipeline} runs on an issue")
+    if pipeline == "port" and port_target not in PORT_TARGETS:
+        raise InvalidRequest(f"a port run needs port_target, one of {', '.join(PORT_TARGETS)}")
+    if pipeline != "port" and port_target is not None:
+        raise InvalidRequest("only a port run takes port_target")
     return {
         "run_id": run_id_for(dedup_key),
         "pipeline": pipeline,
@@ -119,6 +131,7 @@ def start_run(
         "notes": notes_text(notes, required=False),
         "trigger": trigger,
         "dedup_key": dedup_key,
+        "port_target": port_target,
     }
 
 

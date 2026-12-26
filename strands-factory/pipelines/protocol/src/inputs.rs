@@ -143,6 +143,10 @@ pub enum RoleInput {
         workspace: Workspace,
         /// The source files and port guidance.
         port: PortInput,
+        /// The implementer's report: its deviations and language gaps, which the validator
+        /// judges.
+        #[serde(default)]
+        implementation: Option<ArtifactUri>,
     },
     /// Draft a review of someone else's PR from the verified findings. Output:
     /// [`ReviewDraft`](crate::roles::ReviewDraft).

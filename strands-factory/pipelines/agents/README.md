@@ -1,10 +1,12 @@
 # Agent definitions
 
-An agent definition says what runs a pipelines role: which CLI or harness, which models in which
-order, which skill, which tools, and how long it may take. The orchestrator copies the limits into
-each job, and the executor that picks the job up reads the rest. The files here are placeholder
-examples. A deployment keeps its real definitions, with real model ids, in its own private
-directory, and checks them with `python ../scripts/check_skills.py --agents <dir>`.
+An agent definition says what runs a pipelines role on the desktop worker: which CLI, which models
+in which order, which skill, which tools, and how long it may take. The orchestrator sets an outer
+bound on every agent job, and the worker holds each job to the shorter of that bound and its
+definition's limits. The files here are placeholder examples. A deployment keeps its real
+definitions, with real model ids, in its own private directory, and checks them with
+`python ../scripts/check_skills.py --agents <dir>`, which also requires a definition for every
+role.
 
 ## Format
 
@@ -13,20 +15,29 @@ One TOML file per role.
 | Key | Type | Meaning |
 |---|---|---|
 | `role` | string | The role (table below). |
-| `harness` | `claude` \| `codex` \| `strands` | The CLI agent on the desktop worker, or a Strands harness agent in the agent runtime. |
-| `chain` | array of tables | Model hops, tried in order: `model` (the id the harness takes), `account` (`shared` for the harness's default credentials, `byoa` for the owner's own model account through the harness's profile option), `effort` (`low` \| `medium` \| `high` \| `xhigh` \| `max`). |
-| `skill` | string | The directory under `../skills/`. |
+| `harness` | `claude` \| `codex` | The CLI agent the worker runs. |
+| `chain` | array of tables | Model hops, tried in order: `model` (the id the harness takes), `account` (`shared` for the harness's default credentials, `byoa` for the owner's own model account through the harness's profile option), `effort` (claude: `low` \| `medium` \| `high` \| `xhigh` \| `max`; codex: `minimal` \| `low` \| `medium` \| `high` \| `xhigh`). |
+| `alternate` | table, optional | The other model family: a `harness` other than this one, and its own `chain`. |
+| `skill` | string | The directory under `../skills/`, as in the table below. |
 | `tools` | array | Capabilities the executor grants (below). |
 | `timeout_secs` | integer | The job fails as timed out after this long. |
 | `heartbeat_secs` | integer | The job fails as lost after this long without a heartbeat. Must be less than `timeout_secs`. |
 
 **How the chain is used.** A 403 or 404 moves to the next hop at once. A 429 retries 3 times with
 backoff and then moves on, with at most 10 minutes of throttle waiting per job across the whole
-chain. The executor reports the hop that ran in `measured.model`.
+chain. The worker reports the hop that ran in `measured.hop`.
 
-**The arbiter** has no `harness` and no `chain`. The role that raised the disputed item rules on
-it, so the executor runs the arbiter skill on that role's definition, and resumes that role's
-session when it can.
+**When a role is stuck**, the orchestrator sends it back with an `angle`:
+
+- `other-model-family` runs the job on the definition's `alternate`. A role without one runs on its
+  own chain, so give an alternate to every role that can be sent back this way: the planner and the
+  fixer.
+- `fresh-session` starts the role's next session from nothing instead of resuming it.
+- `replan` goes to the planner, with what got stuck.
+
+**The arbiter** has no definition. The role that raised the disputed item rules on it, so the
+worker runs the arbiter skill on that role's definition, and resumes that role's session when it
+can. The worker refuses an `arbiter.toml`, and so does the check.
 
 **Tools:**
 
@@ -51,8 +62,9 @@ The executor's prompt gives the agent:
 - the output path, the path of the schema the output must match, and the skills directory;
 - a checkout of `workspace.repo` at `workspace.head`, as the working directory.
 
-The executor validates the output file against the schema before it completes the job. A role
-whose skill declares `output: commit` writes no JSON: the commit is its output.
+The executor validates the output file against the schema before it completes the job. The roles
+that write code, the test-writer and the implementer, also end on a commit, and their output is the
+report of what they decided along the way.
 
 ## Roles
 
@@ -68,12 +80,13 @@ whose skill declares `output: commit` writes no JSON: the commit is its output.
 | `lens-api-bar-raiser` | `lens-api-bar-raiser` | `lens`, `lens: api-bar-raiser` | 2700 | 300 |
 | `lens-adversarial-tester` | `lens-adversarial-tester` | `lens`, `lens: adversarial-tester` | 5400 | 300 |
 | `verifier` | `verifier` | `verifier` | 3600 | 300 |
-| `arbiter` | `arbiter` | `arbiter` | 1800 | 300 |
 | `port-validator` | `port-validator` | `port-validator` | 5400 | 300 |
 | `review-drafter` | `review-drafter` | `review-drafter` | 1200 | 300 |
 
-The port validator must not share a model with the implementer, because its independence is the
-point. The check enforces this.
+The roles are what the orchestrator puts in `Job.role`, the file names here and in a deployment's
+directory, and what the worker looks up. The check derives them from the skills: a skill's name, or
+`<name>-<focus>` for each focus it declares. The port validator must not share a model with the
+implementer, because its independence is the point. The check enforces this too.
 
 **Why these limits.** A timeout bounds a job that is stuck, not one that is slow. Each includes the
 10 minutes of throttle waiting the chain allows. Measured runs, at maximum effort on a one-line
@@ -93,8 +106,8 @@ The other limits scale from these by what each role runs:
 - **The adversarial tester and the port validator** run repeated base-versus-head experiments, or
   the target's whole CI command list, so they get 90 minutes.
 - **The API bar raiser** mostly reads, so it gets 45 minutes.
-- **The arbiter** settles one item, so it gets 30 minutes. **The review drafter** writes from
-  verified findings, so it gets 20 minutes.
+- **The review drafter** writes from verified findings, so it gets 20 minutes.
+- **An arbiter job** runs on the raising role's limits.
 
 The executor's wrapper, not the agent, sends heartbeats while the agent process is alive, about
 once a minute. Five minutes of silence therefore means the worker or its host is gone, not that the

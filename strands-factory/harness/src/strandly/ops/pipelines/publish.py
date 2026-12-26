@@ -120,8 +120,11 @@ class Publisher:
         if kind == "open_pull_request":
             return self._open_pr(action, mark)
         if kind == "post_review":
+            commit_id = _str(action, "commit_id")
+            if not _SHA_RE.match(commit_id):
+                raise ActionFailed("commit_id must be a full commit SHA")
             return self._review(
-                _repo(action), _number(action, "number"), action.get("review"), mark
+                _repo(action), _number(action, "number"), commit_id, action.get("review"), mark
             )
         if kind == "reply_to_thread":
             return self._reply(action, mark)
@@ -191,7 +194,9 @@ class Publisher:
         )
         return {"repo": repo, "number": pr["number"], "url": pr.get("html_url")}
 
-    def _review(self, repo: str, number: int, review: Any, mark: str) -> dict[str, Any]:
+    def _review(
+        self, repo: str, number: int, commit_id: str, review: Any, mark: str
+    ) -> dict[str, Any]:
         if not isinstance(review, dict) or review.get("event") not in _REVIEW_EVENTS:
             raise ActionFailed(
                 "review must be a drafted review with event approve, request_changes or comment"
@@ -205,6 +210,7 @@ class Publisher:
             "POST",
             path,
             body={
+                "commit_id": commit_id,
                 "body": _marked(_str(review, "body"), mark),
                 "event": _REVIEW_EVENTS[review["event"]],
                 "comments": [
@@ -305,7 +311,7 @@ def execute(
         store.watch(repo, number, run_id=run_id, pipeline=packet["pipeline"], since=now)
     return {
         "outcome": {"status": "completed"},
-        "measured": {"commit": commit, "exit_code": None, "model": None, "diff": None},
+        "measured": {"commit": commit, "exit_code": None, "hop": None, "diff": None},
         "claim": None,
         "artifacts": [],
     }
@@ -314,7 +320,7 @@ def execute(
 def _failed(reason: str) -> dict[str, Any]:
     return {
         "outcome": {"status": "failed", "reason": reason},
-        "measured": {"commit": None, "exit_code": None, "model": None, "diff": None},
+        "measured": {"commit": None, "exit_code": None, "hop": None, "diff": None},
         "claim": None,
         "artifacts": [],
     }

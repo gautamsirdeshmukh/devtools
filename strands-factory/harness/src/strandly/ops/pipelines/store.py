@@ -157,6 +157,7 @@ class Store:
             events.append(
                 {
                     "seq": item.get("seq"),
+                    "at": item.get("at"),
                     "kind": item.get("kind"),
                     "job": item.get("job"),
                     "detail": detail,

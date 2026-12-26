@@ -505,7 +505,7 @@ export interface RunDetail {
 
 export interface NeedsYouItem {
   id: string;
-  kind: "dispute" | "open_question" | "unverified_risk" | "stuck";
+  kind: "dispute" | "open_question" | "unverified_risk" | "stuck" | "parity_gap";
   summary: string;
   /** Both sides of it. */
   detail: string;
@@ -518,8 +518,7 @@ export interface PacketFinding {
   id: string;
   tier: FindingTier;
   title: string;
-  /** open | fixed | withdrawn | disputed */
-  status: string;
+  status: "open" | "fixed" | "withdrawn" | "disputed";
 }
 
 interface IssueDraft {
@@ -539,7 +538,7 @@ interface ReviewDraft {
 export type PublishAction =
   | { kind: "push_branch"; repo: string; branch: string; commit: string }
   | { kind: "open_pull_request"; repo: string; head: string; base: string; title: string; body: string }
-  | { kind: "post_review"; repo: string; number: number; review: ReviewDraft }
+  | { kind: "post_review"; repo: string; number: number; commit_id: string; review: ReviewDraft }
   | { kind: "reply_to_thread"; repo: string; number: number; comment_id: number; body: string }
   | { kind: "comment"; repo: string; number: number; body: string }
   | { kind: "file_issue"; issue: IssueDraft };

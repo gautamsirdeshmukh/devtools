@@ -38,13 +38,6 @@
           },
           "type": "array"
         },
-        "portal_url": {
-          "description": "The portal page with everything.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "review": {
           "anyOf": [
             {
@@ -64,6 +57,31 @@
         "issue_drafts"
       ],
       "type": "object"
+    },
+    "FindingStatus": {
+      "description": "Where a finding stands at the end of the run.",
+      "oneOf": [
+        {
+          "const": "open",
+          "description": "Still open.",
+          "type": "string"
+        },
+        {
+          "const": "fixed",
+          "description": "Fixed, and the fix verified.",
+          "type": "string"
+        },
+        {
+          "const": "withdrawn",
+          "description": "Withdrawn after a dispute.",
+          "type": "string"
+        },
+        {
+          "const": "disputed",
+          "description": "Disputed, and the dispute unresolved: the owner decides.",
+          "type": "string"
+        }
+      ]
     },
     "InlineComment": {
       "description": "One inline review comment.",
@@ -171,6 +189,11 @@
           "const": "stuck",
           "description": "The run is stuck after every angle.",
           "type": "string"
+        },
+        {
+          "const": "parity_gap",
+          "description": "The feature exists in another language this change leaves untouched; a choice starts a\nport run.",
+          "type": "string"
         }
       ]
     },
@@ -182,8 +205,8 @@
           "type": "string"
         },
         "status": {
-          "description": "open, fixed, withdrawn, or disputed.",
-          "type": "string"
+          "$ref": "#/$defs/FindingStatus",
+          "description": "open, fixed, withdrawn, or disputed."
         },
         "tier": {
           "$ref": "#/$defs/Tier",
@@ -274,6 +297,10 @@
         {
           "description": "Post a review.",
           "properties": {
+            "commit_id": {
+              "description": "The head commit the review was drafted against, which pins its inline comments.",
+              "type": "string"
+            },
             "kind": {
               "const": "post_review",
               "type": "string"
@@ -297,6 +324,7 @@
             "kind",
             "repo",
             "number",
+            "commit_id",
             "review"
           ],
           "type": "object"
@@ -403,7 +431,7 @@
           "type": "array"
         },
         "event": {
-          "description": "approve, request_changes, or comment.",
+          "description": "`approve`, `request_changes` or `comment`.",
           "type": "string"
         }
       },

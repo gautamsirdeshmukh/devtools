@@ -1,0 +1,180 @@
+{
+  "$defs": {
+    "FailingCheck": {
+      "description": "A failing CI check on the owner's PR.",
+      "properties": {
+        "name": {
+          "description": "The check's name.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "What failed, as one line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "PortInput": {
+      "description": "What a port works from.",
+      "properties": {
+        "source_language": {
+          "description": "The source language.",
+          "type": "string"
+        },
+        "source_paths": {
+          "description": "Source implementation and test paths.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target_language": {
+          "description": "The target language.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_language",
+        "target_language",
+        "source_paths"
+      ],
+      "type": "object"
+    },
+    "PushTarget": {
+      "description": "A branch Approve pushes to.",
+      "properties": {
+        "branch": {
+          "description": "The branch.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "`owner/repo`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "ReviewThread": {
+      "description": "An unresolved review thread on the owner's PR.",
+      "properties": {
+        "comment_id": {
+          "description": "The thread's first review comment, which a reply answers.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "summary": {
+          "description": "The comment, as one line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "comment_id",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "Workspace": {
+      "description": "The code a job works on.",
+      "properties": {
+        "base": {
+          "description": "The commit the change is measured against.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch on the fork that holds this run's work.",
+          "type": "string"
+        },
+        "fork": {
+          "description": "The fork the agents push to, `owner/repo`.",
+          "type": "string"
+        },
+        "head": {
+          "description": "The commit the job starts from.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "The upstream repository, `owner/repo`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "fork",
+        "branch",
+        "base",
+        "head"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What intake measured about the subject before any agent runs.",
+  "properties": {
+    "base_branch": {
+      "description": "The upstream branch a new PR targets.",
+      "type": "string"
+    },
+    "failing_checks": {
+      "default": [],
+      "description": "For the owner's PR: the failing CI checks on its head.",
+      "items": {
+        "$ref": "#/$defs/FailingCheck"
+      },
+      "type": "array"
+    },
+    "port": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PortInput"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "For a port: the source of the feature, resolved from the merged PR."
+    },
+    "push": {
+      "$ref": "#/$defs/PushTarget",
+      "description": "Where Approve pushes the finished work: the owner's fork for a new PR, the PR's head\nbranch for the owner's PR."
+    },
+    "threads": {
+      "default": [],
+      "description": "For the owner's PR: the unresolved human review threads.",
+      "items": {
+        "$ref": "#/$defs/ReviewThread"
+      },
+      "type": "array"
+    },
+    "title": {
+      "description": "The subject's title.",
+      "type": "string"
+    },
+    "url": {
+      "description": "The subject's URL.",
+      "type": "string"
+    },
+    "workspace": {
+      "$ref": "#/$defs/Workspace",
+      "description": "The code every later job works on. Its branch is this run's branch on the fork, and its\nhead is where the first job starts: the base for an issue, the PR head for a PR."
+    }
+  },
+  "required": [
+    "workspace",
+    "title",
+    "url",
+    "push",
+    "base_branch"
+  ],
+  "title": "Intake",
+  "type": "object"
+}

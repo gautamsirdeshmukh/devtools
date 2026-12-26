@@ -36,7 +36,7 @@ EDGES = PipelinesEdges(
 )
 
 
-def _stack(tmp_path: Path, edges: PipelinesEdges | None = EDGES) -> PipelinesStack:
+def _stack(tmp_path: Path, edges: PipelinesEdges = EDGES) -> PipelinesStack:
     (tmp_path / "bootstrap").write_text("")
     return PipelinesStack(
         cdk.App(),
@@ -44,7 +44,6 @@ def _stack(tmp_path: Path, edges: PipelinesEdges | None = EDGES) -> PipelinesSta
         naming=_NAMING,
         code_asset_dir=str(tmp_path),
         sandbox_runtime_arn="arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/s-AbCd",
-        harness_runtime_arn="arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/h-EfGh",
         edges=edges,
         env=_ENV,
     )
@@ -286,22 +285,6 @@ def test_the_artifacts_bucket_is_private_and_kept(template: Template) -> None:
                 }
             ),
         },
-    )
-
-
-def test_without_edges_there_is_no_api(tmp_path: Path) -> None:
-    t = Template.from_stack(_stack(tmp_path, edges=None))
-    assert not t.find_resources("AWS::Lambda::Url")
-    names = {
-        r["Properties"].get("FunctionName")
-        for r in t.find_resources("AWS::Lambda::Function").values()
-    }
-    assert (
-        not {
-            f"example-agent-dev-pipelines-{edge}"
-            for edge in ("api", "delivery", "publish", "triggers")
-        }
-        & names
     )
 
 

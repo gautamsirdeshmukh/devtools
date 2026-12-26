@@ -399,8 +399,8 @@ if ctx_bool("workflows_enabled", False):
 # Pipelines: the durable orchestrator, its desktop job queue, run and control tables, and its edges
 # (API, delivery, publish, GitHub triggers). Opt-in (-c pipelines_enabled=true). Needs the
 # orchestrator binary (cargo lambda build in pipelines/, default
-# pipelines/target/lambda/pipelines-orchestrator), the two runtimes it dispatches to, and the edges'
-# pipelines_* keys (docs/pipelines-api.md).
+# pipelines/target/lambda/pipelines-orchestrator), the sandbox runtime it dispatches intake and the
+# gates to, and the edges' pipelines_* keys (docs/pipelines-api.md).
 if ctx_bool("pipelines_enabled", False):
     _edge_keys = ("pipelines_repos", "pipelines_publish_repos", "pipelines_owner_github",
                   "pipelines_owner_slack_user", "pipelines_relay_function_arn",
@@ -434,7 +434,6 @@ if ctx_bool("pipelines_enabled", False):
         naming=naming,
         code_asset_dir=str(_pipelines_asset),
         sandbox_runtime_arn=ctx("pipelines_sandbox_runtime_arn") or "",
-        harness_runtime_arn=ctx("pipelines_harness_runtime_arn") or "",
         edges=pipelines_edges,
         env=env,
     )
