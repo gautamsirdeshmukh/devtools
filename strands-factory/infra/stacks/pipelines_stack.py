@@ -7,22 +7,22 @@ the executor completes the callback.
 
 - Desktop jobs go on an SQS queue that the cloud desktop worker long-polls, because the desktop
   takes no inbound traffic. A message the worker can't take after three receives lands in the DLQ.
-- Sandbox jobs (intake and the gates) invoke the sandbox AgentCore runtime directly, and publish
-  jobs invoke the publish executor in the edges.
+- Sandbox jobs (intake and the deterministic gates) invoke the checks runtime this stack owns
+  (``pipelines_checks.ChecksRuntime``), and publish jobs invoke the publish executor in the edges.
 - The run table keeps one item per run event (``run_id``, ``seq``), kept past the stack.
 - The control table keeps runs, packets (each written by the orchestrator with the callback it
   waits on), watched pull requests and the trigger poller's state (``strandly.ops.pipelines.store``).
-  Its stream feeds delivery. The artifacts bucket keeps each run's outputs under ``<run_id>/``.
-- With ``edges``, the Pipelines API, delivery, the publish executor and the GitHub triggers
+  Its stream feeds delivery.
+- The artifacts bucket holds every job's outputs: the desktop worker's under ``runs/<run_id>/``,
+  the checks runtime's under ``gates/<run_id>/``. The orchestrator reads both to branch on results.
+- The edges: the Pipelines API, delivery, the publish executor and the GitHub triggers
   (``pipelines_edges.py``).
 
 Executors complete callbacks with ``lambda:SendDurableExecutionCallback*`` on the orchestrator.
-The executor-side grants live with each executor.
-
-- The artifact bucket holds every job's outputs, transcripts and asks under ``runs/<run_id>/``.
-- The agent token secret holds the agents' fine-grained GitHub token; its value is set by hand.
-- The desktop worker runs as an identity outside this stack (a role on the cloud desktop), so its
-  grants are a managed policy, ``WorkerPolicy``, that the owner attaches to that role.
+The checks runtime's grants are made here; the desktop worker runs as an identity outside this
+stack (a role on the cloud desktop), so its grants are a managed policy, ``WorkerPolicy``, that the
+owner attaches to that role. The agent token secret holds the agents' fine-grained GitHub token; its
+value is set by hand.
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ from aws_cdk import aws_sqs as sqs
 from constructs import Construct
 
 from .common import Naming
+from .pipelines_checks import ChecksRuntime
 from .pipelines_edges import Edges, PipelinesEdges
 
 #: A pipeline run can wait days for its owner; durable executions may last up to a year.
@@ -87,27 +88,42 @@ class PipelinesStack(Stack):
         *,
         naming: Naming,
         code_asset_dir: str,
-        sandbox_runtime_arn: str,
         edges: PipelinesEdges,
+        pipelines_dir: str,
+        checks_vpc_id: str,
+        checks_subnet_ids: list[str],
+        agent_account: str,
+        owner_account: str,
+        github_secret_arn: str,
         **kwargs: object,
     ) -> None:
-        """Create the orchestrator, the desktop job queue, the run and control tables, the
-        artifacts bucket and the edges.
+        """Create the orchestrator, the checks runtime, the desktop job queue, the run and control
+        tables, the artifacts bucket and the edges.
 
         Args:
             naming: Deployment naming.
             code_asset_dir: The directory holding the orchestrator's ``bootstrap`` binary.
-            sandbox_runtime_arn: The sandbox AgentCore runtime that runs intake and the gates.
             edges: The Pipelines API, delivery, publish and trigger settings.
+            pipelines_dir: The ``pipelines/`` directory, the checks image's Docker context.
+            checks_vpc_id: The VPC the checks instances run in.
+            checks_subnet_ids: Its private subnets with egress (the Sandbox stack's).
+            agent_account: The GitHub account owning the agent forks.
+            owner_account: The owner's GitHub account.
+            github_secret_arn: The secret holding intake's GitHub read and agent tokens.
 
         Raises:
             ValueError: If a required input is empty.
         """
         super().__init__(scope, construct_id, **kwargs)
-        if not sandbox_runtime_arn:
-            raise ValueError(
-                "PipelinesStack needs sandbox_runtime_arn (pass -c pipelines_sandbox_runtime_arn=…)"
-            )
+        for label, value in (
+            ("checks_vpc_id", checks_vpc_id),
+            ("checks_subnet_ids", ",".join(checks_subnet_ids)),
+            ("agent_account", agent_account),
+            ("owner_account", owner_account),
+            ("github_secret_arn", github_secret_arn),
+        ):
+            if not value:
+                raise ValueError(f"PipelinesStack needs {label} (pass -c pipelines_{label}=…)")
 
         self.runs = dynamodb.Table(
             self,
@@ -140,6 +156,42 @@ class PipelinesStack(Stack):
             partition_key=dynamodb.Attribute(name="kind", type=dynamodb.AttributeType.STRING),
             sort_key=dynamodb.Attribute(name="created_at", type=dynamodb.AttributeType.STRING),
         )
+        self.artifacts = s3.Bucket(
+            self,
+            "Artifacts",
+            bucket_name=artifacts_bucket_name(naming, self.account),
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            object_ownership=s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            removal_policy=RemovalPolicy.RETAIN,
+            lifecycle_rules=[
+                s3.LifecycleRule(
+                    id="age-out-run-artifacts",
+                    transitions=[
+                        s3.Transition(
+                            storage_class=s3.StorageClass.INFREQUENT_ACCESS,
+                            transition_after=ARTIFACT_INFREQUENT_ACCESS,
+                        )
+                    ],
+                    expiration=ARTIFACT_RETENTION,
+                    abort_incomplete_multipart_upload_after=Duration.days(7),
+                )
+            ],
+        )
+        self.checks = ChecksRuntime(
+            self,
+            "Checks",
+            naming=naming,
+            pipelines_dir=pipelines_dir,
+            vpc_id=checks_vpc_id,
+            subnet_ids=checks_subnet_ids,
+            artifacts=self.artifacts,
+            agent_account=agent_account,
+            owner_account=owner_account,
+            github_secret_arn=github_secret_arn,
+        )
+        checks_arn = self.checks.runtime.agent_runtime_arn
 
         dlq = sqs.Queue(
             self,
@@ -181,7 +233,7 @@ class PipelinesStack(Stack):
                 "PIPELINES_DESKTOP_QUEUE_URL": self.desktop_jobs.queue_url,
                 "PIPELINES_RUN_TABLE": self.runs.table_name,
                 "PIPELINES_CONTROL_TABLE": self.control.table_name,
-                "PIPELINES_SANDBOX_RUNTIME_ARN": sandbox_runtime_arn,
+                "PIPELINES_SANDBOX_RUNTIME_ARN": checks_arn,
             },
             log_retention=logs.RetentionDays.ONE_YEAR,
         )
@@ -191,6 +243,7 @@ class PipelinesStack(Stack):
             resource_name=function_name,
             arn_format=ArnFormat.COLON_RESOURCE_NAME,
         )
+        self._orchestrator_arn = own_arn
         self.orchestrator.add_to_role_policy(
             iam.PolicyStatement(
                 sid="DurableExecution",
@@ -202,7 +255,7 @@ class PipelinesStack(Stack):
             iam.PolicyStatement(
                 sid="InvokeExecutors",
                 actions=["bedrock-agentcore:InvokeAgentRuntime"],
-                resources=[sandbox_runtime_arn, f"{sandbox_runtime_arn}/*"],
+                resources=[checks_arn, f"{checks_arn}/*"],
             )
         )
         self.desktop_jobs.grant_send_messages(self.orchestrator)
@@ -210,31 +263,18 @@ class PipelinesStack(Stack):
         # Packets: a conditional put, and a read to tell its own retried write from another wait.
         self.control.grant(self.orchestrator, "dynamodb:PutItem", "dynamodb:GetItem")
 
-        self.artifacts = s3.Bucket(
-            self,
-            "Artifacts",
-            bucket_name=artifacts_bucket_name(naming, self.account),
-            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
-            object_ownership=s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
-            encryption=s3.BucketEncryption.S3_MANAGED,
-            enforce_ssl=True,
-            removal_policy=RemovalPolicy.RETAIN,
-            lifecycle_rules=[
-                s3.LifecycleRule(
-                    id="age-out-run-artifacts",
-                    transitions=[
-                        s3.Transition(
-                            storage_class=s3.StorageClass.INFREQUENT_ACCESS,
-                            transition_after=ARTIFACT_INFREQUENT_ACCESS,
-                        )
-                    ],
-                    expiration=ARTIFACT_RETENTION,
-                    abort_incomplete_multipart_upload_after=Duration.days(7),
-                )
-            ],
+        # The orchestrator reads the outputs jobs store, and nothing else in the bucket.
+        self.orchestrator.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="ReadArtifacts",
+                actions=["s3:GetObject"],
+                resources=[
+                    self.artifacts.arn_for_objects("runs/*"),
+                    self.artifacts.arn_for_objects("gates/*"),
+                ],
+            )
         )
-        # The orchestrator reads the role outputs jobs store, and nothing else in the bucket.
-        self.artifacts.grant_read(self.orchestrator, "runs/*")
+        self.grant_callbacks(self.checks.role)
         self.edges = Edges(
             self,
             "Edges",
@@ -295,14 +335,18 @@ class PipelinesStack(Stack):
         CfnOutput(self, "RunTableName", value=self.runs.table_name)
         CfnOutput(self, "ControlTableName", value=self.control.table_name)
         CfnOutput(self, "ArtifactsBucketName", value=self.artifacts.bucket_name)
+        CfnOutput(self, "ChecksRuntimeArn", value=checks_arn)
         CfnOutput(self, "AgentTokenSecretArn", value=self.agent_token.secret_arn)
         CfnOutput(self, "WorkerPolicyArn", value=self.worker_policy.managed_policy_arn)
 
     def _callback_statement(self, sid: str | None = None) -> iam.PolicyStatement:
+        """The callback grant, on an ARN built from the function's name rather than referenced:
+        the checks runtime holds this grant while the orchestrator's environment names the
+        runtime, and a reference would make that a dependency cycle."""
         return iam.PolicyStatement(
             sid=sid,
             actions=list(CALLBACK_ACTIONS),
-            resources=[self.orchestrator.function_arn, f"{self.orchestrator.function_arn}:*"],
+            resources=[self._orchestrator_arn, f"{self._orchestrator_arn}:*"],
         )
 
     def grant_callbacks(self, grantee: iam.IGrantable) -> iam.Grant:

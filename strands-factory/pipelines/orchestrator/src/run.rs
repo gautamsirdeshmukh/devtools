@@ -5,6 +5,7 @@
 //! control flow, so a replay names every operation, and numbers every run event, the same way.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_durable_execution_sdk::{BoxError, Branch, DurableContext};
@@ -15,7 +16,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::artifacts::ArtifactStore;
+use crate::artifacts::{ArtifactStore, Reported, Verified, remember};
 use crate::dispatch::{DispatchError, dispatch};
 use crate::owner::{AwaitError, OWNER_TIMEOUT, PacketStore, await_owner};
 use crate::runlog::{RunEvent, RunLog, record};
@@ -119,6 +120,8 @@ pub(crate) struct Run<T, L, A, P> {
     pub rounds: u32,
     /// The last packet.
     packets: u32,
+    /// What executors reported about the artifacts they stored, checked on every read.
+    reported: Reported,
 }
 
 impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> {
@@ -133,6 +136,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             plans: 0,
             rounds: 0,
             packets: 0,
+            reported: Reported::new(),
         }
     }
 
@@ -237,6 +241,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         if let Outcome::Failed { reason } = &result.outcome {
             return Err(format!("job {name} failed: {reason}").into());
         }
+        remember(&mut self.reported, result);
         let detail = json!({
             "commit": result.measured.commit,
             "hop": result.measured.hop,
@@ -245,21 +250,22 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         self.event("completed", Some(name), detail).await
     }
 
-    /// Reads artifacts in a durable step named `name` and keeps what `digest` returns.
+    /// Reads artifacts in a durable step named `name` and keeps what `digest` returns. Every
+    /// artifact a job reported is checked against its reported SHA-256 and size.
     pub(crate) async fn read<O, F, Fut>(&self, name: String, digest: F) -> Result<O, BoxError>
     where
         O: Serialize + DeserializeOwned + Send + 'static,
-        F: FnOnce(A) -> Fut + Clone + Send + 'static,
+        F: FnOnce(Verified<A>) -> Fut + Clone + Send + 'static,
         Fut: Future<Output = Result<O, BoxError>> + Send + 'static,
     {
-        let store = self.services.store.clone();
+        let store = Verified::new(self.services.store.clone(), Arc::new(self.reported.clone()));
         Ok(self.ctx.step(move |_| digest(store)).name(name).await?)
     }
 
     /// Assembles the next packet in a durable step, from the artifacts `build` reads.
     pub(crate) async fn packet<F, Fut>(&mut self, build: F) -> Result<Packet, BoxError>
     where
-        F: FnOnce(A) -> Fut + Clone + Send + 'static,
+        F: FnOnce(Verified<A>) -> Fut + Clone + Send + 'static,
         Fut: Future<Output = Result<Packet, BoxError>> + Send + 'static,
     {
         self.packets += 1;

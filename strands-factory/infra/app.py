@@ -396,11 +396,14 @@ if ctx_bool("workflows_enabled", False):
         env=env,
     )
 
-# Pipelines: the durable orchestrator, its desktop job queue, run and control tables, and its edges
-# (API, delivery, publish, GitHub triggers). Opt-in (-c pipelines_enabled=true). Needs the
-# orchestrator binary (cargo lambda build in pipelines/, default
-# pipelines/target/lambda/pipelines-orchestrator), the sandbox runtime it dispatches intake and the
-# gates to, and the edges' pipelines_* keys (docs/pipelines-api.md).
+# Pipelines: the durable orchestrator, the checks runtime, its desktop job queue, run and control
+# tables, artifacts bucket and edges (API, delivery, publish, GitHub triggers). Opt-in
+# (-c pipelines_enabled=true). Needs the orchestrator binary (cargo lambda build in pipelines/,
+# default pipelines/target/lambda/pipelines-orchestrator), the edges' pipelines_* keys
+# (docs/pipelines-api.md), and the network the checks instances run in: the Sandbox stack's VPC and
+# its AgentSubnetIds (-c pipelines_checks_vpc_id, -c pipelines_checks_subnet_ids), and intake's
+# GitHub accounts and token secret (-c pipelines_agent_account, -c pipelines_owner_account,
+# -c pipelines_github_secret_arn).
 if ctx_bool("pipelines_enabled", False):
     _edge_keys = ("pipelines_repos", "pipelines_publish_repos", "pipelines_owner_github",
                   "pipelines_owner_slack_user", "pipelines_relay_function_arn",
@@ -433,8 +436,13 @@ if ctx_bool("pipelines_enabled", False):
         naming.stack("Pipelines"),
         naming=naming,
         code_asset_dir=str(_pipelines_asset),
-        sandbox_runtime_arn=ctx("pipelines_sandbox_runtime_arn") or "",
         edges=pipelines_edges,
+        pipelines_dir=str(Path(__file__).resolve().parents[1] / "pipelines"),
+        checks_vpc_id=ctx("pipelines_checks_vpc_id") or "",
+        checks_subnet_ids=ctx_list("pipelines_checks_subnet_ids") or [],
+        agent_account=ctx("pipelines_agent_account") or "",
+        owner_account=ctx("pipelines_owner_account") or "",
+        github_secret_arn=ctx("pipelines_github_secret_arn") or "",
         env=env,
     )
 

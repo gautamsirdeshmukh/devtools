@@ -470,6 +470,20 @@ async fn discard_ends_the_run_without_publishing() {
 }
 
 #[tokio::test]
+async fn a_gates_report_changed_after_it_was_reported_fails_the_run() {
+    let mut h = Harness::default();
+    built(&mut h);
+    clean_round(&mut h, 2);
+    h.owner(1, Decision::Discard);
+    h.tamper("gates.json");
+
+    let run = h.run(implement()).await;
+
+    assert!(matches!(run.outcome(), Some(Err(_))), "{:?}", run.outcome());
+    assert!(run.published().is_empty());
+}
+
+#[tokio::test]
 async fn an_owner_wait_that_times_out_ends_the_run_without_publishing() {
     use aws_durable_execution_sdk::test_util::CallbackReply;
     let mut h = Harness::default();

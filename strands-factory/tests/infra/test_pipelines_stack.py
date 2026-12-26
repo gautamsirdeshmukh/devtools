@@ -1,4 +1,5 @@
-"""PipelinesStack: a durable orchestrator, a desktop job queue with a DLQ, and a kept run table."""
+"""PipelinesStack: a durable orchestrator, the checks runtime, a desktop job queue with a DLQ, kept run
+and control tables, an artifacts bucket and the edges."""
 
 from __future__ import annotations
 
@@ -18,7 +19,6 @@ from stacks.pipelines_stack import CALLBACK_ACTIONS, PipelinesStack  # noqa: E40
 
 _ENV = cdk.Environment(account="111111111111", region="us-east-1")
 _NAMING = Naming(name="example-agent", env="dev")
-SANDBOX = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/example_agent_dev_sandbox-AbCd"
 EDGES = PipelinesEdges(
     repos=("acme/widgets",),
     publish_repos=("acme/widgets",),
@@ -33,11 +33,19 @@ EDGES = PipelinesEdges(
 
 def _stack(tmp_path: Path, **kwargs: Any) -> PipelinesStack:
     (tmp_path / "bootstrap").write_text("")
+    pipelines = tmp_path / "pipelines"
+    (pipelines / "gates").mkdir(parents=True, exist_ok=True)
+    (pipelines / "gates" / "Dockerfile").write_text("FROM scratch\n")
     args: dict[str, Any] = {
         "naming": _NAMING,
         "code_asset_dir": str(tmp_path),
-        "sandbox_runtime_arn": SANDBOX,
         "edges": EDGES,
+        "pipelines_dir": str(pipelines),
+        "checks_vpc_id": "vpc-0123456789abcdef0",
+        "checks_subnet_ids": ["subnet-0123456789abcdef0"],
+        "agent_account": "example-agent-account",
+        "owner_account": "example-owner",
+        "github_secret_arn": "arn:aws:secretsmanager:us-east-1:111111111111:secret:example-AbCdEf",
         "env": _ENV,
         **kwargs,
     }
@@ -47,6 +55,21 @@ def _stack(tmp_path: Path, **kwargs: Any) -> PipelinesStack:
 @pytest.fixture
 def template(tmp_path: Path) -> Template:
     return Template.from_stack(_stack(tmp_path))
+
+
+def _render(value: Any) -> Any:
+    """``Fn::Join`` with the partition pseudo-parameter rendered as ``aws``."""
+    if isinstance(value, list):
+        return [_render(v) for v in value]
+    if isinstance(value, dict) and "Fn::Join" in value:
+        sep, parts = value["Fn::Join"]
+        return sep.join("aws" if p == {"Ref": "AWS::Partition"} else p for p in parts)
+    return value
+
+
+def _checks_runtime_id(t: Template) -> str:
+    (runtime_id,) = t.find_resources("AWS::BedrockAgentCore::Runtime")
+    return runtime_id
 
 
 def _orchestrator_statements(t: Template) -> dict[str, dict[str, Any]]:
@@ -78,7 +101,9 @@ def test_orchestrator_is_a_durable_arm_function_with_its_executor_environment(
                     "PIPELINES_DESKTOP_QUEUE_URL": Match.any_value(),
                     "PIPELINES_RUN_TABLE": Match.any_value(),
                     "PIPELINES_CONTROL_TABLE": Match.any_value(),
-                    "PIPELINES_SANDBOX_RUNTIME_ARN": SANDBOX,
+                    "PIPELINES_SANDBOX_RUNTIME_ARN": {
+                        "Fn::GetAtt": [_checks_runtime_id(template), "AgentRuntimeArn"]
+                    },
                     "PIPELINES_PUBLISH_FUNCTION": Match.any_value(),
                 }
             },
@@ -86,7 +111,7 @@ def test_orchestrator_is_a_durable_arm_function_with_its_executor_environment(
     )
 
 
-def test_orchestrator_may_checkpoint_itself_and_invoke_only_the_sandbox_runtime(
+def test_orchestrator_may_checkpoint_itself_and_invoke_only_the_checks_runtime(
     template: Template,
 ) -> None:
     statements = _orchestrator_statements(template)
@@ -95,24 +120,25 @@ def test_orchestrator_may_checkpoint_itself_and_invoke_only_the_sandbox_runtime(
         "lambda:GetDurableExecutionState",
     ]
     assert statements["InvokeExecutors"]["Action"] == "bedrock-agentcore:InvokeAgentRuntime"
-    assert statements["InvokeExecutors"]["Resource"] == [SANDBOX, f"{SANDBOX}/*"]
+    checks = {"Fn::GetAtt": [_checks_runtime_id(template), "AgentRuntimeArn"]}
+    assert statements["InvokeExecutors"]["Resource"] == [
+        checks,
+        {"Fn::Join": ["", [checks, "/*"]]},
+    ]
 
 
-def test_orchestrator_reads_only_run_artifacts(template: Template) -> None:
-    reads = [
-        st
+def test_orchestrator_reads_only_job_artifacts(template: Template) -> None:
+    read = _orchestrator_statements(template)["ReadArtifacts"]
+    assert read["Action"] == "s3:GetObject"
+    paths = sorted(r["Fn::Join"][1][-1] for r in read["Resource"])
+    assert paths == ["/gates/*", "/runs/*"]
+    s3_actions = {
+        action
         for st in _orchestrator_statements(template).values()
-        if "s3:GetObject*" in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])
-    ]
-    resources = [
-        r
-        for st in reads
-        for r in (st["Resource"] if isinstance(st["Resource"], list) else [st["Resource"]])
-    ]
-    object_paths = [
-        r["Fn::Join"][1][-1] for r in resources if isinstance(r, dict) and "Fn::Join" in r
-    ]
-    assert object_paths == ["/runs/*"], resources
+        for action in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])
+        if action.startswith("s3:")
+    }
+    assert s3_actions == {"s3:GetObject"}
 
 
 def _dynamo_actions_by_table(t: Template) -> dict[str, set[str]]:
@@ -193,10 +219,14 @@ def test_grant_callbacks_scopes_executors_to_the_orchestrator(tmp_path: Path) ->
     statement = next(
         st
         for res in Template.from_stack(stack).find_resources("AWS::IAM::Policy").values()
+        if any(r.get("Ref", "").startswith("Worker") for r in res["Properties"].get("Roles", []))
         for st in res["Properties"]["PolicyDocument"]["Statement"]
         if st["Action"] == list(CALLBACK_ACTIONS)
     )
-    assert len(statement["Resource"]) == 2
+    function = (
+        "arn:aws:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-orchestrator"
+    )
+    assert _render(statement["Resource"]) == [function, f"{function}:*"]
 
 
 def test_artifact_bucket_is_private_encrypted_ssl_only_kept_and_aged_out(
@@ -286,16 +316,11 @@ def test_worker_policy_grants_exactly_what_the_worker_uses(template: Template) -
         "RunRecord",
         "AgentToken",
     }
-    orchestrator = _ref(
-        template,
-        "AWS::Lambda::Function",
-        {"FunctionName": "example-agent-dev-pipelines-orchestrator"},
-    )
     assert statements["Callbacks"]["Action"] == list(CALLBACK_ACTIONS)
-    assert statements["Callbacks"]["Resource"] == [
-        {"Fn::GetAtt": [orchestrator, "Arn"]},
-        {"Fn::Join": ["", [{"Fn::GetAtt": [orchestrator, "Arn"]}, ":*"]]},
-    ]
+    function = (
+        "arn:aws:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-orchestrator"
+    )
+    assert _render(statements["Callbacks"]["Resource"]) == [function, f"{function}:*"]
     queue = _ref(template, "AWS::SQS::Queue", {"QueueName": "example-agent-dev-pipelines-desktop"})
     assert statements["DesktopJobs"]["Action"] == [
         "sqs:ReceiveMessage",
@@ -326,6 +351,28 @@ def test_worker_policy_and_its_resources_are_outputs(template: Template) -> None
         assert name in outputs
 
 
-def test_the_sandbox_runtime_is_required(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="sandbox_runtime_arn"):
-        _stack(tmp_path, sandbox_runtime_arn="")
+def test_the_checks_runtime_holds_the_callback_grant_and_is_an_output(template: Template) -> None:
+    holders = [
+        role.get("Ref", "")
+        for res in template.find_resources("AWS::IAM::Policy").values()
+        for st in res["Properties"]["PolicyDocument"]["Statement"]
+        if st["Action"] == list(CALLBACK_ACTIONS)
+        for role in res["Properties"].get("Roles", [])
+    ]
+    assert any(h.startswith("Checks") for h in holders), holders
+    assert "ChecksRuntimeArn" in template.find_outputs("*")
+
+
+@pytest.mark.parametrize(
+    ("missing", "empty"),
+    [
+        ("checks_vpc_id", ""),
+        ("checks_subnet_ids", []),
+        ("agent_account", ""),
+        ("owner_account", ""),
+        ("github_secret_arn", ""),
+    ],
+)
+def test_required_inputs(tmp_path: Path, missing: str, empty: object) -> None:
+    with pytest.raises(ValueError, match=missing):
+        _stack(tmp_path, **{missing: empty})

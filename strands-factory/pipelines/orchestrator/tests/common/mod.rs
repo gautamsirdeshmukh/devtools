@@ -5,6 +5,7 @@
 #![allow(dead_code)] // reason: each test file uses a different part of the harness
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use aws_durable_execution_sdk::test_util::{CallbackReply, LocalRunner, TestResult};
@@ -120,11 +121,22 @@ impl Harness {
         let artifact = Artifact {
             name: name.into(),
             uri: uri.clone(),
-            sha256: "0".repeat(64),
+            sha256: sha256_hex(&bytes),
             bytes: bytes.len() as u64,
         };
         self.fake.store.lock().expect("lock").insert(uri, bytes);
         artifact
+    }
+
+    /// Overwrites every stored artifact named `name` after its job reported it, as code with write
+    /// access to the bucket could.
+    pub fn tamper(&mut self, name: &str) -> &mut Self {
+        for (uri, bytes) in self.fake.store.lock().expect("lock").iter_mut() {
+            if uri.ends_with(&format!("/{name}")) {
+                bytes.extend_from_slice(b" ");
+            }
+        }
+        self
     }
 
     /// The job `op` completes with `output` as its `name` artifact.
@@ -736,4 +748,14 @@ pub fn send_back(notes: &str) -> Decision {
     Decision::SendBack {
         notes: notes.into(),
     }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }

@@ -36,6 +36,13 @@ EDGES = PipelinesEdges(
 )
 
 
+def _pipelines_dir(tmp_path: Path) -> Path:
+    pipelines = tmp_path / "pipelines"
+    (pipelines / "gates").mkdir(parents=True, exist_ok=True)
+    (pipelines / "gates" / "Dockerfile").write_text("FROM scratch\n")
+    return pipelines
+
+
 def _stack(tmp_path: Path, edges: PipelinesEdges = EDGES) -> PipelinesStack:
     (tmp_path / "bootstrap").write_text("")
     return PipelinesStack(
@@ -43,8 +50,13 @@ def _stack(tmp_path: Path, edges: PipelinesEdges = EDGES) -> PipelinesStack:
         "Pipelines",
         naming=_NAMING,
         code_asset_dir=str(tmp_path),
-        sandbox_runtime_arn="arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/s-AbCd",
         edges=edges,
+        pipelines_dir=str(_pipelines_dir(tmp_path)),
+        checks_vpc_id="vpc-0123456789abcdef0",
+        checks_subnet_ids=["subnet-0123456789abcdef0"],
+        agent_account="example-agent-account",
+        owner_account="example-owner",
+        github_secret_arn="arn:aws:secretsmanager:us-east-1:111111111111:secret:example-AbCdEf",
         env=_ENV,
     )
 
