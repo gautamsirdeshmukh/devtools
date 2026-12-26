@@ -1,0 +1,35 @@
+# pipelines-worker configuration. Copy to ~/.config/pipelines-worker/worker.toml and fill in
+# the values from the Pipelines stack outputs. Paths must be absolute.
+
+region = "us-east-1"
+# The AWS profile for the worker's own calls (SQS, callbacks, S3, the run table). It needs the
+# PipelinesWorkerPolicy managed policy from the Pipelines stack.
+aws_profile = "pipelines-worker"
+
+queue_url = "https://sqs.us-east-1.amazonaws.com/111111111111/example-agent-dev-pipelines-desktop"
+concurrency = 8
+artifact_bucket = "example-agent-dev-pipelines-artifacts-111111111111"
+run_table = "example-agent-dev-pipeline-runs"
+harness_runtime_arn = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/example_agent_dev_agent-AbCd"
+
+agents_dir = "/home/builder/devtools/strands-factory/pipelines/agents"
+skills_dir = "/home/builder/devtools/strands-factory/pipelines/skills"
+work_root = "/home/builder/pipelines/work"
+# Unix socket paths are limited to about 100 bytes, so keep this short.
+socket_dir = "/run/user/1000/pipelines-worker"
+retain_days = 14
+
+claude = "/home/builder/.local/bin/claude"
+codex = "/home/builder/.local/bin/codex"
+claude_home = "/home/builder/.claude"
+# The AWS profile claude uses for `byoa` hops: a Bedrock-only role in the owner's account.
+byoa_profile = "bedrock-only"
+
+commit_name = "example-bot"
+commit_email = "example-bot@users.noreply.github.com"
+bot_token_secret_arn = "arn:aws:secretsmanager:us-east-1:111111111111:secret:example-agent-dev-pipelines-agent-github-token-AbCdEf"
+# A file holding only the webhook URL (for example a Slack incoming webhook), mode 0600.
+notify_webhook_file = "/home/builder/.config/pipelines-worker/webhook-url"
+# Messages beyond the standard AWS ones that mean the CLIs' credentials failed, such as the
+# desktop sign-in tool's own error text.
+credential_signs = ["please sign in again"]
