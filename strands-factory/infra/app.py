@@ -25,6 +25,7 @@ from stacks.data_stack import DataStack
 from stacks.ingress_stack import IngressStack
 from stacks.monitoring_stack import MonitoringStack
 from stacks.oidc_stack import OidcStack
+from stacks.pipelines_stack import PipelinesStack
 from stacks.provider_federation import load_provider_federation
 from stacks.runtime_access_stack import RuntimeAccessStack
 from stacks.runtime_iam_stack import RuntimeIamStack
@@ -389,6 +390,29 @@ if ctx_bool("workflows_enabled", False):
         pr_review_decider_endpoint=ctx("pr_review_decider_endpoint") or "",
         pr_review_decider_region=ctx("pr_review_decider_region"),
         schedules_enabled=ctx_bool("workflow_schedules_enabled", True),
+        env=env,
+    )
+
+# Pipelines: the durable orchestrator, its desktop job queue and run table. Opt-in
+# (-c pipelines_enabled=true). Needs the orchestrator binary (cargo lambda build in pipelines/,
+# default pipelines/target/lambda/pipelines-orchestrator) and the two runtimes it dispatches to.
+if ctx_bool("pipelines_enabled", False):
+    _pipelines_asset = Path(
+        ctx("pipelines_code_asset")
+        or Path(__file__).resolve().parents[1] / "pipelines" / "target" / "lambda" / "pipelines-orchestrator"
+    )
+    if not (_pipelines_asset / "bootstrap").is_file():
+        raise SystemExit(
+            f"the Pipelines stack needs the orchestrator binary at {_pipelines_asset} (build it with "
+            "`cargo lambda build --release --arm64` in pipelines/, or pass -c pipelines_code_asset=<dir>)."
+        )
+    PipelinesStack(
+        app,
+        naming.stack("Pipelines"),
+        naming=naming,
+        code_asset_dir=str(_pipelines_asset),
+        sandbox_runtime_arn=ctx("pipelines_sandbox_runtime_arn") or "",
+        harness_runtime_arn=ctx("pipelines_harness_runtime_arn") or "",
         env=env,
     )
 

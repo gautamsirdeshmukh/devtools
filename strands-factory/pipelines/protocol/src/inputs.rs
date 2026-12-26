@@ -1,0 +1,266 @@
+//! What each role receives in [`Job::input`](crate::job::Job::input), and the control messages
+//! that start runs and carry the owner's decisions.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::gates::Gate;
+use crate::roles::Lens;
+
+/// The code a job works on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Workspace {
+    /// The upstream repository, `owner/repo`.
+    pub repo: String,
+    /// The fork the agents push to, `owner/repo`.
+    pub fork: String,
+    /// The branch on the fork that holds this run's work.
+    pub branch: String,
+    /// The commit the change is measured against.
+    pub base: String,
+    /// The commit the job starts from.
+    pub head: String,
+}
+
+/// A stored artifact the job reads, by URI.
+pub type ArtifactUri = String;
+
+/// The input of each role, tagged by role.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "role", rename_all = "kebab-case")]
+pub enum RoleInput {
+    /// Write or revise a plan. Output: [`Plan`](crate::roles::Plan).
+    Planner {
+        /// The code.
+        workspace: Workspace,
+        /// The issue, or the source feature for a port.
+        subject: SubjectRef,
+        /// The owner's notes.
+        notes: Option<String>,
+        /// For a revision: the previous plan and the critiques it must answer.
+        revision: Option<Revision>,
+        /// For a port: the target language.
+        port_target: Option<String>,
+    },
+    /// Critique a plan. Output: [`Critique`](crate::roles::Critique).
+    PlanCritic {
+        /// The code.
+        workspace: Workspace,
+        /// The issue.
+        subject: SubjectRef,
+        /// The plan to critique.
+        plan: ArtifactUri,
+        /// Which critique: `correctness` or `buildability`.
+        focus: String,
+        /// When the planner couldn't reproduce or judged the bug contrived: check it independently.
+        check_bug: bool,
+    },
+    /// Write the plan's tests only, committed before any implementation. Output: none beyond the
+    /// commit.
+    TestWriter {
+        /// The code.
+        workspace: Workspace,
+        /// The accepted plan.
+        plan: ArtifactUri,
+    },
+    /// Implement the accepted plan on top of its tests. Output: none beyond the commit.
+    Implementer {
+        /// The code, with the tests commit as head.
+        workspace: Workspace,
+        /// The accepted plan.
+        plan: ArtifactUri,
+        /// For a port: the source files and the port guidance.
+        port: Option<PortInput>,
+    },
+    /// Answer review findings, gate failures and surviving mutants. Output:
+    /// [`FixReport`](crate::roles::FixReport).
+    Fixer {
+        /// The code.
+        workspace: Workspace,
+        /// The accepted plan, when the run has one.
+        plan: Option<ArtifactUri>,
+        /// The items to answer.
+        items: Vec<FixItem>,
+        /// The angle this round takes, when the run is stalled.
+        angle: Option<String>,
+    },
+    /// Review the change through one lens. Output: [`LensReport`](crate::roles::LensReport).
+    Lens {
+        /// The lens.
+        lens: Lens,
+        /// The code: `base` and `head` are the comparison.
+        workspace: Workspace,
+        /// The PR or issue the change claims to address.
+        subject: SubjectRef,
+        /// The accepted plan, when the run has one.
+        plan: Option<ArtifactUri>,
+        /// Findings from earlier rounds and their status, so the lens re-checks fixes rather than
+        /// re-raising them.
+        previous: Vec<ArtifactUri>,
+    },
+    /// Verify and tier every lens's findings. Output:
+    /// [`Verification`](crate::roles::Verification).
+    Verifier {
+        /// The code.
+        workspace: Workspace,
+        /// Every lens report of this round.
+        reports: Vec<ArtifactUri>,
+    },
+    /// Rule on a dispute the fixer raised against this role's item. Output:
+    /// [`Ruling`](crate::roles::Ruling).
+    Arbiter {
+        /// The code.
+        workspace: Workspace,
+        /// The disputed item, as the arbiter raised it.
+        item: FixItem,
+        /// The fixer's dispute.
+        dispute: ArtifactUri,
+    },
+    /// Validate a port. Output: [`PortValidation`](crate::roles::PortValidation).
+    PortValidator {
+        /// The code.
+        workspace: Workspace,
+        /// The source files and port guidance.
+        port: PortInput,
+    },
+    /// Draft a review of someone else's PR from the verified findings. Output:
+    /// [`ReviewDraft`](crate::roles::ReviewDraft).
+    ReviewDrafter {
+        /// The code.
+        workspace: Workspace,
+        /// The PR.
+        subject: SubjectRef,
+        /// The verification of the final round.
+        verification: ArtifactUri,
+        /// Every lens report the verification covers.
+        reports: Vec<ArtifactUri>,
+        /// The owner's notes from a send-back.
+        notes: Option<String>,
+    },
+    /// Run the deterministic gates. Output: [`GatesReport`](crate::gates::GatesReport).
+    Gates {
+        /// The code.
+        workspace: Workspace,
+        /// The accepted plan, which the change-map, dependency, API, property and proof gates read.
+        plan: Option<ArtifactUri>,
+        /// The gates to run.
+        gates: Vec<Gate>,
+    },
+}
+
+/// The item a run is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SubjectRef {
+    /// `owner/repo`.
+    pub repo: String,
+    /// The issue or PR number.
+    pub number: u64,
+    /// Whether it is a pull request.
+    pub pull_request: bool,
+}
+
+/// A plan revision request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Revision {
+    /// The previous plan.
+    pub plan: ArtifactUri,
+    /// The critiques it must answer.
+    pub critiques: Vec<ArtifactUri>,
+    /// The angle this revision takes, when the planning loop is stalled.
+    pub angle: Option<String>,
+}
+
+/// One item for the fixer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FixItem {
+    /// The finding, gate failure or mutant id.
+    pub id: String,
+    /// Where it came from: a lens, `gates`, `review-thread`, `ci`, or `owner`.
+    pub source: String,
+    /// What must be addressed.
+    pub description: String,
+    /// The artifact with full detail.
+    pub detail: Option<ArtifactUri>,
+}
+
+/// What a port works from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PortInput {
+    /// The source language.
+    pub source_language: String,
+    /// The target language.
+    pub target_language: String,
+    /// Source implementation and test paths.
+    pub source_paths: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Control messages
+
+/// Starts a pipeline run. Sent by the ingress; the durable execution name is derived from
+/// `dedup_key`, so the same trigger never starts two runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StartRun {
+    /// The run id.
+    pub run_id: String,
+    /// The pipeline.
+    pub pipeline: Pipeline,
+    /// The issue or PR.
+    pub subject: SubjectRef,
+    /// The owner's notes.
+    pub notes: Option<String>,
+    /// What started the run: `github:review_requested`, `slack:jarvis`, `desktop`, …
+    pub trigger: String,
+    /// Identifies the trigger event.
+    pub dedup_key: String,
+}
+
+/// The pipelines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Pipeline {
+    /// Issue to merge-ready PR.
+    Implement,
+    /// Feature to another language, as a merge-ready PR.
+    Port,
+    /// The owner's PR to merge-ready.
+    ReviewOwn,
+    /// A drafted review of someone else's PR.
+    ReviewOthers,
+}
+
+/// The owner's decision on a packet, delivered through the packet's callback.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OwnerDecision {
+    /// The overall decision.
+    pub decision: Decision,
+    /// Choices for individual needs-you items: item id to the chosen option.
+    #[serde(default)]
+    pub items: Vec<ItemChoice>,
+    /// Who decided (the Slack or portal identity), for the record.
+    pub decided_by: String,
+}
+
+/// The owner's overall decision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Decision {
+    /// Publish exactly what the packet's `on_approve` lists.
+    Approve,
+    /// Go back into the pipeline with these notes.
+    SendBack {
+        /// The notes.
+        notes: String,
+    },
+    /// Stop the run without publishing.
+    Discard,
+}
+
+/// The owner's choice on one needs-you item.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ItemChoice {
+    /// The needs-you item.
+    pub id: String,
+    /// The chosen option, one of the item's `choices`.
+    pub choice: String,
+}

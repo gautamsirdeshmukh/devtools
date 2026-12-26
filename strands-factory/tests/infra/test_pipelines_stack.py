@@ -1,0 +1,148 @@
+"""PipelinesStack: a durable orchestrator, a desktop job queue with a DLQ, and a kept run table."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any
+
+import aws_cdk as cdk
+import pytest
+from aws_cdk import aws_iam as iam
+from aws_cdk.assertions import Match, Template
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra"))
+from stacks.common import Naming  # noqa: E402
+from stacks.pipelines_stack import CALLBACK_ACTIONS, PipelinesStack  # noqa: E402
+
+_ENV = cdk.Environment(account="111111111111", region="us-east-1")
+_NAMING = Naming(name="example-agent", env="dev")
+SANDBOX = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/example_agent_dev_sandbox-AbCd"
+HARNESS = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/example_agent_dev_agent-EfGh"
+
+
+def _stack(tmp_path: Path, **kwargs: Any) -> PipelinesStack:
+    (tmp_path / "bootstrap").write_text("")
+    args: dict[str, Any] = {
+        "naming": _NAMING,
+        "code_asset_dir": str(tmp_path),
+        "sandbox_runtime_arn": SANDBOX,
+        "harness_runtime_arn": HARNESS,
+        "env": _ENV,
+        **kwargs,
+    }
+    return PipelinesStack(cdk.App(), "Pipelines", **args)
+
+
+@pytest.fixture
+def template(tmp_path: Path) -> Template:
+    return Template.from_stack(_stack(tmp_path))
+
+
+def _orchestrator_statements(t: Template) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for res in t.find_resources("AWS::IAM::Policy").values():
+        for st in res["Properties"]["PolicyDocument"]["Statement"]:
+            actions = st["Action"] if isinstance(st["Action"], list) else [st["Action"]]
+            out[st.get("Sid") or ",".join(sorted(actions))] = st
+    return out
+
+
+def test_orchestrator_is_a_durable_arm_function_with_its_executor_environment(
+    template: Template,
+) -> None:
+    template.has_resource_properties(
+        "AWS::Lambda::Function",
+        {
+            "FunctionName": "example-agent-dev-pipelines-orchestrator",
+            "Runtime": "provided.al2023",
+            "Architectures": ["arm64"],
+            "Handler": "bootstrap",
+            "DurableConfig": {"ExecutionTimeout": 30 * 24 * 3600, "RetentionPeriodInDays": 30},
+            "Environment": {
+                "Variables": {
+                    "PIPELINES_DESKTOP_QUEUE_URL": Match.any_value(),
+                    "PIPELINES_RUN_TABLE": Match.any_value(),
+                    "PIPELINES_SANDBOX_RUNTIME_ARN": SANDBOX,
+                    "PIPELINES_HARNESS_RUNTIME_ARN": HARNESS,
+                }
+            },
+        },
+    )
+
+
+def test_orchestrator_may_checkpoint_itself_and_invoke_only_its_two_runtimes(
+    template: Template,
+) -> None:
+    statements = _orchestrator_statements(template)
+    assert statements["DurableExecution"]["Action"] == [
+        "lambda:CheckpointDurableExecution",
+        "lambda:GetDurableExecutionState",
+    ]
+    assert statements["InvokeExecutors"]["Action"] == "bedrock-agentcore:InvokeAgentRuntime"
+    assert statements["InvokeExecutors"]["Resource"] == [
+        SANDBOX,
+        f"{SANDBOX}/*",
+        HARNESS,
+        f"{HARNESS}/*",
+    ]
+
+
+def test_orchestrator_writes_run_events_but_cannot_read_or_delete_them(template: Template) -> None:
+    dynamo_actions = {
+        action
+        for st in _orchestrator_statements(template).values()
+        for action in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])
+        if action.startswith("dynamodb:")
+    }
+    assert dynamo_actions == {"dynamodb:PutItem"}
+
+
+def test_desktop_jobs_go_to_a_dlq_after_three_receives(template: Template) -> None:
+    template.has_resource_properties(
+        "AWS::SQS::Queue",
+        {
+            "QueueName": "example-agent-dev-pipelines-desktop",
+            "VisibilityTimeout": 300,
+            "RedrivePolicy": {"deadLetterTargetArn": Match.any_value(), "maxReceiveCount": 3},
+        },
+    )
+    template.has_resource_properties(
+        "AWS::SQS::Queue", {"QueueName": "example-agent-dev-pipelines-desktop-dlq"}
+    )
+
+
+def test_run_table_is_kept_with_point_in_time_recovery(template: Template) -> None:
+    template.has_resource(
+        "AWS::DynamoDB::Table",
+        {
+            "DeletionPolicy": "Retain",
+            "Properties": {
+                "TableName": "example-agent-dev-pipeline-runs",
+                "KeySchema": [
+                    {"AttributeName": "run_id", "KeyType": "HASH"},
+                    {"AttributeName": "seq", "KeyType": "RANGE"},
+                ],
+                "PointInTimeRecoverySpecification": {"PointInTimeRecoveryEnabled": True},
+            },
+        },
+    )
+
+
+def test_grant_callbacks_scopes_executors_to_the_orchestrator(tmp_path: Path) -> None:
+    stack = _stack(tmp_path)
+    worker = iam.Role(stack, "Worker", assumed_by=iam.AccountRootPrincipal())
+    stack.grant_callbacks(worker)
+    statement = next(
+        st
+        for res in Template.from_stack(stack).find_resources("AWS::IAM::Policy").values()
+        for st in res["Properties"]["PolicyDocument"]["Statement"]
+        if st["Action"] == list(CALLBACK_ACTIONS)
+    )
+    assert len(statement["Resource"]) == 2
+
+
+@pytest.mark.parametrize("missing", ["sandbox_runtime_arn", "harness_runtime_arn"])
+def test_required_runtime_arns(tmp_path: Path, missing: str) -> None:
+    with pytest.raises(ValueError, match=missing):
+        _stack(tmp_path, **{missing: ""})
