@@ -58,7 +58,7 @@ fn run_job_at(
     })
 }
 
-fn slug(text: &str) -> String {
+pub(super) fn slug(text: &str) -> String {
     text.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() {

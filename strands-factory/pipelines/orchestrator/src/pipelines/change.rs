@@ -38,11 +38,10 @@ use crate::transport::Transport;
 /// The three review lenses, in the order they run and report.
 pub(crate) const LENSES: [Lens; 3] = [Lens::Reviewer, Lens::ApiBarRaiser, Lens::AdversarialTester];
 
-/// Every hard gate, in the runner's order.
-const GATES: [Gate; 15] = [
+/// The hard gates every review round runs, in the runner's order.
+const GATES: [Gate; 14] = [
     Gate::RepoCi,
     Gate::VersionMatrix,
-    Gate::Integration,
     Gate::ChangedLineCoverage,
     Gate::Mutation,
     Gate::SuiteDiff,
@@ -56,6 +55,9 @@ const GATES: [Gate; 15] = [
     Gate::PropertyTests,
     Gate::Proofs,
 ];
+/// The gates only a change's final round runs, once nothing else is open: integration tests
+/// against real models, and the repository's real CI on the agent fork.
+const FINAL_GATES: [Gate; 2] = [Gate::Integration, Gate::UpstreamCi];
 /// The gates that judge a change against its plan, which a run without a plan skips.
 const PLAN_GATES: [Gate; 5] = [
     Gate::ChangeMap,
@@ -202,6 +204,13 @@ impl Work {
             self.previous.push(uri.clone());
         }
         self.last = evaluation;
+    }
+
+    /// Adds the final round's gates to the last round's measurement: their checks join the
+    /// round's, and their failures are its open gate items.
+    fn record_final(&mut self, checks: Vec<String>, gates: Vec<Item>) {
+        self.last.checks.extend(checks);
+        self.last.gates = gates;
     }
 
     fn settled(&self, item: &Item) -> bool {
@@ -450,7 +459,12 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                 work.carried()
             } else {
                 self.evaluate(brief, work, stage, r).await?;
-                work.open()
+                let mut open = work.open();
+                if open.is_empty() && stage == Stage::Review {
+                    self.final_round(work, r).await?;
+                    open = work.open();
+                }
+                open
             };
             if open.is_empty() {
                 return Ok(Converged::Clean);
@@ -589,6 +603,30 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             })
             .await?;
         work.record(evaluation);
+        Ok(())
+    }
+
+    /// The final round of a clean review round `r`: the final gates on the same head. Their
+    /// failures become the round's open gate items, so the loop fixes them and reaches the final
+    /// round again once everything else is clean.
+    async fn final_round(&mut self, work: &mut Work, r: u32) -> Result<(), BoxError> {
+        let step = format!("round-{r}-final");
+        let input = RoleInput::Gates {
+            workspace: work.workspace.clone(),
+            plan: work.plan.clone(),
+            tests_commit: work.tests_commit.clone(),
+            gates: FINAL_GATES.to_vec(),
+        };
+        let job = self.job(&step, "gates", Executor::Sandbox, &input)?;
+        let result = self.run_job(job.clone()).await?;
+        let gates = output(&job, &result)?;
+        let (checks, items) = self
+            .read(format!("{step}/digest"), move |store| async move {
+                let report: GatesReport = read(&store, &gates).await?;
+                Ok((gate_checks(&report), gate_items(&report, &gates)))
+            })
+            .await?;
+        work.record_final(checks, items);
         Ok(())
     }
 

@@ -163,6 +163,7 @@ fn run_local(command: Command) -> Result<bool, String> {
             plan,
             gates: &gates,
             tests_commit: tests_commit.as_deref(),
+            upstream: None,
             deadline: started + Duration::from_secs(timeout),
             name: "local",
         },

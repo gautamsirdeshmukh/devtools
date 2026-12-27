@@ -15,8 +15,12 @@ pub enum Gate {
     RepoCi,
     /// The full supported Python and Node version matrix.
     VersionMatrix,
-    /// Integration tests against real models.
+    /// Integration tests against real models. Runs only in a change's final round.
     Integration,
+    /// The repository's own CI workflow, dispatched on the agent fork's run branch at the head:
+    /// the final parity check that the checks runtime's copy of CI hasn't drifted. Runs only in a
+    /// change's final round.
+    UpstreamCi,
     /// Every changed executable line is executed by a test.
     ChangedLineCoverage,
     /// Mutants of changed code are killed by the tests.

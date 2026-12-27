@@ -76,6 +76,41 @@ impl GitHub {
         Ok(body)
     }
 
+    /// Sends `method path`, authenticated with `token`, with an optional JSON body, and returns
+    /// the status and the body (`null` when empty). A non-success status is an answer, not an
+    /// error; the error is a request that got no answer.
+    pub(crate) fn call(
+        &self,
+        method: &reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+        token: Option<&str>,
+    ) -> Result<(u16, Value), String> {
+        let mut builder = Self::client()?
+            .request(method.clone(), format!("{}{path}", self.api))
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28");
+        if let Some(token) = token {
+            builder = builder.bearer_auth(token);
+        }
+        if let Some(body) = body {
+            builder = builder.json(body);
+        }
+        let response = builder
+            .send()
+            .map_err(|e| format!("{method} {path}: {}", e.without_url()))?;
+        let status = response.status().as_u16();
+        let text = response
+            .text()
+            .map_err(|e| format!("{method} {path}: {}", e.without_url()))?;
+        let value = if text.trim().is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(&text).unwrap_or(Value::String(text))
+        };
+        Ok((status, value))
+    }
+
     fn get(&self, path: &str) -> Result<Value, String> {
         self.request(Self::client()?.get(format!("{}{path}", self.api)))
             .map_err(|e| format!("GET {path}: {e}"))

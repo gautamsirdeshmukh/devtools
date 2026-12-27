@@ -15,7 +15,12 @@
         },
         {
           "const": "integration",
-          "description": "Integration tests against real models.",
+          "description": "Integration tests against real models. Runs only in a change's final round.",
+          "type": "string"
+        },
+        {
+          "const": "upstream-ci",
+          "description": "The repository's own CI workflow, dispatched on the agent fork's run branch at the head:\nthe final parity check that the checks runtime's copy of CI hasn't drifted. Runs only in a\nchange's final round.",
           "type": "string"
         },
         {

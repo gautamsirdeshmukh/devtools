@@ -43,6 +43,7 @@ async fn the_happy_path_plans_tests_first_implements_reviews_and_publishes_on_ap
             "round-2/lens-api-bar-raiser",
             "round-2/lens-adversarial-tester",
             "round-2/verifier",
+            "round-2-final/gates",
             "publish-1/publish",
         ]
     );
@@ -67,20 +68,6 @@ async fn the_happy_path_plans_tests_first_implements_reviews_and_publishes_on_ap
         panic!("implementer input");
     };
     assert_eq!(workspace.head, "tests1");
-    let RoleInput::Gates {
-        gates,
-        workspace,
-        tests_commit,
-        ..
-    } = run.input("round-2/gates")
-    else {
-        panic!("gates input");
-    };
-    assert_eq!(gates.len(), 15, "every gate runs on the change");
-    assert_eq!(workspace.head, "impl1");
-    // The fail-first gate still runs on the tests commit.
-    assert_eq!(tests_commit.as_deref(), Some("tests1"));
-
     let packet = run.packet(1);
     assert_eq!(packet.verdict, Verdict::Ready);
     assert_eq!(
@@ -92,7 +79,7 @@ async fn the_happy_path_plans_tests_first_implements_reviews_and_publishes_on_ap
         packet.details.changes,
         ["src/retry.py: pass the timeout to the retried call"]
     );
-    assert_eq!(packet.details.checks, ["repo-ci: passed (412/412 passed)"]);
+    assert_eq!(packet.details.checks[0], "repo-ci: passed (412/412 passed)");
     let PublishAction::OpenPullRequest {
         head,
         base,
@@ -208,6 +195,7 @@ fn disputed_finding(h: &mut Harness, outcome: pipelines_protocol::roles::RulingO
     fix(h, 2, "fix2", vec![disputed("r1")]);
     h.job("dispute-2-1/lens-reviewer", RULING, &ruling("r1", outcome));
     round(h, 3, &pass(), r1(), &[("r1", Tier::Yellow)]);
+    final_gates(h, 3, &final_pass());
 }
 
 #[tokio::test]
@@ -305,6 +293,7 @@ async fn a_surviving_mutant_argued_equivalent_goes_to_the_adversarial_tester() {
         &ruling("mutation-3", RulingOutcome::Withdrawn),
     );
     round(&mut h, 3, &survivor(), Vec::new(), &[]);
+    final_gates(&mut h, 3, &final_pass());
 
     let run = h.run(implement()).await;
 
@@ -440,7 +429,7 @@ async fn a_send_back_reenters_at_the_fix_step_with_the_notes_as_an_owner_item() 
     assert_eq!(items[0].description, "rename the helper");
     let sent = run.sent();
     assert_eq!(
-        sent[12], "fix-3/fixer",
+        sent[13], "fix-3/fixer",
         "nothing runs between the send-back and the fix"
     );
     let packet = run.packet(2);
@@ -533,11 +522,12 @@ async fn a_job_whose_heartbeat_stops_is_sent_again_after_a_wait() {
     h.reply("round-2/gates", CallbackReply::heartbeat_timeout());
     h.job("round-2-resend-2/gates", GATES, &pass());
     lenses(&mut h, 2, Vec::new(), &[]);
+    final_gates(&mut h, 2, &final_pass());
 
     let run = h.run(implement()).await;
 
     let sent = run.sent();
-    assert_eq!(sent.iter().filter(|op| op.ends_with("/gates")).count(), 3);
+    assert_eq!(sent.iter().filter(|op| op.ends_with("/gates")).count(), 4);
     assert!(sent.contains(&"round-2-resend-2/gates".to_owned()));
     let wait = run
         .result
@@ -783,6 +773,7 @@ async fn drafted_issues_for_pre_existing_bugs_are_filed_only_on_approve() {
         ),
     );
     h.job("round-2/verifier", VERDICTS, &verification);
+    final_gates(&mut h, 2, &final_pass());
 
     let run = h.run(implement()).await;
 
@@ -811,4 +802,92 @@ async fn a_parity_gap_the_plan_leaves_is_flagged_with_an_offer_to_port() {
     assert_eq!(packet.needs_you[0].id, "parity-1");
     assert_eq!(packet.needs_you[0].kind, NeedsYouKind::ParityGap);
     assert_eq!(packet.needs_you[0].choices, ["start a port run"]);
+}
+
+#[tokio::test]
+async fn integration_and_upstream_ci_run_only_in_the_final_round() {
+    let mut h = Harness::default();
+    built(&mut h);
+    clean_round(&mut h, 2);
+    h.owner(1, Decision::Approve).publish(1);
+
+    let run = h.run(implement()).await;
+
+    for op in ["round-1/gates", "round-2/gates"] {
+        let RoleInput::Gates { gates, .. } = run.input(op) else {
+            panic!("gates input");
+        };
+        assert!(
+            !gates.contains(&Gate::Integration) && !gates.contains(&Gate::UpstreamCi),
+            "{op}: {gates:?}"
+        );
+    }
+    let RoleInput::Gates { gates, .. } = run.input("round-2-final/gates") else {
+        panic!("final gates input");
+    };
+    assert_eq!(gates, [Gate::Integration, Gate::UpstreamCi]);
+    let RoleInput::Gates {
+        gates,
+        workspace,
+        tests_commit,
+        ..
+    } = run.input("round-2/gates")
+    else {
+        panic!("gates input");
+    };
+    assert_eq!(
+        gates.len(),
+        14,
+        "every gate but the final round's runs on the change"
+    );
+    assert_eq!(workspace.head, "impl1");
+    // The fail-first gate still runs on the tests commit.
+    assert_eq!(tests_commit.as_deref(), Some("tests1"));
+
+    assert_eq!(
+        run.packet(1).details.checks,
+        [
+            "repo-ci: passed (412/412 passed)",
+            "integration: passed (38/38 passed)",
+            "upstream-ci: passed (ci.yml: 41 jobs passed)",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_failing_final_round_goes_back_to_fixing_and_runs_again_once_clean() {
+    let mut h = Harness::default();
+    built(&mut h);
+    review(&mut h, 2, &pass(), Vec::new(), &[]);
+    final_gates(
+        &mut h,
+        2,
+        &gates(vec![gate_failure(
+            Gate::Integration,
+            "integration-test_retry",
+        )]),
+    );
+    fix(&mut h, 2, "fix2", vec![fixed("integration-test_retry")]);
+    clean_round(&mut h, 3);
+    h.owner(1, Decision::Approve).publish(1);
+
+    let run = h.run(implement()).await;
+
+    let sent = run.sent();
+    let at = |op: &str| sent.iter().position(|s| s == op).expect(op);
+    assert!(at("round-2-final/gates") < at("fix-2/fixer"));
+    assert!(at("fix-2/fixer") < at("round-3/gates"));
+    assert!(at("round-3/verifier") < at("round-3-final/gates"));
+    let RoleInput::Fixer { items, .. } = run.input("fix-2/fixer") else {
+        panic!("fixer input");
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, "integration-test_retry");
+    let packet = run.packet(1);
+    assert_eq!(packet.verdict, Verdict::Ready);
+    assert_eq!(
+        run.packets().len(),
+        1,
+        "no packet before the final round is clean"
+    );
 }

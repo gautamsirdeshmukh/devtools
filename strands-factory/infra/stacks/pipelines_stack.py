@@ -291,8 +291,8 @@ class PipelinesStack(Stack):
             self,
             "AgentGitHubToken",
             secret_name=f"{naming.hyphen}-pipelines-agent-github-token",
-            description="The agents' fine-grained GitHub token (Contents read/write, Metadata "
-            "read). Set its value by hand.",
+            description="The agents' fine-grained GitHub token (Contents read/write, Actions "
+            "read/write, Metadata read on the agent forks). Set its value by hand.",
             removal_policy=RemovalPolicy.RETAIN,
         )
 

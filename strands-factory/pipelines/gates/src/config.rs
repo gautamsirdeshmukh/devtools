@@ -29,10 +29,52 @@ pub struct Config {
     pub security: Security,
     /// The packages, by name.
     pub packages: BTreeMap<String, Package>,
+    /// The repository's own CI workflow, which [`UpstreamCi`](pipelines_protocol::gates::Gate::UpstreamCi)
+    /// dispatches on the agent fork. Without it, that gate doesn't apply.
+    #[serde(default)]
+    pub upstream_ci: Option<UpstreamCi>,
 }
 
 fn default_timeout() -> u64 {
     3600
+}
+
+/// The repository's CI workflow, run for real on the agent fork.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpstreamCi {
+    /// The workflow file, such as `ci.yml`. It must have a `workflow_dispatch` trigger.
+    pub workflow: String,
+    /// `workflow_dispatch` inputs.
+    #[serde(default)]
+    pub inputs: BTreeMap<String, String>,
+    /// Jobs that must run and succeed, by name: typically the workflow's aggregate gate job.
+    pub required_jobs: Vec<String>,
+    /// Jobs allowed to be skipped, by the name of their top-level job (the part before ` / `):
+    /// the workflow's own allowed skips, such as path-filtered jobs. Any other skipped job fails.
+    #[serde(default)]
+    pub allowed_skips: Vec<String>,
+    /// The longest wait for the run to finish, in seconds.
+    #[serde(default = "default_upstream_timeout")]
+    pub timeout_secs: u64,
+    /// How long a job may stay queued before the gate decides no runner will take it.
+    #[serde(default = "default_queue_timeout")]
+    pub queue_timeout_secs: u64,
+    /// How often the run is polled, in milliseconds.
+    #[serde(default = "default_poll_ms")]
+    pub poll_ms: u64,
+}
+
+fn default_upstream_timeout() -> u64 {
+    7200
+}
+
+fn default_queue_timeout() -> u64 {
+    900
+}
+
+fn default_poll_ms() -> u64 {
+    15_000
 }
 
 /// The security scanners run on the diff.
@@ -380,6 +422,14 @@ impl Config {
             }
             if let Some(Mutation::CosmicRay { workers: 0, .. }) = package.mutation {
                 return invalid(format!("{name}: cosmic-ray needs at least one worker"));
+            }
+        }
+        if let Some(upstream) = &self.upstream_ci {
+            if upstream.workflow.trim().is_empty() {
+                return invalid("upstream_ci: no workflow".into());
+            }
+            if upstream.required_jobs.is_empty() {
+                return invalid("upstream_ci: no required jobs".into());
             }
         }
         Ok(())

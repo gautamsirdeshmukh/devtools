@@ -541,6 +541,26 @@ pub fn pass() -> GatesReport {
     gates(Vec::new())
 }
 
+/// A passing final round: integration tests and the repository's real CI.
+pub fn final_pass() -> GatesReport {
+    let passed = |gate, summary: &str| GateResult {
+        gate,
+        status: GateStatus::Passed,
+        summary: summary.into(),
+        failures: Vec::new(),
+        commands: Vec::new(),
+        log_uri: None,
+    };
+    GatesReport {
+        head: "head".into(),
+        base: BASE.into(),
+        results: vec![
+            passed(Gate::Integration, "38/38 passed"),
+            passed(Gate::UpstreamCi, "ci.yml: 41 jobs passed"),
+        ],
+    }
+}
+
 /// A report with repo-ci passing and `failures`.
 pub fn gates(failures: Vec<GateResult>) -> GatesReport {
     let mut results = vec![GateResult {
@@ -688,8 +708,22 @@ pub fn tests_written(h: &mut Harness, r: u32) {
 }
 
 /// Review round `r`: `gates`, the reviewer reporting `findings`, the other lenses nothing, and
-/// the verifier keeping `kept`.
+/// the verifier keeping `kept`. A round that leaves nothing open also gets a passing final round.
 pub fn round(
+    h: &mut Harness,
+    r: u32,
+    gates: &GatesReport,
+    findings: Vec<Finding>,
+    kept: &[(&str, Tier)],
+) {
+    review(h, r, gates, findings, kept);
+    if gates.passed() && kept.is_empty() {
+        final_gates(h, r, &final_pass());
+    }
+}
+
+/// Review round `r` without its final round.
+pub fn review(
     h: &mut Harness,
     r: u32,
     gates: &GatesReport,
@@ -698,6 +732,11 @@ pub fn round(
 ) {
     h.job(&format!("round-{r}/gates"), GATES, gates);
     lenses(h, r, findings, kept);
+}
+
+/// The final round after clean review round `r`: the integration and upstream CI gates.
+pub fn final_gates(h: &mut Harness, r: u32, gates: &GatesReport) {
+    h.job(&format!("round-{r}-final/gates"), GATES, gates);
 }
 
 /// The lenses and verifier of round `r`.

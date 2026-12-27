@@ -262,6 +262,7 @@ fn run(
             plan,
             gates,
             tests_commit,
+            upstream: None,
             deadline: Instant::now() + Duration::from_secs(600),
             name: "fixture",
         },
