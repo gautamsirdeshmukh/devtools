@@ -176,6 +176,8 @@ dashboard = DashboardStack(
     # The Vite dev ports as sign-in redirects and CORS origins, for `npm run dev` against this
     # deployment. Never on by default outside env=dev.
     dev_callbacks=ctx_bool("dev_callbacks", naming.env == "dev"),
+    # Strands Desktop's app-link sign-in redirect. Off unless a deployment asks for it.
+    desktop_callback=ctx_bool("desktop_callback", False),
     # When a runtime arn is known (post `strandly deploy`), wire up the dashboard's chat tab:
     # the read Lambda gets scoped InvokeAgentRuntime + STRANDLY_RUNTIME_ARN. Absent it, chat 503s.
     runtime_arn=ctx("runtime_arn"),

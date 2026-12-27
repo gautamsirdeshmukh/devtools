@@ -76,6 +76,10 @@ class ActionsIngress:
     default_branch: str = "main"
 
 
+
+# Strands Desktop's sign-in redirect (``desktop_callback``): a custom-scheme app link, PKCE only.
+DESKTOP_CALLBACK = "strands-desktop://deployments/signed-in"
+
 class DashboardStack(Stack):
     def __init__(
         self,
@@ -91,6 +95,7 @@ class DashboardStack(Stack):
         portal_identity: dict[str, object] | None = None,
         actions: ActionsIngress | None = None,
         dev_callbacks: bool = False,
+        desktop_callback: bool = False,
         **kwargs: object,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -105,6 +110,9 @@ class DashboardStack(Stack):
         self._dev_origins: tuple[str, ...] = (
             ("http://localhost:5173", "http://localhost:5174") if dev_callbacks else ()
         )
+        # Strands Desktop's sign-in returns to its app link. Opt-in: any app on a machine can
+        # claim a URL scheme, so a deployment turns it on only for a desktop app it trusts.
+        self._desktop_redirects: tuple[str, ...] = (DESKTOP_CALLBACK,) if desktop_callback else ()
 
         # Reference the Data stack's run-ledger by its deterministic name (no cross-stack import →
         # no Fn::ImportValue/export → Data can be re-deployed freely). grant_index_permissions +
@@ -334,6 +342,7 @@ class DashboardStack(Stack):
                     # `strandly login`'s loopback redirect (the CLI PKCE flow, see
                     # cli/strandly-mcp/src/strandly_mcp/auth.py LOGIN_REDIRECTS).
                     "http://localhost:8765/callback",
+                    *self._desktop_redirects,
                 ],
                 logout_urls=[portal_url, f"{portal_url}/", *dev_redirects],
             ),
