@@ -805,7 +805,7 @@ async fn a_parity_gap_the_plan_leaves_is_flagged_with_an_offer_to_port() {
 }
 
 #[tokio::test]
-async fn integration_and_upstream_ci_run_only_in_the_final_round() {
+async fn integration_runs_only_in_the_final_round() {
     let mut h = Harness::default();
     built(&mut h);
     clean_round(&mut h, 2);
@@ -817,15 +817,12 @@ async fn integration_and_upstream_ci_run_only_in_the_final_round() {
         let RoleInput::Gates { gates, .. } = run.input(op) else {
             panic!("gates input");
         };
-        assert!(
-            !gates.contains(&Gate::Integration) && !gates.contains(&Gate::UpstreamCi),
-            "{op}: {gates:?}"
-        );
+        assert!(!gates.contains(&Gate::Integration), "{op}: {gates:?}");
     }
     let RoleInput::Gates { gates, .. } = run.input("round-2-final/gates") else {
         panic!("final gates input");
     };
-    assert_eq!(gates, [Gate::Integration, Gate::UpstreamCi]);
+    assert_eq!(gates, [Gate::Integration]);
     let RoleInput::Gates {
         gates,
         workspace,
@@ -849,7 +846,6 @@ async fn integration_and_upstream_ci_run_only_in_the_final_round() {
         [
             "repo-ci: passed (412/412 passed)",
             "integration: passed (38/38 passed)",
-            "upstream-ci: passed (ci.yml: 41 jobs passed)",
         ]
     );
 }

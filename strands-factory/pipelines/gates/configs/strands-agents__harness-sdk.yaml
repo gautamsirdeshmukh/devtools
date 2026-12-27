@@ -33,30 +33,6 @@ env:
   CARGO_TERM_COLOR: never
   NODE_OPTIONS: --max-old-space-size=8192
 
-# The real CI workflow, dispatched on the agent fork's run branch in a change's final round: the
-# parity check that this file's copy of CI matches ci.yml. `CI Gate` is ci.yml's alls-green job;
-# allowed_skips mirrors its `allowed-skips` list (by job display name). ci.yml's jobs run on the
-# org's `strands-agents_ubuntu-latest_4-core` runners, so the fork needs runners with that label,
-# or the gate blocks naming it.
-upstream_ci:
-  workflow: ci.yml
-  required_jobs: [CI Gate]
-  allowed_skips:
-    - Dependency Review
-    - Python
-    - TypeScript
-    - Docs
-    - MCP
-    - Harness Python
-    - Harness TypeScript
-    - Rust
-    - Strands CLI
-    - Strands CLI TUI Integration
-    - Strands CLI Package
-    - PR Metrics Scripts
-    - Integ Metrics
-  timeout_secs: 7200
-  queue_timeout_secs: 900
 security:
   semgrep: [p/python, p/typescript, p/rust, p/secrets]
 

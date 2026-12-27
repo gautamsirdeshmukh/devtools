@@ -221,12 +221,6 @@ impl Workspace {
         })
     }
 
-    /// When the job must be done.
-    #[must_use]
-    pub fn deadline(&self) -> Instant {
-        self.deadline
-    }
-
     /// Whether `step`'s conditions hold for this change.
     #[must_use]
     pub fn applies(&self, step: &Step) -> bool {

@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::Config;
 use crate::exec::Sandbox;
-use crate::gates::{Context, PlanState, Upstream, Verdict, evaluate, slug};
+use crate::gates::{Context, PlanState, Verdict, evaluate, slug};
 use crate::git::Repo;
 use crate::workspace::{Setup, Workspace};
 
@@ -84,8 +84,6 @@ pub struct Request<'a> {
     /// The commit holding only the plan's tests, which `TestsFailFirst` runs. `None` when the run
     /// wrote no tests.
     pub tests_commit: Option<&'a str>,
-    /// Where `UpstreamCi` dispatches. `None` without GitHub access, which blocks that gate.
-    pub upstream: Option<Upstream>,
     /// When the report must be done.
     pub deadline: Instant,
     /// A name for the job's directory, unique among jobs (never the callback id).
@@ -225,7 +223,7 @@ pub fn run(
         .tests_commit
         .map(|c| repo.resolve(c).map_err(|e| e.to_string()))
         .transpose()?;
-    let ctx = Context::new(&ws, request.plan, tests_commit).with_upstream(request.upstream);
+    let ctx = Context::new(&ws, request.plan, tests_commit);
     let verdicts = evaluate(&ctx, request.gates);
     drop(ctx);
     sandbox.kill_all();

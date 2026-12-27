@@ -554,10 +554,7 @@ pub fn final_pass() -> GatesReport {
     GatesReport {
         head: "head".into(),
         base: BASE.into(),
-        results: vec![
-            passed(Gate::Integration, "38/38 passed"),
-            passed(Gate::UpstreamCi, "ci.yml: 41 jobs passed"),
-        ],
+        results: vec![passed(Gate::Integration, "38/38 passed")],
     }
 }
 
@@ -734,7 +731,7 @@ pub fn review(
     lenses(h, r, findings, kept);
 }
 
-/// The final round after clean review round `r`: the integration and upstream CI gates.
+/// The final round after clean review round `r`: the integration gate.
 pub fn final_gates(h: &mut Harness, r: u32, gates: &GatesReport) {
     h.job(&format!("round-{r}-final/gates"), GATES, gates);
 }

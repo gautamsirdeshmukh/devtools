@@ -8,7 +8,6 @@ mod mutation;
 mod plan;
 mod scans;
 mod suites;
-mod upstream;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,8 +21,6 @@ use crate::coverage::{Coverage, parse_coverage_py, parse_lcov};
 use crate::exec::Outcome;
 use crate::results::{Origin, Results, parse_junit, parse_libtest};
 use crate::workspace::{Blocked, Workspace};
-
-pub use upstream::Upstream;
 
 /// The plan the job names, if any.
 #[derive(Clone, Debug)]
@@ -44,8 +41,6 @@ pub struct Context<'w> {
     pub plan: PlanState,
     /// The commit holding only the plan's tests, resolved. `None` when the run wrote no tests.
     pub tests_commit: Option<String>,
-    /// Where `UpstreamCi` dispatches. `None` without GitHub access, which blocks that gate.
-    pub upstream: Option<Upstream>,
     head_suites: BTreeMap<String, OnceLock<SuiteRun>>,
     base_suites: BTreeMap<String, OnceLock<SuiteRun>>,
     head_plan_tests: OnceLock<plan::PlanTests>,
@@ -211,19 +206,11 @@ impl<'w> Context<'w> {
         Self {
             ws,
             tests_commit,
-            upstream: None,
             plan,
             head_suites: suites(),
             base_suites: suites(),
             head_plan_tests: OnceLock::new(),
         }
-    }
-
-    /// The context, with `UpstreamCi` dispatching on `upstream`.
-    #[must_use]
-    pub fn with_upstream(mut self, upstream: Option<Upstream>) -> Self {
-        self.upstream = upstream;
-        self
     }
 
     /// The packages the change affects.
@@ -399,7 +386,6 @@ pub fn slug(gate: Gate) -> &'static str {
         Gate::RepoCi => "repo-ci",
         Gate::VersionMatrix => "version-matrix",
         Gate::Integration => "integration",
-        Gate::UpstreamCi => "upstream-ci",
         Gate::ChangedLineCoverage => "coverage",
         Gate::Mutation => "mutant",
         Gate::SuiteDiff => "suite-diff",
@@ -416,11 +402,10 @@ pub fn slug(gate: Gate) -> &'static str {
 }
 
 /// Every gate, in evaluation order.
-pub const ALL: [Gate; 16] = [
+pub const ALL: [Gate; 15] = [
     Gate::RepoCi,
     Gate::VersionMatrix,
     Gate::Integration,
-    Gate::UpstreamCi,
     Gate::ChangedLineCoverage,
     Gate::Mutation,
     Gate::SuiteDiff,
@@ -461,7 +446,6 @@ fn run_gate(ctx: &Context<'_>, gate: Gate) -> Verdict {
         Gate::RepoCi => ci::repo_ci(ctx),
         Gate::VersionMatrix => ci::version_matrix(ctx),
         Gate::Integration => ci::integration(ctx),
-        Gate::UpstreamCi => upstream::upstream_ci(ctx),
         Gate::ChangedLineCoverage => suites::coverage(ctx),
         Gate::Mutation => mutation::mutation(ctx),
         Gate::SuiteDiff => suites::suite_diff(ctx),

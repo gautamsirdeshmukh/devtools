@@ -8,8 +8,7 @@ access: it long-polls the Pipelines stack's desktop queue and calls AWS and GitH
 - The `Pipelines` stack is deployed (`-c pipelines_enabled=true`). Note its outputs:
   `DesktopJobsQueueUrl`, `RunTableName`, `ArtifactsBucketName`, `AgentTokenSecretArn` and
   `WorkerPolicyArn`.
-- The agents' fine-grained GitHub token (Contents read/write, Actions read/write, Metadata read on
-  the forks; the checks runtime dispatches the repository's CI on the fork with it) is
+- The agents' fine-grained GitHub token (Contents read/write, Metadata read on the forks) is
   stored as the value of the `AgentTokenSecretArn` secret, or in a file readable only by you.
 - An AWS profile for the worker whose role has the `WorkerPolicyArn` managed policy attached.
 - `claude` and `codex` are installed and signed in, and a tiny headless prompt works with each.

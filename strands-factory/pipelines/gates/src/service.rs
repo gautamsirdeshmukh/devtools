@@ -16,13 +16,12 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use pipelines_protocol::gates::Gate;
 use pipelines_protocol::inputs::RoleInput;
 use pipelines_protocol::job::{JobEnvelope, JobResult, Measured, Outcome};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
-use crate::gates::{PlanState, Upstream};
+use crate::gates::PlanState;
 use crate::intake::{self, GitHub, IntakeInput};
 use crate::runner::{self, Request, Settings, Source, Store};
 
@@ -285,16 +284,6 @@ async fn run_job<B: Backend>(shared: &Arc<Shared<B>>, job: Accepted) -> JobResul
             };
         }
     };
-    // Only UpstreamCi talks to GitHub; without access the gate is blocked, never the job.
-    let upstream = if input.gates.contains(&Gate::UpstreamCi) {
-        shared.backend.github().await.ok().map(|github| Upstream {
-            github,
-            fork: input.workspace.fork.clone(),
-            branch: input.workspace.branch.clone(),
-        })
-    } else {
-        None
-    };
     let outcome = tokio::task::spawn_blocking(move || {
         let plan = match &input.plan {
             None => PlanState::Absent,
@@ -309,7 +298,6 @@ async fn run_job<B: Backend>(shared: &Arc<Shared<B>>, job: Accepted) -> JobResul
                 plan,
                 gates: &input.gates,
                 tests_commit: input.tests_commit.as_deref(),
-                upstream,
                 deadline,
                 name: &name,
             },

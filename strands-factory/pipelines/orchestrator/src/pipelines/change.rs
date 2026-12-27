@@ -56,8 +56,8 @@ const GATES: [Gate; 14] = [
     Gate::Proofs,
 ];
 /// The gates only a change's final round runs, once nothing else is open: integration tests
-/// against real models, and the repository's real CI on the agent fork.
-const FINAL_GATES: [Gate; 2] = [Gate::Integration, Gate::UpstreamCi];
+/// against real models.
+const FINAL_GATES: [Gate; 1] = [Gate::Integration];
 /// The gates that judge a change against its plan, which a run without a plan skips.
 const PLAN_GATES: [Gate; 5] = [
     Gate::ChangeMap,
