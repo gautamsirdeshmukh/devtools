@@ -25,7 +25,31 @@ fn run_job(
     steps: &[Step],
     vars: &[(&str, &str)],
 ) -> Result<Ran, Blocked> {
-    let mut job = ws.job(package_name, &ws.head, label, toolchain, &package.dir)?;
+    run_job_at(
+        ws,
+        &ws.head,
+        package_name,
+        package,
+        label,
+        toolchain,
+        steps,
+        vars,
+    )
+}
+
+/// Runs `steps` in a fresh checkout of `commit`.
+#[allow(clippy::too_many_arguments)] // reason: run_job's arguments plus the commit
+fn run_job_at(
+    ws: &Workspace,
+    commit: &str,
+    package_name: &str,
+    package: &Package,
+    label: &str,
+    toolchain: &Toolchain,
+    steps: &[Step],
+    vars: &[(&str, &str)],
+) -> Result<Ran, Blocked> {
+    let mut job = ws.job(package_name, commit, label, toolchain, &package.dir)?;
     let failed = job.run_steps(steps, vars)?;
     Ok(Ran {
         commands: job.commands.clone(),
@@ -59,11 +83,14 @@ fn first_line(script: &str) -> &str {
 }
 
 /// `RepoCi`: every CI job of every affected package, each in a fresh checkout of the head, plus
-/// the package's unit suite.
+/// the package's unit suite. A job that fails on the head runs again on the base: when it fails
+/// at the same step there, the failure predates the change (an upstream that moved, a broken
+/// main) and is reported in the summary instead of failing the gate.
 pub(super) fn repo_ci(ctx: &Context<'_>) -> Verdict {
     let ws = ctx.ws;
     let mut tally = Tally::default();
     let mut ran = 0usize;
+    let mut pre_existing = Vec::new();
     std::thread::scope(|scope| {
         let mut handles = Vec::new();
         for (name, package) in ctx.affected() {
@@ -90,12 +117,17 @@ pub(super) fn repo_ci(ctx: &Context<'_>) -> Verdict {
             .filter(|(_, p)| p.suite.is_some())
             .map(|(name, _)| (name, scope.spawn(move || ctx.head_suite(name).map(|_| ()))))
             .collect();
-        for (name, job, handle) in handles {
+        for (name, ci_job, handle) in handles {
             ran += 1;
             match handle.join() {
                 Ok(Ok(result)) => {
                     tally.ran(&result.commands, &result.log);
                     if let Some((script, outcome)) = result.failed {
+                        if fails_on_base(ws, ctx, name, ci_job, &script, &mut tally) {
+                            pre_existing.push(format!("{name} / {ci_job}"));
+                            continue;
+                        }
+                        let job = ci_job;
                         tally.fail(
                             format!("repo-ci-{name}-{}", slug(job)),
                             format!(
@@ -107,8 +139,8 @@ pub(super) fn repo_ci(ctx: &Context<'_>) -> Verdict {
                         );
                     }
                 }
-                Ok(Err(Blocked(reason))) => tally.block(format!("{name} / {job}: {reason}")),
-                Err(_) => tally.block(format!("{name} / {job}: the job's runner panicked")),
+                Ok(Err(Blocked(reason))) => tally.block(format!("{name} / {ci_job}: {reason}")),
+                Err(_) => tally.block(format!("{name} / {ci_job}: the job's runner panicked")),
             }
         }
         for (name, handle) in suites {
@@ -124,10 +156,54 @@ pub(super) fn repo_ci(ctx: &Context<'_>) -> Verdict {
         return Verdict::not_applicable("the change affects no package with CI jobs");
     }
     let packages: Vec<&str> = ctx.affected().map(|(n, _)| n.as_str()).collect();
-    tally.finish(
+    let mut verdict = tally.finish(
         "repo-ci",
         format!("{ran} jobs passed ({})", packages.join(", ")),
-    )
+    );
+    if !pre_existing.is_empty() {
+        verdict.summary = format!(
+            "{}; {} failing on the base too, not caused by the change: {}",
+            verdict.summary,
+            pre_existing.len(),
+            pre_existing.join(", ")
+        );
+    }
+    verdict
+}
+
+/// Whether the CI job `ci_job` of `name`, which failed at `script` on the head, fails at the same
+/// step on the base.
+fn fails_on_base(
+    ws: &Workspace,
+    ctx: &Context<'_>,
+    name: &str,
+    ci_job: &str,
+    script: &str,
+    tally: &mut Tally,
+) -> bool {
+    let Some(package) = ctx.ws.config.packages.get(name) else {
+        return false;
+    };
+    let Some(job) = package.ci.iter().find(|j| j.name == ci_job) else {
+        return false;
+    };
+    let label = format!("{}-base", slug(&job.name));
+    match run_job_at(
+        ws,
+        &ws.base,
+        name,
+        package,
+        &label,
+        &job.toolchain,
+        &job.steps,
+        &[],
+    ) {
+        Ok(base) => {
+            tally.ran(&base.commands, &base.log);
+            base.failed.is_some_and(|(failed, _)| failed == script)
+        }
+        Err(_) => false,
+    }
 }
 
 /// Records the head suite's run, and a failure naming its failing tests when it failed.

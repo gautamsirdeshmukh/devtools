@@ -36,6 +36,12 @@ packages:
         if_changed: ["docs/**"]
         steps:
           - run: "false"
+      - name: Broken upstream
+        steps:
+          - run: exit 3
+      - name: No mean yet
+        steps:
+          - run: "! grep -q mean src/calc.py"
     suite:
       framework: pytest
       run: |
@@ -277,6 +283,36 @@ fn ids(result: &GateResult) -> Vec<&str> {
     result.failures.iter().map(|f| f.id.as_str()).collect()
 }
 
+/// `RepoCi` on the fixture: the CI job passes, the job gated on `docs/**` is skipped, the job that also
+/// fails on the base is pre-existing, the job the change breaks fails, and the suite fails.
+fn assert_repo_ci(repo_ci: &GateResult) {
+    assert_eq!(repo_ci.status, GateStatus::Failed);
+    assert_eq!(
+        ids(repo_ci),
+        ["repo-ci-pkg-no-mean-yet", "repo-ci-pkg-suite"]
+    );
+    assert!(
+        repo_ci.failures[1]
+            .message
+            .contains("1 failing test: pkg/tests/test_calc.py::test_new_broken")
+    );
+    assert!(
+        repo_ci
+            .summary
+            .contains("1 failing on the base too, not caused by the change: pkg / Broken upstream"),
+        "{}",
+        repo_ci.summary
+    );
+    assert!(
+        repo_ci
+            .commands
+            .iter()
+            .any(|c| c == "cd pkg && test -f src/calc.py")
+    );
+    assert!(!repo_ci.commands.iter().any(|c| c.contains("false")));
+    assert!(repo_ci.log_uri.is_some());
+}
+
 #[test]
 fn every_gate_reports_what_the_fixture_plants() -> Result<(), Error> {
     let tmp = tempfile::tempdir()?;
@@ -294,27 +330,7 @@ fn every_gate_reports_what_the_fixture_plants() -> Result<(), Error> {
     )?;
     let status = |g: Gate| results[&g].status;
 
-    // RepoCi: the CI job passes, the job gated on docs/** is skipped, the suite fails.
-    assert_eq!(status(Gate::RepoCi), GateStatus::Failed);
-    assert_eq!(ids(&results[&Gate::RepoCi]), ["repo-ci-pkg-suite"]);
-    assert!(
-        results[&Gate::RepoCi].failures[0]
-            .message
-            .contains("1 failing test: pkg/tests/test_calc.py::test_new_broken")
-    );
-    assert!(
-        results[&Gate::RepoCi]
-            .commands
-            .iter()
-            .any(|c| c == "cd pkg && test -f src/calc.py")
-    );
-    assert!(
-        !results[&Gate::RepoCi]
-            .commands
-            .iter()
-            .any(|c| c.contains("false"))
-    );
-    assert!(results[&Gate::RepoCi].log_uri.is_some());
+    assert_repo_ci(&results[&Gate::RepoCi]);
 
     // VersionMatrix: node 1 and 2 pass on their own PATH; node 9 isn't installed.
     assert_eq!(status(Gate::VersionMatrix), GateStatus::Blocked);
