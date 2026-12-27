@@ -302,6 +302,30 @@ impl Workspace {
         self.prepare(slot, root, package, label, toolchain, default_dir)
     }
 
+    /// Like [`Workspace::job`], but only when a slot is free now: `None` instead of waiting.
+    ///
+    /// A gate that already holds a slot takes more with this, never with [`Workspace::job`]:
+    /// waiting for a slot while holding one can deadlock once every slot is held by waiters.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Blocked`] when the checkout fails or the toolchain can't be prepared.
+    pub fn try_job(
+        &self,
+        package: &str,
+        commit: &str,
+        label: &str,
+        toolchain: &Toolchain,
+        default_dir: &str,
+    ) -> Result<Option<Job<'_>>, Blocked> {
+        let Some(slot) = self.slots.try_acquire()? else {
+            return Ok(None);
+        };
+        let root = self.checkout(commit, label)?;
+        self.prepare(slot, root, package, label, toolchain, default_dir)
+            .map(Some)
+    }
+
     /// Like [`Workspace::job`], in an existing checkout.
     ///
     /// # Errors
@@ -442,6 +466,15 @@ impl Slots {
         }
     }
 
+    /// A free slot, or `None` when every slot is taken.
+    fn try_acquire(&self) -> Result<Option<SlotGuard<'_>>, Blocked> {
+        let mut free = self
+            .free
+            .lock()
+            .map_err(|_| Blocked("slot lock poisoned".into()))?;
+        Ok(free.pop().map(|index| SlotGuard { slots: self, index }))
+    }
+
     fn acquire(&self, deadline: Instant) -> Result<SlotGuard<'_>, Blocked> {
         let mut free = self
             .free
@@ -478,6 +511,17 @@ impl Drop for SlotGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn try_acquire_never_waits_and_a_released_slot_is_free_again() -> Result<(), Blocked> {
+        let slots = Slots::new(1, 4);
+        let held = slots.try_acquire()?;
+        assert!(held.is_some());
+        assert!(slots.try_acquire()?.is_none(), "the only slot is held");
+        drop(held);
+        assert!(slots.try_acquire()?.is_some());
+        Ok(())
+    }
 
     #[test]
     fn slots_hand_out_disjoint_cpu_shares_and_wait_when_full() -> Result<(), Blocked> {

@@ -254,17 +254,15 @@ fn cosmic_ray(
             });
         }
     }
-    let workers = workers.clamp(1, queued.len().max(1));
-    let mut jobs = vec![first];
-    for n in 1..workers {
-        jobs.push(ws.job(
-            name,
-            &ws.head,
-            &format!("mutation-{n}"),
-            &suite.toolchain,
-            &package.dir,
-        )?);
-    }
+    let mut jobs = worker_jobs(
+        ws,
+        name,
+        package,
+        &suite.toolchain,
+        first,
+        workers.clamp(1, queued.len().max(1)),
+    )?;
+    let workers = jobs.len();
     let results: Vec<Result<Vec<Survivor>, Blocked>> = std::thread::scope(|scope| {
         let handles: Vec<_> = jobs
             .iter_mut()
@@ -290,6 +288,33 @@ fn cosmic_ray(
     }
     survivors.sort_by(|a, b| a.id.cmp(&b.id));
     Ok((mutants.len(), survivors))
+}
+
+/// `first` plus up to `wanted - 1` more worker jobs, each in its own slot. The gate already holds
+/// `first`'s slot, so it only takes slots that are free now: waiting for one while holding one
+/// deadlocks once the gates hold every slot between them.
+fn worker_jobs<'w>(
+    ws: &'w Workspace,
+    name: &str,
+    package: &Package,
+    toolchain: &crate::config::Toolchain,
+    first: crate::workspace::Job<'w>,
+    wanted: usize,
+) -> Result<Vec<crate::workspace::Job<'w>>, Blocked> {
+    let mut jobs = vec![first];
+    for n in 1..wanted {
+        match ws.try_job(
+            name,
+            &ws.head,
+            &format!("mutation-{n}"),
+            toolchain,
+            &package.dir,
+        )? {
+            Some(job) => jobs.push(job),
+            None => break,
+        }
+    }
+    Ok(jobs)
 }
 
 /// Writes a cosmic-ray config for `modules`, and returns `cosmic-ray dump` of its session.
