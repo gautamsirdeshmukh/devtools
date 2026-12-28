@@ -1,4 +1,5 @@
 """The runtime role may call AgentCore web search (the harness's ``web_search``) and nothing wider."""
+
 from __future__ import annotations
 
 import sys

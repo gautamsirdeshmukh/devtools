@@ -271,9 +271,7 @@ class SandboxStack(Stack):
         # explicit — opt-out Bedrock test grants, opt-in assume-role and provider
         # federation) plus CloudWatch/CloudTrail auditing of every command. A deployment
         # that needs egress control puts an egress proxy (or a firewall) on that NAT route.
-        self._attach_capacity_provider(
-            runtime, capacity_provider, mount_path, max_lifetime_seconds
-        )
+        self._attach_capacity_provider(runtime, capacity_provider, mount_path, max_lifetime_seconds)
         if RETAIN_REPLACED_SANDBOX_RUNTIME:
             self._retain_on_replace(runtime)
         self.ttl_group, self.ttl_role = self._session_ttl(naming, capacity_provider)
@@ -345,6 +343,15 @@ class SandboxStack(Stack):
             "AgentSecurityGroupId",
             value=agent_security_group.security_group_id,
             description="Becomes -c agent_security_group_id (the agent's egress-only SG).",
+        )
+        CfnOutput(
+            self,
+            "VpcId",
+            value=vpc.vpc_id,
+            description=(
+                "Becomes -c pipelines_checks_vpc_id (with AgentSubnetIds as "
+                "-c pipelines_checks_subnet_ids): the checks runtime's own security group lives here."
+            ),
         )
 
     def _add_provider_federation_grant(
@@ -988,7 +995,9 @@ class SandboxStack(Stack):
                 )
             )
         ]
-        cfn_runtime.add_property_override("LifecycleConfiguration.MaxLifetime", max_lifetime_seconds)
+        cfn_runtime.add_property_override(
+            "LifecycleConfiguration.MaxLifetime", max_lifetime_seconds
+        )
         cfn_runtime.add_property_deletion_override("NetworkConfiguration")
 
     def _session_ttl(

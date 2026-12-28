@@ -46,6 +46,9 @@ class FakeLedger:
     def recent(self, limit: int) -> list[dict[str, Any]]:
         return self.items[:limit]
 
+    def recent_page(self, limit: int, start_key: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], None]:
+        return self.items[:limit], None
+
 
 def _entry(version: int, actions: Any = None) -> dict[str, Any]:
     return {"version": version, "title": "Port the eval runner", "summary": f"Step {version}",

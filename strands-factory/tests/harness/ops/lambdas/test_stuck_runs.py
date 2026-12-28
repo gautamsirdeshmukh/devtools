@@ -21,6 +21,7 @@ def _row(task_id, status, *, age_minutes=None):
 
 # ---- find_stuck (pure) -----------------------------------------------------------------
 
+
 def test_find_stuck_flags_only_old_running_rows():
     rows = [
         _row("old-running", "running", age_minutes=45),
@@ -46,6 +47,7 @@ def test_find_stuck_sorted():
 
 
 # ---- scan_running (fail-soft seam) -----------------------------------------------------
+
 
 class _FakeTable:
     """Simulates DynamoDB Query pagination: one response dict per call, in order.
@@ -105,9 +107,14 @@ def test_scan_running_queries_recent_gsi_newest_first():
 def test_scan_running_follows_last_evaluated_key():
     # A running row on page 3 must still be found (the original one-page code lost it). Pages
     # arrive newest-first; the filter means whole pages can legitimately come back empty.
-    key1, key2 = {"gsi_pk": "RUN", "started_at": "k1", "task_id": "t1"}, {
-        "gsi_pk": "RUN", "started_at": "k2", "task_id": "t2",
-    }
+    key1, key2 = (
+        {"gsi_pk": "RUN", "started_at": "k1", "task_id": "t1"},
+        {
+            "gsi_pk": "RUN",
+            "started_at": "k2",
+            "task_id": "t2",
+        },
+    )
     table = _FakeTable(
         pages=[
             _page([_row("new-running", "running", age_minutes=5)], last_key=key1),
@@ -183,6 +190,7 @@ def test_scan_running_midpagination_error_keeps_partial_rows():
 
 # ---- check (orchestration) -------------------------------------------------------------
 
+
 def _config(**extra):
     values = {"STRANDLY_RUN_LEDGER_TABLE": "strandly-dev-runledger", **extra}
     return Config(values=values)
@@ -230,6 +238,7 @@ def test_check_custom_threshold():
 
 
 # ---- notify ----------------------------------------------------------------------------
+
 
 def test_notify_skips_without_topic():
     report = stuck_runs.StuckReport(stuck=["x"])

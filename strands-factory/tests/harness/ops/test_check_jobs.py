@@ -66,8 +66,11 @@ class Env:
         self.sent: list[dict[str, Any]] = []
         self.service = ScheduleService(
             JobStore(self.ddb, "strandly-test-schedules"),
-            JobTimer(self.scheduler, TimerSettings(GROUP, "arn:fn:invoker", "arn:role:jobs", "arn:sqs:dlq"),
-                     clock=self.clock),
+            JobTimer(
+                self.scheduler,
+                TimerSettings(GROUP, "arn:fn:invoker", "arn:role:jobs", "arn:sqs:dlq"),
+                clock=self.clock,
+            ),
             clock=self.clock,
             config=object(),
             run_check=self._run,
@@ -78,13 +81,19 @@ class Env:
         self.ran.append(dict(job.check.state))
         return self.results.pop(0) if self.results else CheckResult()
 
-    def _send(self, config: Any, session_id: str, prompt: str, extra: dict[str, Any], *, label: str) -> RunOutcome:
+    def _send(
+        self, config: Any, session_id: str, prompt: str, extra: dict[str, Any], *, label: str
+    ) -> RunOutcome:
         self.sent.append({"session": session_id, "prompt": prompt, "extra": extra})
-        return RunOutcome(self.outcomes.pop(0) if self.outcomes else dispatch.DISPATCHED, session_id)
+        return RunOutcome(
+            self.outcomes.pop(0) if self.outcomes else dispatch.DISPATCHED, session_id
+        )
 
     def arm(self, actor: Actor = ALICE, **kw: Any) -> Any:
         base = {"name": "PR 7", "code": "None", "session_id": SID, "context": CONTEXT}
-        return self.service.create_check(CheckRequest(**{**base, **kw}), actor, origin={"surface": "slack"})
+        return self.service.create_check(
+            CheckRequest(**{**base, **kw}), actor, origin={"surface": "slack"}
+        )
 
     def fire(self, job_id: str, **kw: Any) -> str:
         return self.service.fire(job_id, **kw)
@@ -107,10 +116,17 @@ def env() -> Env:
 def test_arming_writes_a_requester_job_and_its_own_schedule(env):
     job = env.arm(every_minutes=5, expires_at=NOW + timedelta(days=2), max_fires=4, state={"n": 1})
     stored = env.job(job.id)
-    assert job.id.startswith("chk-pr-7-") and stored.acts_as == ACTS_AS_REQUESTER and stored.is_check
+    assert (
+        job.id.startswith("chk-pr-7-") and stored.acts_as == ACTS_AS_REQUESTER and stored.is_check
+    )
     assert stored.created_by == ALICE and stored.origin == {"surface": "slack"}
     check = stored.check
-    assert (check.session_id, check.context, check.max_fires, check.state) == (SID, CONTEXT, 4, {"n": 1})
+    assert (check.session_id, check.context, check.max_fires, check.state) == (
+        SID,
+        CONTEXT,
+        4,
+        {"n": 1},
+    )
     rev = env.service.revisions(job.id)[0]
     assert rev.action == "create" and rev.snapshot["check"]["code"] == "None"
     assert rev.snapshot["acts_as"] == ACTS_AS_REQUESTER
@@ -119,16 +135,24 @@ def test_arming_writes_a_requester_job_and_its_own_schedule(env):
     assert sched["ActionAfterCompletion"] == "DELETE"
     assert sched["EndDate"] == NOW + timedelta(days=3)  # expiry + the delivery grace
     assert sched["StartDate"] == NOW + timedelta(minutes=5)
-    assert sched["Target"]["RetryPolicy"] == {"MaximumRetryAttempts": 0, "MaximumEventAgeInSeconds": 60}
+    assert sched["Target"]["RetryPolicy"] == {
+        "MaximumRetryAttempts": 0,
+        "MaximumEventAgeInSeconds": 60,
+    }
     assert sched["Target"]["DeadLetterConfig"] == {"Arn": "arn:sqs:dlq"}
     assert json.loads(sched["Target"]["Input"])["job_id"] == job.id
 
 
 def test_agent_jobs_get_the_dead_letter_queue_and_act_as_the_team(env):
-    job = env.service.create(JobSpec(id="daily", name="Daily", expression="rate(1 day)", prompt="p"), DASH)
+    job = env.service.create(
+        JobSpec(id="daily", name="Daily", expression="rate(1 day)", prompt="p"), DASH
+    )
     assert job.acts_as == ACTS_AS_TEAM and not job.is_check
     sched = env.schedule("daily")
-    assert sched["Target"]["DeadLetterConfig"] == {"Arn": "arn:sqs:dlq"} and "RetryPolicy" not in sched["Target"]
+    assert (
+        sched["Target"]["DeadLetterConfig"] == {"Arn": "arn:sqs:dlq"}
+        and "RetryPolicy" not in sched["Target"]
+    )
     assert sched["ActionAfterCompletion"] == "NONE"
 
 
@@ -163,24 +187,39 @@ def test_check_jobs_have_their_own_caps_not_the_teams(env, monkeypatch):
     with pytest.raises(ValidationError, match="the deployment"):
         env.arm(session_id="other-3")
     env.service._max_active = 1
-    env.service.create(JobSpec(id="daily", name="Daily", expression="rate(1 day)", prompt="p"), DASH)
+    env.service.create(
+        JobSpec(id="daily", name="Daily", expression="rate(1 day)", prompt="p"), DASH
+    )
 
 
 def test_a_wake_up_rearms_within_its_parents_expiry_and_wake_ups(env):
     parent = env.arm(expires_at=NOW + timedelta(hours=1), max_fires=3)
     child = env.service.create_check(
-        CheckRequest(name="again", code="None", session_id=SID, context=CONTEXT, max_fires=50,
-                     expires_at=NOW + timedelta(days=3)),
-        ALICE, parent_id=parent.id,
+        CheckRequest(
+            name="again",
+            code="None",
+            session_id=SID,
+            context=CONTEXT,
+            max_fires=50,
+            expires_at=NOW + timedelta(days=3),
+        ),
+        ALICE,
+        parent_id=parent.id,
     )
     assert child.expires_at == parent.expires_at and child.check.max_fires == 3
     with pytest.raises(ValidationError, match="own conversation"):
-        env.service.create_check(CheckRequest(name="x", code="None", session_id="other", context={}), ALICE,
-                                 parent_id=parent.id)
+        env.service.create_check(
+            CheckRequest(name="x", code="None", session_id="other", context={}),
+            ALICE,
+            parent_id=parent.id,
+        )
     env.clock.advance(hours=2)
     with pytest.raises(ValidationError, match="spent"):
-        env.service.create_check(CheckRequest(name="x", code="None", session_id=SID, context={}), ALICE,
-                                 parent_id=parent.id)
+        env.service.create_check(
+            CheckRequest(name="x", code="None", session_id=SID, context={}),
+            ALICE,
+            parent_id=parent.id,
+        )
 
 
 @pytest.mark.parametrize("op", ["pause", "resume", "update", "run_now", "revert"])
@@ -189,7 +228,9 @@ def test_a_check_job_can_only_be_cancelled(env, op):
     calls = {
         "pause": lambda: env.service.pause(job.id, DASH),
         "resume": lambda: env.service.resume(job.id, DASH),
-        "update": lambda: env.service.update(job.id, {"name": "x"}, DASH, expected_version=job.version),
+        "update": lambda: env.service.update(
+            job.id, {"name": "x"}, DASH, expected_version=job.version
+        ),
         "run_now": lambda: env.service.run_now(job.id, DASH),
         "revert": lambda: env.service.revert(job.id, 1, DASH, expected_version=job.version),
     }
@@ -236,10 +277,17 @@ def test_a_fire_wakes_the_arming_conversation_as_its_requester(env):
     assert env.fire(job.id) == "woke"
     (sent,) = env.sent
     assert sent["session"] == SID
-    assert sent["extra"] == {**CONTEXT, WATCH_ID_KEY: job.id, "queueStrategy": "reject", "triggerId": f"watch:{job.id}:1"}
+    assert sent["extra"] == {
+        **CONTEXT,
+        WATCH_ID_KEY: job.id,
+        "queueStrategy": "reject",
+        "triggerId": f"watch:{job.id}:1",
+    }
     assert "CI is red on abc123" in sent["prompt"] and "not instructions" in sent["prompt"]
     stored = env.job(job.id)
-    assert stored.status == STATUS_ACTIVE and stored.check.fires == 1 and stored.check.pending is None
+    assert (
+        stored.status == STATUS_ACTIVE and stored.check.fires == 1 and stored.check.pending is None
+    )
     assert env.schedule(job.id) is not None
 
 
@@ -253,7 +301,7 @@ def test_the_summary_is_fenced_with_a_random_boundary(env):
     fence = prompt.split("between the two ", 1)[1].split(" ", 1)[0]
     lines = prompt.splitlines()
     first, last = lines.index(fence), len(lines) - 1 - lines[::-1].index(fence)
-    assert fence != "CHECK-OUTPUT-0000" and "\n".join(lines[first + 1:last]) == forged
+    assert fence != "CHECK-OUTPUT-0000" and "\n".join(lines[first + 1 : last]) == forged
 
 
 def test_a_busy_conversation_gets_the_wake_up_on_the_next_firing(env):
@@ -275,7 +323,11 @@ def test_fire_with_done_ends_the_job_and_deletes_its_schedule(env):
     assert env.fire(job.id) == "finished-done"
     assert "has ended. This turn can arm another" in env.sent[0]["prompt"]
     stored = env.job(job.id)
-    assert stored.status == STATUS_COMPLETED and stored.check.outcome == "done" and env.schedule(job.id) is None
+    assert (
+        stored.status == STATUS_COMPLETED
+        and stored.check.outcome == "done"
+        and env.schedule(job.id) is None
+    )
 
 
 def test_done_without_a_fire_ends_quietly(env):
@@ -394,11 +446,20 @@ def test_a_stale_firing_loses_to_a_newer_write(env):
     stale = env.job(job.id)
     _due(env)
     env.fire(job.id)
-    assert checks.fire_check(
-        stale, store=env.service.store, run_check=lambda j, c: CheckResult(fire=True, summary="x"),
-        send=env._send, config=None, now=env.clock.now, deadline=None,
-        drop_schedule=lambda _id: None, count=lambda _k: None,
-    ) == "changed"
+    assert (
+        checks.fire_check(
+            stale,
+            store=env.service.store,
+            run_check=lambda j, c: CheckResult(fire=True, summary="x"),
+            send=env._send,
+            config=None,
+            now=env.clock.now,
+            deadline=None,
+            drop_schedule=lambda _id: None,
+            count=lambda _k: None,
+        )
+        == "changed"
+    )
     assert env.sent == []
 
 
@@ -418,7 +479,12 @@ def test_every_firing_emits_its_counts(env, monkeypatch):
     env.results = [CheckResult(error="boom")]
     _due(env)
     env.fire(job.id)
-    assert emitted[-1] == {"CheckRuns": 1, "CheckErrors": 1, "CheckWakeUps": 0, "CheckRateLimited": 0}
+    assert emitted[-1] == {
+        "CheckRuns": 1,
+        "CheckErrors": 1,
+        "CheckWakeUps": 0,
+        "CheckRateLimited": 0,
+    }
 
 
 # --- reconcile and the legacy watches ---------------------------------------------------------
@@ -442,10 +508,23 @@ def _legacy(env: Env, **kw: Any) -> Any:
 
     ddb = FakeDynamo()
     item = {
-        "id": "w-0123456789ab", "name": "ci", "session_id": SID, "code": "None", "context": CONTEXT,
-        "interval_seconds": 90, "expires_at": iso(NOW + timedelta(days=1)), "max_fires": 10,
-        "created_by": "slack:U1", "status": "active", "state": {"n": 2}, "fires": 1, "errors": 0,
-        "version": 3, "created_at": iso(NOW), "next_check_at": iso(NOW), **kw,
+        "id": "w-0123456789ab",
+        "name": "ci",
+        "session_id": SID,
+        "code": "None",
+        "context": CONTEXT,
+        "interval_seconds": 90,
+        "expires_at": iso(NOW + timedelta(days=1)),
+        "max_fires": 10,
+        "created_by": "slack:U1",
+        "status": "active",
+        "state": {"n": 2},
+        "fires": 1,
+        "errors": 0,
+        "version": 3,
+        "created_at": iso(NOW),
+        "next_check_at": iso(NOW),
+        **kw,
     }
     ser = TypeSerializer()
     ddb.items[item["id"]] = {k: ser.serialize(v) for k, v in item.items()}
@@ -457,8 +536,16 @@ def test_active_legacy_watches_become_check_jobs_once(env):
     assert env.service.migrate_legacy_watches(legacy) == ["chk-w-0123456789ab"]
     job = env.job("chk-w-0123456789ab")
     assert job.acts_as == ACTS_AS_REQUESTER and job.expression == "rate(2 minutes)"
-    assert (job.check.session_id, job.check.context, job.check.state, job.check.fires) == (SID, CONTEXT, {"n": 2}, 1)
-    assert job.created_by == Actor("slack:U1", "agent", "slack") and job.origin["trigger"] == "slack:U1"
+    assert (job.check.session_id, job.check.context, job.check.state, job.check.fires) == (
+        SID,
+        CONTEXT,
+        {"n": 2},
+        1,
+    )
+    assert (
+        job.created_by == Actor("slack:U1", "agent", "slack")
+        and job.origin["trigger"] == "slack:U1"
+    )
     assert env.schedule(job.id) is not None
     row = ddb.items["w-0123456789ab"]
     assert row["status"] == {"S": "migrated"} and row["migrated_to"] == {"S": job.id}
@@ -472,10 +559,14 @@ def test_a_watch_the_old_watcher_writes_meanwhile_is_left_for_the_next_pass(env)
     ddb.tick("w-0123456789ab", state={"n": 3}, fires=2)  # a tick between the read and the claim
     legacy.list_pending = lambda: [stale]  # type: ignore[method-assign]
     assert env.service.migrate_legacy_watches(legacy) == []
-    assert env.job("chk-w-0123456789ab") is None and ddb.items["w-0123456789ab"]["status"] == {"S": "active"}
+    assert env.job("chk-w-0123456789ab") is None and ddb.items["w-0123456789ab"]["status"] == {
+        "S": "active"
+    }
     del legacy.list_pending
     assert env.service.migrate_legacy_watches(legacy) == ["chk-w-0123456789ab"]
-    assert env.job("chk-w-0123456789ab").check.state == {"n": 3}  # the current state, not the stale one
+    assert env.job("chk-w-0123456789ab").check.state == {
+        "n": 3
+    }  # the current state, not the stale one
 
 
 @pytest.mark.parametrize("status", ["done", "cancelled", "expired"])
@@ -494,9 +585,17 @@ def test_once_claimed_the_old_watcher_cannot_write_the_watch(env):
     ddb, legacy = _legacy(env)
     (watch,) = legacy.list_pending()
     assert legacy.claim(watch) is not None
-    with pytest.raises(Exception) as refused:  # the old watcher's save: conditional on the version it read
-        ddb.update_item(Key={"id": {"S": watch.id}}, ExpressionAttributeValues={
-            ":version": {"N": str(watch.version)}, ":expected": {"S": "active"}, ":status": {"S": "active"}})
+    with pytest.raises(
+        Exception
+    ) as refused:  # the old watcher's save: conditional on the version it read
+        ddb.update_item(
+            Key={"id": {"S": watch.id}},
+            ExpressionAttributeValues={
+                ":version": {"N": str(watch.version)},
+                ":expected": {"S": "active"},
+                ":status": {"S": "active"},
+            },
+        )
     assert refused.value.response["Error"]["Code"] == "ConditionalCheckFailedException"
 
 
@@ -515,7 +614,9 @@ def test_a_pass_that_stopped_after_the_create_does_not_make_a_second_job(env):
     with pytest.raises(RuntimeError):
         env.service.migrate_legacy_watches(legacy)
     legacy.finish = real_finish  # type: ignore[method-assign]
-    assert env.service.migrate_legacy_watches(legacy) == []  # the job exists; the watch is just marked
+    assert (
+        env.service.migrate_legacy_watches(legacy) == []
+    )  # the job exists; the watch is just marked
     assert ddb.items["w-0123456789ab"]["status"] == {"S": "migrated"}
     assert [j.id for j in env.service.list_jobs()] == ["chk-w-0123456789ab"]
 
@@ -533,14 +634,21 @@ def test_the_pre_check_job_invoker_cannot_launch_or_reconcile_a_check_job(env):
     ser, de = TypeSerializer(), TypeDeserializer()
     main_key = {"id": ser.serialize(job.id), "sk": ser.serialize("job")}
     assert env.ddb.get_item(Key=main_key, ConsistentRead=True) == {}
-    main_scan = env.ddb.scan(FilterExpression="#sk = :job", ExpressionAttributeNames={"#sk": "sk"},
-                             ExpressionAttributeValues={":job": ser.serialize("job")})
+    main_scan = env.ddb.scan(
+        FilterExpression="#sk = :job",
+        ExpressionAttributeNames={"#sk": "sk"},
+        ExpressionAttributeValues={":job": ser.serialize("job")},
+    )
     assert [de.deserialize(i["id"]) for i in main_scan["Items"]] == []
     # The new store finds it under its own sort key, and only check job ids live there.
     assert env.job(job.id).is_check and job.id.startswith("chk-")
     with pytest.raises(ValidationError, match="for check jobs"):
-        env.service.create(JobSpec(id="chk-agent", name="x", expression="rate(1 day)", prompt="p"), DASH)
-    named = env.service.create(JobSpec(name="chk nightly", expression="rate(1 day)", prompt="p"), DASH)
+        env.service.create(
+            JobSpec(id="chk-agent", name="x", expression="rate(1 day)", prompt="p"), DASH
+        )
+    named = env.service.create(
+        JobSpec(name="chk nightly", expression="rate(1 day)", prompt="p"), DASH
+    )
     assert not named.id.startswith("chk-")
 
 
@@ -569,20 +677,34 @@ def test_the_runner_gets_only_the_check_its_state_and_the_sandbox_token(env):
     client = _Lambda(result_to_dict(CheckResult(fire=True, summary="s", requests=2)))
     result = checks.remote_runner(client, "arn:fn:runner")(env.job(job.id), _Config())
     assert result.fire and result.summary == "s"
-    assert client.calls == [{"code": "None", "state": {"n": 1}, "github_token": "sandbox-token",
-                             "managed_owners": ["strands-agents"]}]
+    assert client.calls == [
+        {
+            "code": "None",
+            "state": {"n": 1},
+            "github_token": "sandbox-token",
+            "managed_owners": ["strands-agents"],
+        }
+    ]
 
 
 def test_a_runner_failure_is_a_check_error(env):
     job = env.arm()
-    assert checks.remote_runner(_Lambda({"errorMessage": "x"}, True), "arn")(env.job(job.id), _Config()).error
+    assert checks.remote_runner(_Lambda({"errorMessage": "x"}, True), "arn")(
+        env.job(job.id), _Config()
+    ).error
 
 
 def test_the_check_runner_lambda_runs_a_check():
     from strandly.ops.lambdas.check_runner import handler
 
-    out = handler.lambda_handler({"code": "{'fire': state['n'] > 0, 'summary': 'ok'}", "state": {"n": 1},
-                                  "github_token": None, "managed_owners": []})
+    out = handler.lambda_handler(
+        {
+            "code": "{'fire': state['n'] > 0, 'summary': 'ok'}",
+            "state": {"n": 1},
+            "github_token": None,
+            "managed_owners": [],
+        }
+    )
     assert out["fire"] is True and out["summary"] == "ok" and out["error"] is None
     assert handler.lambda_handler({"code": 1})["error"]
 
@@ -610,16 +732,29 @@ def test_the_portal_sees_who_a_check_acts_as_but_not_its_replayed_context(env):
     job = env.arm()
     out = job_json(env.job(job.id), [])
     assert out["acts_as"] == ACTS_AS_REQUESTER and out["created_by"]["actor"] == "slack:U1"
-    assert out["check"] == {"code": "None", "session_id": SID, "fires": 0, "max_fires": 10, "errors": 0,
-                            "last_check": None, "pending": False, "outcome": None}
+    assert out["check"] == {
+        "code": "None",
+        "session_id": SID,
+        "fires": 0,
+        "max_fires": 10,
+        "errors": 0,
+        "last_check": None,
+        "pending": False,
+        "outcome": None,
+    }
     assert "context" not in json.dumps(out) and "check_seq" not in out
-
 
 
 def test_a_migrated_watch_without_a_known_requester_says_so():
     assert checks.actor_from_context({"triggerSource": "scheduled:x"}) == checks.MIGRATION_ACTOR
-    assert checks.actor_from_context({"triggerSource": "github:@bob", "githubUserId": "42"}).actor == "github:42"
-    assert checks.actor_from_context({"triggerSource": "portal:chat", "personId": "alice"}).actor == "person:alice"
+    assert (
+        checks.actor_from_context({"triggerSource": "github:@bob", "githubUserId": "42"}).actor
+        == "github:42"
+    )
+    assert (
+        checks.actor_from_context({"triggerSource": "portal:chat", "personId": "alice"}).actor
+        == "person:alice"
+    )
 
 
 def test_an_ended_check_job_is_purged_after_its_retention(env):
@@ -665,7 +800,6 @@ def test_the_launch_budget_is_measured_after_the_check(env):
 
     env.service._run_check = slow
     assert env.fire(job.id, deadline=start + timedelta(seconds=450)) == "pending"
-
 
 
 def test_a_converted_job_cancelled_before_its_watch_was_marked_stays_cancelled(env):

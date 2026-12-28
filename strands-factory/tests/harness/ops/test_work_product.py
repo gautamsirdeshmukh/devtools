@@ -42,8 +42,14 @@ class FakeTable:
         item = self.items.get(Key["work_product_id"])
         return {"Item": item} if item else {}
 
-    def query(self, *, IndexName: str, KeyConditionExpression: Any,  # noqa: N803
-              ScanIndexForward: bool = True, Limit: int = 100) -> dict[str, Any]:  # noqa: N803
+    def query(
+        self,
+        *,
+        IndexName: str,
+        KeyConditionExpression: Any,  # noqa: N803
+        ScanIndexForward: bool = True,
+        Limit: int = 100,
+    ) -> dict[str, Any]:  # noqa: N803
         expr = KeyConditionExpression.get_expression()
         key, value = expr["values"]
         rows = [i for i in self.items.values() if i.get(key.name) == value]
@@ -59,13 +65,34 @@ def _store(**kw: Any) -> tuple[WorkProductStore, FakeTable]:
 
 def _review(session_id: str = "gh-strands-agents-harness-sdk-pr-42", **kw: Any) -> WorkProduct:
     return WorkProduct(
-        session_id=session_id, kind=KIND_REVIEW, verdict="changes-requested",
-        repo="strands-agents/harness-sdk", number=42, tldr="one real bug",
+        session_id=session_id,
+        kind=KIND_REVIEW,
+        verdict="changes-requested",
+        repo="strands-agents/harness-sdk",
+        number=42,
+        tldr="one real bug",
         findings=[
-            Finding(id="f1", file="a.py", line=10, tier="block", category="correctness",
-                    confidence=0.9, text="off-by-one", suggestion="use <="),
-            Finding(id="f2", file="b.py", line=3, tier="nit", category="style",
-                    confidence=0.4, text="rename", suppressed=True, suppress_reason="linter"),
+            Finding(
+                id="f1",
+                file="a.py",
+                line=10,
+                tier="block",
+                category="correctness",
+                confidence=0.9,
+                text="off-by-one",
+                suggestion="use <=",
+            ),
+            Finding(
+                id="f2",
+                file="b.py",
+                line=3,
+                tier="nit",
+                category="style",
+                confidence=0.4,
+                text="rename",
+                suppressed=True,
+                suppress_reason="linter",
+            ),
         ],
         evidence_ledger={"branch_sha": "abc123", "tests_passed": 12},
         **kw,
@@ -139,7 +166,9 @@ def test_mark_curated_sets_included_flags_and_status():
     store, _ = _store()
     wp = _review()
     store.put(wp)
-    updated = store.mark_curated(wp.id, included_finding_ids=["f2"], curated_by="example-contributor")
+    updated = store.mark_curated(
+        wp.id, included_finding_ids=["f2"], curated_by="example-contributor"
+    )
     assert updated is not None
     assert updated.status == STATUS_CURATED and updated.curated_by == "example-contributor"
     by_id = {f.id: f.included for f in updated.findings}
@@ -203,8 +232,12 @@ def test_mark_curated_persists_edited_tldr_verdict_and_finding_text():
 
 def test_suspected_area_round_trips():
     store, _ = _store()
-    wp = WorkProduct(session_id="gh-o-r-issue-9", kind="first-response", verdict="confirmed-bug",
-                     suspected_area="src/x.py:212")
+    wp = WorkProduct(
+        session_id="gh-o-r-issue-9",
+        kind="first-response",
+        verdict="confirmed-bug",
+        suspected_area="src/x.py:212",
+    )
     store.put(wp)
     reread = store.get(wp.id)
     assert reread is not None and reread.suspected_area == "src/x.py:212"

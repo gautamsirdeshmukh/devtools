@@ -25,12 +25,15 @@ from stacks.data_stack import DataStack
 from stacks.ingress_stack import IngressStack
 from stacks.monitoring_stack import MonitoringStack
 from stacks.oidc_stack import OidcStack
+from stacks.pipelines_edges import PipelinesEdges
+from stacks.pipelines_stack import PipelinesStack
 from stacks.provider_federation import load_provider_federation
 from stacks.runtime_access_stack import RuntimeAccessStack
 from stacks.runtime_iam_stack import RuntimeIamStack
 from stacks.sandbox_stack import SandboxStack
 from stacks.scheduler_stack import SchedulerStack
 from stacks.slack_stack import SlackStack
+from stacks.workflows_stack import WorkflowsStack
 
 from strandly.core.config import SLACK_HOME_CHANNEL_ENABLED, home_channel_enabled
 from strandly.extensions import apply_deployment_extensions
@@ -86,7 +89,12 @@ if not ctx_bool("legacy_scope", False):
     if missing:
         raise ValueError(f"New deployment requires explicit profile inputs: {', '.join(missing)}")
 
-naming = Naming(name=ctx("name", "strandly") or "strandly", env=ctx("env", "dev") or "dev", legacy_scope=ctx_bool("legacy_scope", False))
+naming = Naming(
+    name=ctx("name", "strandly") or "strandly",
+    env=ctx("env", "dev") or "dev",
+    legacy_scope=ctx_bool("legacy_scope", False),
+)
+
 
 def sandbox_assume_roles() -> tuple[str, ...]:
     return tuple(item for item in (ctx_list("sandbox_assume_roles") or ()) if item != "none")
@@ -186,6 +194,10 @@ dashboard = DashboardStack(
     # transcript falls back to the ledger reconstruction.
     memory_id=ctx("memory_id"),
     actions=actions_ingress,
+    # The portal's pipelines pages, for the owner only (Pipelines stack, by name).
+    pipelines_owner_github=ctx("pipelines_owner_github")
+    if ctx_bool("pipelines_enabled", False)
+    else None,
     env=env,
 )
 # Deploy order only (no exports): the Dashboard stack sets the sessions bucket's CORS rule, so it
@@ -245,7 +257,8 @@ if runtime_arn:
             runtime_arn=runtime_arn,
             slack_secret_arn=slack_secret_arn,
             poller_asset=ctx("poller_asset"),
-            alarm_topic=home_channel_enabled(ctx("slack_home_channel_enabled")) and ctx_bool("monitoring_enabled", True),
+            alarm_topic=home_channel_enabled(ctx("slack_home_channel_enabled"))
+            and ctx_bool("monitoring_enabled", True),
             home_channel=home_channel_enabled(ctx("slack_home_channel_enabled")),
             env=env,
         )
@@ -269,6 +282,8 @@ if exec_role_names:
         # on its three prefixes + the session CMK. Account from the shared env (a token in an
         # env-agnostic synth, resolved at deploy).
         session_bucket=naming.session_bucket(data.account),
+        # The PR review memory's retrieve, which the agent reads through `search_memory`.
+        with_pr_review_memory=ctx_bool("with_pr_review_memory", False),
         env=env,
     )
 
@@ -364,6 +379,94 @@ if all(_agent_inputs[key] for key in ("secret_arn", "memory_id", "sandbox_runtim
         env=env,
     )
 
+# Workflows: the isolated workflows runtime, its run table, schedules, DLQ and alarms. Opt-in
+# (-c workflows_enabled=true) and needs the Backend outputs it writes to (SecretArn,
+# PrReviewMemoryId) plus the existing Strands Decider endpoint. The code bundle is REQUIRED once it
+# is enabled (built by infra/scripts/build_workflows_bundle.py, default infra/build/workflows).
+if ctx_bool("workflows_enabled", False):
+    _workflows_asset = Path(
+        ctx("workflows_code_asset") or Path(__file__).resolve().parent / "build" / "workflows"
+    )
+    if not (_workflows_asset / "main.py").is_file():
+        raise SystemExit(
+            f"the Workflows stack needs the workflows bundle at {_workflows_asset} (build it with "
+            "`python infra/scripts/build_workflows_bundle.py --out infra/build/workflows`, or pass "
+            "-c workflows_code_asset=<dir>)."
+        )
+    WorkflowsStack(
+        app,
+        naming.stack("Workflows"),
+        naming=naming,
+        code_asset_dir=str(_workflows_asset),
+        secret_arn=ctx("secret_arn") or "",
+        pr_review_memory_id=ctx("pr_review_memory_id") or "",
+        pr_review_decider_endpoint=ctx("pr_review_decider_endpoint") or "",
+        pr_review_decider_region=ctx("pr_review_decider_region"),
+        schedules_enabled=ctx_bool("workflow_schedules_enabled", True),
+        env=env,
+    )
+
+# Pipelines: the durable orchestrator, the checks runtime, its desktop job queue, run and control
+# tables, artifacts bucket and edges (API, delivery, publish, GitHub triggers). Opt-in
+# (-c pipelines_enabled=true). Needs the orchestrator binary (cargo lambda build in pipelines/,
+# default pipelines/target/lambda/pipelines-orchestrator), the edges' pipelines_* keys
+# (docs/pipelines-api.md), and the network the checks instances run in: the Sandbox stack's VPC and
+# its AgentSubnetIds (-c pipelines_checks_vpc_id, -c pipelines_checks_subnet_ids), and intake's
+# GitHub accounts and token secret (-c pipelines_agent_account, -c pipelines_owner_account,
+# -c pipelines_github_secret_arn).
+if ctx_bool("pipelines_enabled", False):
+    _edge_keys = (
+        "pipelines_repos",
+        "pipelines_publish_repos",
+        "pipelines_owner_github",
+        "pipelines_owner_slack_user",
+        "pipelines_relay_function_arn",
+        "pipelines_relay_principals",
+        "pipelines_owner_principals",
+    )
+    _missing_edges = [key for key in _edge_keys if not ctx(key)]
+    if _missing_edges:
+        raise SystemExit(f"the Pipelines stack needs -c {', '.join(_missing_edges)}")
+    pipelines_edges = PipelinesEdges(
+        repos=tuple(ctx_list("pipelines_repos") or ()),
+        publish_repos=tuple(ctx_list("pipelines_publish_repos") or ()),
+        owner_github=ctx("pipelines_owner_github") or "",
+        owner_slack_user=ctx("pipelines_owner_slack_user") or "",
+        relay_function_arn=ctx("pipelines_relay_function_arn") or "",
+        agent_principals=tuple(ctx_list("pipelines_agent_principals") or ()),
+        relay_principals=tuple(ctx_list("pipelines_relay_principals") or ()),
+        owner_principals=tuple(ctx_list("pipelines_owner_principals") or ()),
+        portal_url=ctx("pipelines_portal_url"),
+    )
+    _pipelines_asset = Path(
+        ctx("pipelines_code_asset")
+        or Path(__file__).resolve().parents[1]
+        / "pipelines"
+        / "target"
+        / "lambda"
+        / "pipelines-orchestrator"
+    )
+    if not (_pipelines_asset / "bootstrap").is_file():
+        raise SystemExit(
+            f"the Pipelines stack needs the orchestrator binary at {_pipelines_asset} (build it with "
+            "`cargo lambda build --release --arm64` in pipelines/, or pass -c pipelines_code_asset=<dir>)."
+        )
+    PipelinesStack(
+        app,
+        naming.stack("Pipelines"),
+        naming=naming,
+        code_asset_dir=str(_pipelines_asset),
+        edges=pipelines_edges,
+        pipelines_dir=str(Path(__file__).resolve().parents[1] / "pipelines"),
+        checks_vpc_id=ctx("pipelines_checks_vpc_id") or "",
+        checks_subnet_ids=ctx_list("pipelines_checks_subnet_ids") or [],
+        agent_account=ctx("pipelines_agent_account") or "",
+        owner_account=ctx("pipelines_owner_account") or "",
+        github_secret_arn=ctx("pipelines_github_secret_arn") or "",
+        worker_trusted_principals=ctx_list("pipelines_worker_trusted_principals") or [],
+        env=env,
+    )
+
 # Cost-allocation tags (applied last so every construct above is tagged).
 cdk.Tags.of(app).add("app", "strandly")
 cdk.Tags.of(app).add("env", naming.env)
@@ -371,8 +474,8 @@ cdk.Tags.of(app).add("env", naming.env)
 # --- Monitoring: operational alarms + the stuck-run detector ---------------------------------
 # The poller package is reused for the stuck-run Lambda; gate on it being built (like Ingress).
 _poller_asset = ctx("poller_asset")
-_asset_dir = Path(_poller_asset) if _poller_asset else (
-    Path(__file__).resolve().parent / "build" / "poller"
+_asset_dir = (
+    Path(_poller_asset) if _poller_asset else (Path(__file__).resolve().parent / "build" / "poller")
 )
 _asset_available = _asset_dir.is_dir()
 alarm_email = ctx("alarm_email")
@@ -398,8 +501,10 @@ if ctx_bool("monitoring_enabled", True) and _asset_available:
     if "slack_stack" in globals():
         slack_stack.add_dependency(monitoring)
 elif ctx_bool("monitoring_enabled", True):
-    print(f"⚠ MonitoringStack skipped: poller asset not built at {_asset_dir} "
-          "(run infra/scripts/build-poller-package.sh --local infra/build/poller).")
+    print(
+        f"⚠ MonitoringStack skipped: poller asset not built at {_asset_dir} "
+        "(run infra/scripts/build-poller-package.sh --local infra/build/poller)."
+    )
 
 # --- Audit: the independent, out-of-band GitHub write-audit job ------------------------------
 # Enabled by default (like Monitoring) once a secret is known (it reads the audit/github token
@@ -425,7 +530,9 @@ if ctx_bool("audit_enabled", True) and secret_arn and _asset_available:
         env=env,
     )
 elif ctx_bool("audit_enabled", True) and not secret_arn:
-    print("⚠ AuditStack skipped: no -c secret_arn=… (it reads the audit/github token from the secret).")
+    print(
+        "⚠ AuditStack skipped: no -c secret_arn=… (it reads the audit/github token from the secret)."
+    )
 elif ctx_bool("audit_enabled", True):
     print(f"⚠ AuditStack skipped: poller asset not built at {_asset_dir}.")
 
@@ -447,19 +554,27 @@ apply_deployment_extensions(tuple(ctx_list("deployment_extensions") or ()), app,
 profile_defaults = ctx("profile_defaults")
 if profile_defaults:
     for node in app.node.find_all():
-        if isinstance(node, lambda_.Function) and (getattr(node.node.default_child, "handler", "") or "").startswith("strandly"):
+        if isinstance(node, lambda_.Function) and (
+            getattr(node.node.default_child, "handler", "") or ""
+        ).startswith("strandly"):
             node.add_environment("STRANDLY_PROFILE_DEFAULTS", profile_defaults)
         if node.__class__.__name__ == "CfnRuntime" and "AgentRuntime" in node.node.path:
-            node.add_property_override("EnvironmentVariables.STRANDLY_PROFILE_DEFAULTS", profile_defaults)
+            node.add_property_override(
+                "EnvironmentVariables.STRANDLY_PROFILE_DEFAULTS", profile_defaults
+            )
 
 # Explicit operator setting; process env overrides any secret/profile default.
 
 
 home_enabled = "true" if home_channel_enabled(ctx("slack_home_channel_enabled")) else "false"
 for node in app.node.find_all():
-    if isinstance(node, lambda_.Function) and (getattr(node.node.default_child, "handler", "") or "").startswith("strandly"):
+    if isinstance(node, lambda_.Function) and (
+        getattr(node.node.default_child, "handler", "") or ""
+    ).startswith("strandly"):
         node.add_environment(SLACK_HOME_CHANNEL_ENABLED, home_enabled)
     if node.__class__.__name__ == "CfnRuntime" and "AgentRuntime" in node.node.path:
-        node.add_property_override(f"EnvironmentVariables.{SLACK_HOME_CHANNEL_ENABLED}", home_enabled)
+        node.add_property_override(
+            f"EnvironmentVariables.{SLACK_HOME_CHANNEL_ENABLED}", home_enabled
+        )
 
 app.synth()

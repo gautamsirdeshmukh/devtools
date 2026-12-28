@@ -7,7 +7,7 @@
 import { useMemo, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { Link as AriaLink } from "react-aria-components";
-import { IconAlertTriangle, IconClockHour4, IconEdit, IconHome, IconInfoCircle, IconLogin, IconSettings } from "@tabler/icons-react";
+import { IconAlertTriangle, IconClockHour4, IconEdit, IconHome, IconInfoCircle, IconLogin, IconRoute, IconSettings } from "@tabler/icons-react";
 import { useDataSource, useFallback } from "../api/ApiContext";
 import { useAuth } from "../auth/AuthContext";
 import { useUser } from "../auth/auth";
@@ -43,12 +43,13 @@ function GitHubMark({ size = 16 }: { size?: number }) {
 }
 
 /** Which section the path belongs to, for the active nav item. */
-export function sectionOf(pathname: string): "overview" | "chat" | "chats" | "github" | "schedules" | "settings" | null {
+export function sectionOf(pathname: string): "overview" | "chat" | "chats" | "github" | "schedules" | "pipelines" | "settings" | null {
   if (pathname === "/" || pathname === ROUTES.overview) return "overview";
   if (pathname === ROUTES.chats) return "chats";
   if (pathname === ROUTES.chat || pathname.startsWith(`${ROUTES.chat}/`)) return "chat";
   if (pathname.startsWith(ROUTES.github) || pathname.startsWith(ROUTES.issues) || pathname.startsWith(ROUTES.pulls)) return "github";
   if (pathname.startsWith(ROUTES.schedules)) return "schedules";
+  if (pathname.startsWith(ROUTES.pipelines)) return "pipelines";
   if (pathname.startsWith(ROUTES.settings)) return "settings";
   return null;
 }
@@ -125,6 +126,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {nav(ROUTES.overview, "overview", <IconHome size={18} stroke={1.7} />, "Overview", needs ? <Count n={needs} /> : null)}
           {nav(ROUTES.pulls, "github", <GitHubMark />, "GitHub")}
           {nav(ROUTES.schedules, "schedules", <IconClockHour4 size={18} stroke={1.7} />, "Schedules")}
+          {nav(ROUTES.pipelines, "pipelines", <IconRoute size={18} stroke={1.7} />, "Pipelines")}
           <SidebarChats route={location.pathname} />
           <div className={classes.foot}>
             {authEnabled && !authenticated ? (

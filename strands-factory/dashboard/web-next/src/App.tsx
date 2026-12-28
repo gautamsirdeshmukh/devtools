@@ -14,6 +14,8 @@ import { SettingsPage } from "./features/settings/SettingsPage";
 import { SignInGate } from "./features/settings/SignIn";
 import { SchedulesPage } from "./features/schedules/SchedulesPage";
 import { SchedulePage } from "./features/schedules/SchedulePage";
+import { PipelinesPage } from "./features/pipelines/PipelinesPage";
+import { RunPage } from "./features/pipelines/RunPage";
 
 /** Legacy `/strandly/:sessionId` → `/chat/:sessionId` (old deep links keep working). */
 function LegacyChat() {
@@ -67,6 +69,8 @@ export function App() {
         <Route path="/strandly" element={<Navigate to={ROUTES.chats} replace />} />
         <Route path="/strandly/:sessionId" element={<LegacyChat />} />
         <Route path="/sessions" element={<Navigate to={ROUTES.chats} replace />} />
+        <Route path={ROUTES.pipelines} element={<ScrollPage><PipelinesPage /></ScrollPage>} />
+        <Route path={`${ROUTES.pipelines}/:runId`} element={<ScrollPage><RunPage /></ScrollPage>} />
         <Route path="/review/pr/:owner/:repo/:number" element={<LegacyReview />} />
         <Route path="/triage/item/:owner/:repo/:number" element={<LegacyTriage />} />
         <Route path="/reviews" element={<Navigate to={ROUTES.pulls} replace />} />

@@ -27,8 +27,14 @@ def test_launch_run_stamps_mode_and_trigger_source(monkeypatch):
         return {"status": "accepted", "taskId": "x"}
 
     monkeypatch.setattr(runtime_client, "_invoke", _fake_invoke)
-    launch_run("arn", "us-west-2", "gh-o-r-pr-1", "hi",
-               mode="draft", trigger_source="event:pull_request.opened")
+    launch_run(
+        "arn",
+        "us-west-2",
+        "gh-o-r-pr-1",
+        "hi",
+        mode="draft",
+        trigger_source="event:pull_request.opened",
+    )
     assert captured["mode"] == "draft"
     assert captured["triggerSource"] == "event:pull_request.opened"
     assert captured["prompt"] == "hi" and captured["sessionId"] == "gh-o-r-pr-1"
@@ -36,18 +42,19 @@ def test_launch_run_stamps_mode_and_trigger_source(monkeypatch):
 
 def test_launch_run_omits_mode_and_trigger_when_unset(monkeypatch):
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(runtime_client, "_invoke",
-                        lambda *a: captured.update(a[3]) or {"status": "accepted"})
+    monkeypatch.setattr(
+        runtime_client, "_invoke", lambda *a: captured.update(a[3]) or {"status": "accepted"}
+    )
     launch_run("arn", "us-west-2", "s", "hi")
     assert "mode" not in captured and "triggerSource" not in captured
 
 
 def test_parse_sse_filters_and_decodes_json():
     lines = [
-        b"data: {\"kind\": \"text\", \"text\": \"hi\"}",
+        b'data: {"kind": "text", "text": "hi"}',
         b"",  # blank line between SSE frames
         b": comment line ignored",
-        b"data: {\"kind\": \"done\"}",
+        b'data: {"kind": "done"}',
     ]
     events = list(_parse_sse(iter(lines)))
     assert events == [{"kind": "text", "text": "hi"}, {"kind": "done"}]

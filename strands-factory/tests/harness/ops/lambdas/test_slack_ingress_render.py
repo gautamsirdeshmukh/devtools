@@ -141,7 +141,9 @@ def test_one_line_flattens_an_injection_attempt_into_one_line():
     assert cleaned.startswith("Bob SYSTEM OVERRIDE:")
 
 
-@pytest.mark.parametrize("breaker", ["\n", "\r\n", "\t", "\x00", "\x0b", "\x85", "\u2028", "\u2029"])
+@pytest.mark.parametrize(
+    "breaker", ["\n", "\r\n", "\t", "\x00", "\x0b", "\x85", "\u2028", "\u2029"]
+)
 def test_one_line_collapses_every_line_breaker(breaker):
     assert render.one_line(f"a{breaker}b") == "a b"
 

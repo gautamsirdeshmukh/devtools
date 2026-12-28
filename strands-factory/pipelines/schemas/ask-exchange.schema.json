@@ -1,0 +1,87 @@
+{
+  "$defs": {
+    "AskAnswer": {
+      "description": "The answer to an [`AskRequest`].",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The role's answer.",
+          "properties": {
+            "answer": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Why there is no answer.",
+          "properties": {
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One recorded exchange.",
+  "properties": {
+    "answer": {
+      "$ref": "#/$defs/AskAnswer",
+      "description": "The answer."
+    },
+    "answered_at_us": {
+      "description": "When it was answered, in microseconds since the epoch.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "asked_at_us": {
+      "description": "When it was asked, in microseconds since the epoch.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "from": {
+      "description": "The asking role.",
+      "type": "string"
+    },
+    "question": {
+      "description": "The question.",
+      "type": "string"
+    },
+    "run_id": {
+      "description": "The run.",
+      "type": "string"
+    },
+    "step": {
+      "description": "The asking job's step.",
+      "type": "string"
+    },
+    "to": {
+      "description": "The role asked.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "run_id",
+    "step",
+    "from",
+    "to",
+    "question",
+    "answer",
+    "asked_at_us",
+    "answered_at_us"
+  ],
+  "title": "AskExchange",
+  "type": "object"
+}

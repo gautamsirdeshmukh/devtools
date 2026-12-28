@@ -88,7 +88,9 @@ def test_agent_runtime_emit_goes_to_put_metric_data_not_stdout(fake_cw, capsys):
     assert em.flush() == 2
     (call,) = cw.calls
     assert call["Namespace"] == NS
-    assert {(d["MetricName"], tuple(x["Name"] for x in d["Dimensions"])) for d in call["MetricData"]} == {
+    assert {
+        (d["MetricName"], tuple(x["Name"] for x in d["Dimensions"])) for d in call["MetricData"]
+    } == {
         ("Invocations", ()),
         ("Invocations", ("surface",)),
     }
@@ -125,7 +127,10 @@ def test_emf_to_datums_preserves_dimension_sets_units_and_timestamp():
         timestamp_ms=1_700_000_000_000,
     )
     datums = metrics.emf_to_datums(doc)
-    by_key = {(d["MetricName"], tuple((x["Name"], x["Value"]) for x in d["Dimensions"])): d for d in datums}
+    by_key = {
+        (d["MetricName"], tuple((x["Name"], x["Value"]) for x in d["Dimensions"])): d
+        for d in datums
+    }
     assert set(by_key) == {
         ("Completed", ()),
         ("Completed", (("surface", "agentcore"),)),
@@ -136,7 +141,9 @@ def test_emf_to_datums_preserves_dimension_sets_units_and_timestamp():
     assert by_key[("DurationMs", ())]["Value"] == 1234.0
     assert by_key[("Completed", ())]["Unit"] == "Count"
     assert all(d["_ns"] == NS for d in datums)
-    assert by_key[("Completed", ())]["Timestamp"] == datetime.fromtimestamp(1_700_000_000, tz=by_key[("Completed", ())]["Timestamp"].tzinfo)
+    assert by_key[("Completed", ())]["Timestamp"] == datetime.fromtimestamp(
+        1_700_000_000, tz=by_key[("Completed", ())]["Timestamp"].tzinfo
+    )
     # ``env`` rides as a plain field in EMF, never as a dimension.
     assert not any(x["Name"] == "env" for d in datums for x in d["Dimensions"])
 
@@ -146,7 +153,10 @@ def test_tool_call_rollup_suppressed_and_tool_name_dimension_kept(fake_cw):
     metrics.emit_tool_call("use_github", error=True)
     em.flush()
     data = cw.calls[0]["MetricData"]
-    assert {(d["MetricName"], d["Value"]) for d in data} == {("ToolCalls", 1.0), ("ToolCallErrors", 1.0)}
+    assert {(d["MetricName"], d["Value"]) for d in data} == {
+        ("ToolCalls", 1.0),
+        ("ToolCallErrors", 1.0),
+    }
     assert all(d["Dimensions"] == [{"Name": "tool_name", "Value": "use_github"}] for d in data)
 
 
@@ -255,7 +265,9 @@ def test_emit_survives_a_broken_emitter(fake_cw, monkeypatch):
 def _monitoring_metric_constants() -> dict[str, str]:
     """``_NAME = "Metric"`` constants in monitoring_stack.py that name a harness (ops.metrics) metric."""
     harness_names = {
-        v for k, v in vars(metrics).items() if k.isupper() and isinstance(v, str) and v[:1].isupper()
+        v
+        for k, v in vars(metrics).items()
+        if k.isupper() and isinstance(v, str) and v[:1].isupper()
     }
     out: dict[str, str] = {}
     for node in ast.parse(_MONITORING.read_text()).body:

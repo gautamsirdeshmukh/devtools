@@ -124,7 +124,9 @@ def add_instances_standby(
     if not isinstance(cfn_runtime, agentcore.CfnRuntime):  # pragma: no cover - defensive
         raise TypeError("Runtime.node.default_child is no longer a CfnRuntime")
     cfn_runtime.capacity_provider_configuration = (
-        agentcore.CfnRuntime.CapacityProviderConfigurationProperty(capacity_provider_arn=cp.attr_arn)
+        agentcore.CfnRuntime.CapacityProviderConfigurationProperty(
+            capacity_provider_arn=cp.attr_arn
+        )
     )
     cfn_runtime.add_property_override("LifecycleConfiguration.MaxLifetime", MAX_LIFETIME_SECONDS)
     # An Instances runtime takes its network from the capacity provider and rejects this property.

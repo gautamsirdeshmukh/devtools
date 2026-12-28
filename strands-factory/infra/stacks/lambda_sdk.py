@@ -96,9 +96,21 @@ def _install_cmd(requirements: Path, target: Path) -> list[str]:
             "-r requirements.txt)."
         )
     return [
-        sys.executable, "-m", "pip", "install", "--no-compile", "--only-binary=:all:",
-        "--python-version", "3.12", "--implementation", "cp", "--platform", "manylinux2014_x86_64",
-        "--disable-pip-version-check", "--no-input", *common,
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--no-compile",
+        "--only-binary=:all:",
+        "--python-version",
+        "3.12",
+        "--implementation",
+        "cp",
+        "--platform",
+        "manylinux2014_x86_64",
+        "--disable-pip-version-check",
+        "--no-input",
+        *common,
     ]
 
 
@@ -124,7 +136,9 @@ def sdk_layer_dir(
         req_file.write_text(requirements, encoding="utf-8")
         target = staging / "layer" / "python"
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PIP_TARGET")}
-        subprocess.run(_install_cmd(req_file, target), check=True, env=env, stdout=subprocess.DEVNULL)
+        subprocess.run(
+            _install_cmd(req_file, target), check=True, env=env, stdout=subprocess.DEVNULL
+        )
         for junk in target.rglob("__pycache__"):
             shutil.rmtree(junk, ignore_errors=True)
         shutil.rmtree(target / "bin", ignore_errors=True)

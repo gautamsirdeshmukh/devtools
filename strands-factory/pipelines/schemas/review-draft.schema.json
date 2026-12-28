@@ -1,0 +1,55 @@
+{
+  "$defs": {
+    "InlineComment": {
+      "description": "One inline review comment.",
+      "properties": {
+        "body": {
+          "description": "The comment, at most 15 visible lines, evidence collapsed.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The line on the head side.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Repository-relative path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "body"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A drafted review of someone else's pull request.",
+  "properties": {
+    "body": {
+      "description": "The TL;DR body: verdict and headline visible, detail collapsed.",
+      "type": "string"
+    },
+    "comments": {
+      "description": "Inline comments, only for red and the top yellow findings.",
+      "items": {
+        "$ref": "#/$defs/InlineComment"
+      },
+      "type": "array"
+    },
+    "event": {
+      "description": "`approve`, `request_changes` or `comment`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "event",
+    "body",
+    "comments"
+  ],
+  "title": "ReviewDraft",
+  "type": "object"
+}

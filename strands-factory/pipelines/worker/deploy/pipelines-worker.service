@@ -1,0 +1,22 @@
+# systemd user unit for the pipelines desktop worker.
+# Install: see ../INSTALL.md. %h is the user's home directory.
+
+[Unit]
+Description=Pipelines desktop worker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/pipelines-worker run %h/.config/pipelines-worker/worker.toml
+# The CLIs and their credential helpers must be on the PATH of a non-login service.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# On stop the worker kills each running CLI's process group (SIGTERM, then SIGKILL after
+# kill_grace_secs) and releases its job for redelivery; give it time before systemd's SIGKILL.
+KillMode=mixed
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

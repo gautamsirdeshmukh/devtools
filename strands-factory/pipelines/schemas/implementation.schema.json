@@ -1,0 +1,95 @@
+{
+  "$defs": {
+    "Deviation": {
+      "description": "A deviation from the plan.",
+      "properties": {
+        "alternative": {
+          "description": "The alternative considered.",
+          "type": "string"
+        },
+        "what": {
+          "description": "What was done differently.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "why",
+        "alternative"
+      ],
+      "type": "object"
+    },
+    "FailsFirst": {
+      "description": "Why a planned test fails before the change.",
+      "properties": {
+        "test": {
+          "description": "The test's name.",
+          "type": "string"
+        },
+        "why": {
+          "description": "The failure it gives on the base implementation, and which wrong fix it would catch.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "test",
+        "why"
+      ],
+      "type": "object"
+    },
+    "LanguageGap": {
+      "description": "A port construct with no target equivalent.",
+      "properties": {
+        "construct": {
+          "description": "The source construct.",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "How the target resolves it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "construct",
+        "resolution"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "What the test-writer and implementer report beside their commit.",
+  "properties": {
+    "decisions": {
+      "description": "Where the work deviates from the plan or a literal port, and why.",
+      "items": {
+        "$ref": "#/$defs/Deviation"
+      },
+      "type": "array"
+    },
+    "language_gaps": {
+      "default": [],
+      "description": "For a port: constructs with no equivalent in the target, and how each was resolved.",
+      "items": {
+        "$ref": "#/$defs/LanguageGap"
+      },
+      "type": "array"
+    },
+    "tests_fail_first": {
+      "default": [],
+      "description": "For the test-writer: why each planned test fails on the base implementation.",
+      "items": {
+        "$ref": "#/$defs/FailsFirst"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "decisions"
+  ],
+  "title": "ImplementationReport",
+  "type": "object"
+}

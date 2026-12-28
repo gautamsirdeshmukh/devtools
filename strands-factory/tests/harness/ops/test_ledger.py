@@ -39,8 +39,15 @@ def test_from_config_enabled_returns_ledger():
 
 def test_start_writes_running_row_with_gsi_key():
     led, table = _ledger()
-    led.start("t1", session_id="s1", github_target="https://github.com/o/r/pull/9", repo="o/r",
-              prompt="review pr", trace_id="1-abc", started_at="2026-01-01T00:00:00+00:00")
+    led.start(
+        "t1",
+        session_id="s1",
+        github_target="https://github.com/o/r/pull/9",
+        repo="o/r",
+        prompt="review pr",
+        trace_id="1-abc",
+        started_at="2026-01-01T00:00:00+00:00",
+    )
     (item,) = table.items
     assert item["task_id"] == "t1"
     assert item["status"] == "running"
@@ -54,8 +61,13 @@ def test_start_writes_running_row_with_gsi_key():
 
 def test_finish_records_status_tokens_and_duration():
     led, table = _ledger()
-    led.finish("t1", result="all good", usage={"input": 100, "output": 50, "total": 150},
-               duration_ms=1234, started_at="2026-01-01T00:00:00+00:00")
+    led.finish(
+        "t1",
+        result="all good",
+        usage={"input": 100, "output": 50, "total": 150},
+        duration_ms=1234,
+        started_at="2026-01-01T00:00:00+00:00",
+    )
     (item,) = table.items
     assert item["status"] == "completed"
     assert item["result_summary"] == "all good"
@@ -67,8 +79,9 @@ def test_finish_records_status_tokens_and_duration():
 
 def test_finish_records_cache_tokens():
     led, table = _ledger()
-    led.finish("t1", usage={"input": 10, "output": 5, "total": 1515, "cacheRead": 1000,
-                            "cacheWrite": 500})
+    led.finish(
+        "t1", usage={"input": 10, "output": 5, "total": 1515, "cacheRead": 1000, "cacheWrite": 500}
+    )
     (item,) = table.items
     assert item["tokens_cache_read"] == 1000 and item["tokens_cache_write"] == 500
 
@@ -248,5 +261,8 @@ def test_every_row_of_a_portal_run_records_who_requested_it():
     led.fail("t2", error="boom", requested_by="portal:11111111-1111-4111-8111-111111111111")
     led.start("t3", session_id="s3")
     assert [i.get("requested_by") for i in table.items] == [
-        "person:octo", "person:octo", "portal:11111111-1111-4111-8111-111111111111", None,
+        "person:octo",
+        "person:octo",
+        "portal:11111111-1111-4111-8111-111111111111",
+        None,
     ]

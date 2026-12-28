@@ -114,7 +114,9 @@ def test_person_from_item_defaults_enabled_and_tolerates_missing_attrs():
 def test_person_from_item_treats_a_non_bool_enabled_as_disabled(enabled_attr):
     # An authorizer fails CLOSED on a malformed row: only ``{"BOOL": true}`` (or no attribute at
     # all) enables — a console/UI edit that stores "false" as a string must not keep someone in.
-    p = people.person_from_item({"person_id": {"S": "x"}, "github_login": {"S": "x"}, "enabled": enabled_attr})
+    p = people.person_from_item(
+        {"person_id": {"S": "x"}, "github_login": {"S": "x"}, "enabled": enabled_attr}
+    )
     assert p is not None and p.enabled is False
 
 
@@ -190,7 +192,11 @@ def test_find_by_github_queries_the_github_gsi_case_insensitively():
     ddb = FakeDdb(EXAMPLEPERSON)
     directory = people.PeopleDirectory(ddb, TABLE)
     p = directory.find_by_github("example-maintainer")
-    assert p is not None and p.person_id == "example-maintainer" and p.slack_user_id == "U0EXAMPLEPERSON"
+    assert (
+        p is not None
+        and p.person_id == "example-maintainer"
+        and p.slack_user_id == "U0EXAMPLEPERSON"
+    )
     (q,) = ddb.queries
     assert q["TableName"] == TABLE and q["IndexName"] == PEOPLE_GITHUB_GSI_NAME
     assert q["ExpressionAttributeNames"] == {"#k": "github_login"}
@@ -238,7 +244,12 @@ def test_query_error_fails_closed_to_unknown():
 def test_ambiguous_identity_is_refused():
     # Two persons claiming one GitHub login is an operator error; an authorizer must not guess.
     twin = _item("impostor", github_login="example-maintainer")
-    assert people.PeopleDirectory(FakeDdb(EXAMPLEPERSON, twin), TABLE).find_by_github("example-maintainer") is None
+    assert (
+        people.PeopleDirectory(FakeDdb(EXAMPLEPERSON, twin), TABLE).find_by_github(
+            "example-maintainer"
+        )
+        is None
+    )
 
 
 def test_malformed_rows_are_skipped():
@@ -258,7 +269,9 @@ def test_authorizes_requires_a_known_enabled_person():
 def test_disabled_person_is_returned_but_neither_authorizes_nor_introduces():
     # The row is still resolved (so the handler can log/decide on it) — but it grants nothing, and
     # the prompt must not vouch for a person the operator switched off.
-    ddb = FakeDdb(_item("ex", name="Ex Member", role="maintainer", github_login="ex", enabled=False))
+    ddb = FakeDdb(
+        _item("ex", name="Ex Member", role="maintainer", github_login="ex", enabled=False)
+    )
     directory = people.PeopleDirectory(ddb, TABLE)
     p = directory.find_by_github("ex")
     assert p is not None and p.enabled is False
@@ -301,7 +314,9 @@ def test_query_errors_are_not_cached():
 def test_malformed_response_fails_closed_without_raising():
     # Anything unexpected on the read path — here a non-dict attribute value — is "unknown", never
     # an exception into the ingress (a raise there would burn the mention / the Slack event id).
-    ddb = FakeDdb({"person_id": {"S": "weird"}, "github_login": {"S": "weird"}, "name": "not-a-map"})
+    ddb = FakeDdb(
+        {"person_id": {"S": "weird"}, "github_login": {"S": "weird"}, "name": "not-a-map"}
+    )
     directory = people.PeopleDirectory(ddb, TABLE)
     assert directory.find_by_github("weird") is None
     assert directory.authorizes(directory.find_by_github("weird")) is False
@@ -328,7 +343,11 @@ def test_validate_person_normalizes_ids_and_flattens_text():
             slack_user_id=" U0EXAMPLEPERSON ",
         )
     )
-    assert p.person_id == "example-maintainer" and p.github_login == "example-maintainer" and p.slack_user_id == "U0EXAMPLEPERSON"
+    assert (
+        p.person_id == "example-maintainer"
+        and p.github_login == "example-maintainer"
+        and p.slack_user_id == "U0EXAMPLEPERSON"
+    )
     assert p.name == "Example Maintainer"
 
 
@@ -407,7 +426,9 @@ def test_find_by_cognito_queries_the_cognito_gsi():
     assert directory.find_by_cognito(OTHER_SUB) is None
 
 
-@pytest.mark.parametrize("junk", [None, "", "alice@example.com", "not-a-sub", SUB.upper(), SUB + "0"])
+@pytest.mark.parametrize(
+    "junk", [None, "", "alice@example.com", "not-a-sub", SUB.upper(), SUB + "0"]
+)
 def test_find_by_cognito_never_queries_a_junk_key(junk):
     ddb = FakeDdb(dict(EXAMPLEPERSON, cognito_sub={"S": SUB}))
     assert people.PeopleDirectory(ddb, TABLE).find_by_cognito(junk) is None
@@ -415,23 +436,31 @@ def test_find_by_cognito_never_queries_a_junk_key(junk):
 
 
 def test_a_sub_claimed_by_two_rows_is_nobody():
-    ddb = FakeDdb(_item("a", github_login="a", cognito_sub=SUB), _item("b", github_login="b", cognito_sub=SUB))
+    ddb = FakeDdb(
+        _item("a", github_login="a", cognito_sub=SUB), _item("b", github_login="b", cognito_sub=SUB)
+    )
     assert people.PeopleDirectory(ddb, TABLE).find_by_cognito(SUB) is None
 
 
 def test_the_binding_round_trips_and_is_never_introduced():
-    stored = people.validate_person(people.Person("alice", github_login="alice", cognito_sub=f" {SUB.upper()} "))
+    stored = people.validate_person(
+        people.Person("alice", github_login="alice", cognito_sub=f" {SUB.upper()} ")
+    )
     assert stored.cognito_sub == SUB
     item = people.person_to_item(stored, now=NOW)
     assert item["cognito_sub"] == {"S": SUB}
     assert people.person_from_item(item) == stored
     assert SUB not in stored.introduction() and stored.identities == ("GitHub @alice",)
-    assert "cognito_sub" not in people.person_to_item(people.Person("bob", github_login="bob"), now=NOW)
+    assert "cognito_sub" not in people.person_to_item(
+        people.Person("bob", github_login="bob"), now=NOW
+    )
 
 
 def test_a_malformed_sub_is_rejected():
     with pytest.raises(ValueError, match="cognito_sub"):
-        people.validate_person(people.Person("alice", github_login="alice", cognito_sub="alice@example.com"))
+        people.validate_person(
+            people.Person("alice", github_login="alice", cognito_sub="alice@example.com")
+        )
 
 
 def test_a_sub_bound_to_another_person_is_rejected():
@@ -440,7 +469,9 @@ def test_a_sub_bound_to_another_person_is_rejected():
         people.upsert_person(ddb, TABLE, people.Person("bob", github_login="bob", cognito_sub=SUB))
     assert "bob" not in ddb.rows
     # Re-saving the same person with its own binding is fine.
-    people.upsert_person(ddb, TABLE, people.Person("alice", github_login="alice", name="Alice", cognito_sub=SUB))
+    people.upsert_person(
+        ddb, TABLE, people.Person("alice", github_login="alice", name="Alice", cognito_sub=SUB)
+    )
     assert ddb.rows["alice"]["name"] == {"S": "Alice"}
 
 
@@ -455,7 +486,9 @@ class _Cognito:
 
 
 def test_cognito_sub_of_reads_the_sub_attribute():
-    client = _Cognito([{"Name": "email", "Value": "alice@example.com"}, {"Name": "sub", "Value": SUB}])
+    client = _Cognito(
+        [{"Name": "email", "Value": "alice@example.com"}, {"Name": "sub", "Value": SUB}]
+    )
     assert people.cognito_sub_of(client, "us-west-2_pool", " alice@example.com ") == SUB
     assert client.calls == [{"UserPoolId": "us-west-2_pool", "Username": "alice@example.com"}]
     with pytest.raises(ValueError, match="no valid sub"):
@@ -502,7 +535,10 @@ def test_direct_invoke_person_looks_the_login_up_by_github():
     person = people.direct_invoke_person(event, directory)
     assert person is not None and person.person_id == "example-maintainer"
     assert [q["IndexName"] for q in ddb.queries] == [PEOPLE_GITHUB_GSI_NAME]
-    assert people.direct_invoke_person({"headers": {"x-strandly-person": "github:gone"}}, directory) is None
+    assert (
+        people.direct_invoke_person({"headers": {"x-strandly-person": "github:gone"}}, directory)
+        is None
+    )
     assert people.direct_invoke_person({}, directory) is None
     assert people.direct_invoke_person(event, None) is None
     api_gateway = {**event, "requestContext": {"apiId": "a1"}}
@@ -514,3 +550,94 @@ def test_direct_invoke_person_refuses_an_ambiguous_login():
     directory = people.PeopleDirectory(FakeDdb(EXAMPLEPERSON, twin), TABLE)
     event = {"headers": {"x-strandly-person": "github:example-maintainer"}}
     assert people.direct_invoke_person(event, directory) is None
+
+
+# ---- senior reviewer (read by workflows for review trust; never authorizes, never introduced) ----
+
+
+def test_senior_reviewer_round_trips_and_is_omitted_when_false():
+    item = people.person_to_item(
+        people.Person("alice", github_login="alice", senior_plus=True), now=NOW
+    )
+    assert item["senior_plus"] == {"BOOL": True}
+    parsed = people.person_from_item(item)
+    assert parsed is not None and parsed.senior_plus
+    assert "senior" not in parsed.introduction().lower()
+    assert "senior_plus" not in people.person_to_item(
+        people.Person("bob", github_login="bob"), now=NOW
+    )
+
+
+@pytest.mark.parametrize("stored", [{"S": "true"}, {"BOOL": False}, {"N": "1"}])
+def test_a_hand_written_senior_reviewer_other_than_bool_true_reads_as_false(stored):
+    item = _item("alice", github_login="alice")
+    item["senior_plus"] = stored
+    person = people.person_from_item(item)
+    assert person is not None and not person.senior_plus
+
+
+def test_senior_github_logins_needs_an_enabled_flagged_row_with_a_login():
+    rows = [
+        people.Person("a", github_login="alice", senior_plus=True),
+        people.Person("b", github_login="bob", senior_plus=True),
+        people.Person("c", github_login="carol"),
+        people.Person("d", github_login="dave", senior_plus=True, enabled=False),
+        people.Person("e", slack_user_id="U0ERIN", senior_plus=True),  # no GitHub login
+    ]
+    assert people.senior_github_logins(rows) == ["alice", "bob"]
+
+
+def test_team_github_logins_is_every_enabled_row_with_a_login():
+    rows = [
+        people.Person("a", github_login="alice"),
+        people.Person("b", github_login="bob", senior_plus=True),
+        people.Person("c", github_login="carol", enabled=False),
+        people.Person("d", slack_user_id="U0DAVE"),
+    ]
+    assert people.team_github_logins(rows) == ["alice", "bob"]
+
+
+class _UpdateDdb:
+    """``scan`` over fixed rows; records every ``update_item``."""
+
+    def __init__(self, items):
+        self.items, self.updates = items, []
+
+    def scan(self, **_kw):
+        return {"Items": self.items}
+
+    def update_item(self, **kw):
+        self.updates.append(kw)
+
+
+def test_set_senior_plus_updates_only_the_flag_on_resolved_rows():
+    ddb = _UpdateDdb(
+        [_item("alice-id", github_login="Alice", name="Alice"), _item("bob-id", github_login="bob")]
+    )
+    assert people.set_senior_plus(ddb, "t", ["@alice", "BOB"], senior=True) == [
+        "alice-id",
+        "bob-id",
+    ]
+    assert [u["Key"] for u in ddb.updates] == [
+        {"person_id": {"S": "alice-id"}},
+        {"person_id": {"S": "bob-id"}},
+    ]
+    assert all(u["UpdateExpression"] == "SET senior_plus = :t" for u in ddb.updates)
+    assert all(u["ConditionExpression"] == "attribute_exists(person_id)" for u in ddb.updates)
+    ddb.updates.clear()
+    people.set_senior_plus(ddb, "t", ["alice"], senior=False)
+    assert ddb.updates[0]["UpdateExpression"] == "REMOVE senior_plus"
+
+
+@pytest.mark.parametrize("logins", [["alice", "nobody"], ["carol"]])
+def test_set_senior_plus_writes_nothing_unless_every_login_resolves_to_one_row(logins):
+    ddb = _UpdateDdb(
+        [
+            _item("alice-id", github_login="alice"),
+            _item("carol-1", github_login="carol"),
+            _item("carol-2", github_login="carol"),
+        ]
+    )
+    with pytest.raises(ValueError, match="unresolved"):
+        people.set_senior_plus(ddb, "t", logins, senior=True)
+    assert ddb.updates == []

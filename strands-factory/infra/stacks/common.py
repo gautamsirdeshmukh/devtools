@@ -144,8 +144,8 @@ CODE_INTERPRETER_NETWORK_MODE = "PUBLIC"
 # DIFFERENT value), so the agent's grants can never reach them. The e2e-test skill must tag every
 # resource it creates with {AGENT}, and name S3 buckets with the MANAGED_NAME_PREFIX.
 MANAGED_BY_TAG_KEY = "ManagedBy"
-AGENT_TAG_VALUE = "strandly"          # agent-created, ephemeral test resources
-INFRA_TAG_VALUE = "strandly-infra"    # provisioner-created prod backends (off-limits to the agent)
+AGENT_TAG_VALUE = "strandly"  # agent-created, ephemeral test resources
+INFRA_TAG_VALUE = "strandly-infra"  # provisioner-created prod backends (off-limits to the agent)
 MANAGED_NAME_PREFIX = "strandly-managed"  # S3 bucket name prefix the agent must use (name-scoped)
 
 # Session store (DataStack sessions bucket). Top-level key prefixes the runtime writes — mirrors
@@ -166,7 +166,13 @@ TRANSCRIBE_WRITE_CHECK_NAME = ".write_access_check_file.temp"
 # builders by tests/test_infra_constants_sync. Slack DMs keep 30 days.
 # Every value outlives AGENT_MAX_LIFETIME_SECONDS: a stash written at a run's start must still exist
 # at its end.
-SESSION_RETENTION_DAYS: dict[str, int] = {"*": 90, "slack": 30, "portal": 30, "mcp": 30, "sched": 15}
+SESSION_RETENTION_DAYS: dict[str, int] = {
+    "*": 90,
+    "slack": 30,
+    "portal": 30,
+    "mcp": 30,
+    "sched": 15,
+}
 # The prefixes that carry those rules: the snapshot (rewritten on every message, so its age is the
 # session's idle time) and the context-manager stash (one object per offloaded tool result, keyed by
 # session id the same way). A stash object expires by its own age, so a session active for longer
@@ -213,6 +219,7 @@ class Naming:
 
     def __post_init__(self) -> None:
         from strandly.profiles import validate_deployment_coordinates
+
         validate_deployment_coordinates(self.name, self.env)
 
     @property
@@ -316,6 +323,35 @@ class Naming:
     def schedules_dlq(self) -> str:
         """The SQS queue every job schedule sends a fire it could not deliver to."""
         return f"{self.hyphen}-schedules-dlq"
+
+    # ---- workflows (WorkflowsStack): their own runtime, role, run table, schedules, DLQ ----
+    @property
+    def workflows_runtime(self) -> str:
+        """The workflows AgentCore Runtime (``strandly_workflows``): every workflow runs here."""
+        return f"{self.under}_workflows"
+
+    @property
+    def workflows_exec_role(self) -> str:
+        return f"{self.hyphen}-workflows-runtime"
+
+    @property
+    def workflow_runs_table(self) -> str:
+        """One row per workflow run plus one lock row per (workflow, key); kept forever."""
+        return f"{self.hyphen}-workflow-runs"
+
+    @property
+    def workflows_schedule_group(self) -> str:
+        return f"{self.hyphen}-workflows"
+
+    @property
+    def workflows_scheduler_role(self) -> str:
+        """The role workflow schedules run as: invoke the workflows runtime, nothing else."""
+        return f"{self.hyphen}-workflows-scheduler"
+
+    @property
+    def workflows_dlq(self) -> str:
+        """Where a workflow schedule sends a fire it could not deliver."""
+        return f"{self.hyphen}-workflows-dlq"
 
     @property
     def watches_table(self) -> str:
@@ -653,13 +689,17 @@ def transcription_statements(
             conditions={
                 "StringEquals": {"transcribe:OutputBucketName": bucket},
                 "StringLike": {"transcribe:OutputKey": transcripts},
-                "ArnLike": {"transcribe:OutputEncryptionKMSKeyId": f"arn:aws:kms:{region}:{account}:key/*"},
+                "ArnLike": {
+                    "transcribe:OutputEncryptionKMSKeyId": f"arn:aws:kms:{region}:{account}:key/*"
+                },
             },
         ),
         iam.PolicyStatement(
             sid="TranscribeJobs",
             actions=["transcribe:GetTranscriptionJob", "transcribe:DeleteTranscriptionJob"],
-            resources=[f"arn:aws:transcribe:{region}:{account}:transcription-job/{naming.transcribe_job_prefix}-*"],
+            resources=[
+                f"arn:aws:transcribe:{region}:{account}:transcription-job/{naming.transcribe_job_prefix}-*"
+            ],
         ),
         iam.PolicyStatement(
             sid="TranscribeKey",
@@ -696,6 +736,14 @@ def memory_arn(region: str, account: str, naming: Naming, memory_id: str | None 
     """
     resource = memory_id or f"{naming.memory}-*"
     return f"arn:aws:bedrock-agentcore:{region}:{account}:memory/{resource}"
+
+
+def pr_review_memory_arn(region: str, account: str, naming: Naming) -> str:
+    """The ARN of the deployment's PR review memory (``-c with_pr_review_memory``), by name prefix.
+
+    Like ``memory_arn`` without an id: only that Memory's id starts ``<name>_<env>_review_memory-``.
+    """
+    return f"arn:aws:bedrock-agentcore:{region}:{account}:memory/{naming.pr_review_memory}-*"
 
 
 def sandbox_ttl_statements(naming: Naming, region: str, account: str) -> list[iam.PolicyStatement]:
@@ -810,4 +858,3 @@ def schedules_statements(naming: Naming, region: str, account: str) -> list[iam.
             resources=[f"arn:aws:lambda:{region}:{account}:function:{naming.scheduler_function}"],
         ),
     ]
-

@@ -1,0 +1,425 @@
+{
+  "$defs": {
+    "CodeRef": {
+      "description": "A place in the code.",
+      "properties": {
+        "line": {
+          "description": "1-based line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Repository-relative path.",
+          "type": "string"
+        },
+        "quote": {
+          "description": "The quoted code or text at that place.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "quote"
+      ],
+      "type": "object"
+    },
+    "Finding": {
+      "description": "One finding.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/CodeRef",
+          "description": "Where."
+        },
+        "category": {
+          "description": "correctness, scope, safety, test, llm-context, docs, maintainability, api, bug, coverage.",
+          "type": "string"
+        },
+        "explanation": {
+          "description": "Caller and input, expected versus observed, and the consequence.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable within the run, such as `reviewer-3`.",
+          "type": "string"
+        },
+        "pre_existing": {
+          "description": "Whether it is already true on the base commit.",
+          "type": "boolean"
+        },
+        "reach": {
+          "$ref": "#/$defs/Reach",
+          "description": "How a user reaches it."
+        },
+        "repro": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FindingRepro"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A runnable reproduction, required for adversarial-tester bugs."
+        },
+        "suggestion": {
+          "description": "A fix for the cause.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "One-line title naming what breaks.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "title",
+        "at",
+        "explanation",
+        "reach",
+        "pre_existing"
+      ],
+      "type": "object"
+    },
+    "FindingRepro": {
+      "description": "The reproduction behind a finding.",
+      "oneOf": [
+        {
+          "description": "The same probe on the base and the head commit.",
+          "properties": {
+            "base": {
+              "$ref": "#/$defs/Probe",
+              "description": "The probe on the base commit."
+            },
+            "head": {
+              "$ref": "#/$defs/Probe",
+              "description": "The probe on the head commit."
+            },
+            "kind": {
+              "const": "base_head",
+              "type": "string"
+            },
+            "repeats": {
+              "description": "Attempts and failures, for timing-sensitive results.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "base",
+            "head"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A coverage gap: a deliberate mutation that a probe catches and the existing tests miss.",
+          "properties": {
+            "caught_by": {
+              "$ref": "#/$defs/Probe",
+              "description": "The probe that fails on the mutant."
+            },
+            "kind": {
+              "const": "mutation",
+              "type": "string"
+            },
+            "missed_by": {
+              "$ref": "#/$defs/Probe",
+              "description": "The existing tests, passing on the same mutant."
+            },
+            "mutation": {
+              "description": "The mutation, as a diff or a one-line description of the changed code.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "mutation",
+            "caught_by",
+            "missed_by"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Lens": {
+      "description": "The review lenses.",
+      "oneOf": [
+        {
+          "const": "reviewer",
+          "description": "Correctness, scope, safety, tests, model-facing surface, docs, maintainability.",
+          "type": "string"
+        },
+        {
+          "const": "api-bar-raiser",
+          "description": "Public API design.",
+          "type": "string"
+        },
+        {
+          "const": "adversarial-tester",
+          "description": "Runnable repros against the change.",
+          "type": "string"
+        }
+      ]
+    },
+    "LensVerdict": {
+      "description": "A lens's verdict. The reviewer and adversarial-tester give `approve` or\n`changes_requested`; the api-bar-raiser gives one of the other four.",
+      "oneOf": [
+        {
+          "const": "approve",
+          "description": "No open finding the change must address.",
+          "type": "string"
+        },
+        {
+          "const": "changes_requested",
+          "description": "At least one open finding the change must address.",
+          "type": "string"
+        },
+        {
+          "const": "accept",
+          "description": "The public surface is right as it is.",
+          "type": "string"
+        },
+        {
+          "const": "accept_with_conditions",
+          "description": "The public surface is right once the findings are addressed.",
+          "type": "string"
+        },
+        {
+          "const": "redesign",
+          "description": "The public surface needs a different design.",
+          "type": "string"
+        },
+        {
+          "const": "needs_api_meeting",
+          "description": "A new primitive or abstraction that needs the API meeting, not a solo approval.",
+          "type": "string"
+        }
+      ]
+    },
+    "PreviousState": {
+      "description": "The status of an earlier round's finding.",
+      "oneOf": [
+        {
+          "const": "fixed",
+          "description": "Fixed, and the fix holds.",
+          "type": "string"
+        },
+        {
+          "const": "fixed_but_introduced",
+          "description": "Fixed, but the fix introduced a new problem, reported as its own finding.",
+          "type": "string"
+        },
+        {
+          "const": "still_open",
+          "description": "Still open.",
+          "type": "string"
+        },
+        {
+          "const": "withdrawn",
+          "description": "The lens no longer stands by it.",
+          "type": "string"
+        }
+      ]
+    },
+    "PreviousStatus": {
+      "description": "An earlier round's finding, re-checked.",
+      "properties": {
+        "finding": {
+          "description": "The finding.",
+          "type": "string"
+        },
+        "note": {
+          "description": "How the lens established it: the probe or the code it checked, and what the fix\nintroduced, if anything.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/PreviousState",
+          "description": "Its status now."
+        }
+      },
+      "required": [
+        "finding",
+        "status",
+        "note"
+      ],
+      "type": "object"
+    },
+    "Probe": {
+      "description": "A command that was run, and what it did.",
+      "properties": {
+        "command": {
+          "description": "The exact command.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "The commit it ran against.",
+          "type": "string"
+        },
+        "exit_code": {
+          "description": "The process exit code.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "expected": {
+          "description": "What should happen.",
+          "type": "string"
+        },
+        "observed": {
+          "description": "What did happen.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "commit",
+        "expected",
+        "observed",
+        "exit_code"
+      ],
+      "type": "object"
+    },
+    "Reach": {
+      "description": "How a real caller reaches a behavior through the public surface.",
+      "oneOf": [
+        {
+          "description": "A public caller with realistic input reaches it.",
+          "properties": {
+            "caller": {
+              "description": "The public entry point, such as `Agent(...)` or an exported function.",
+              "type": "string"
+            },
+            "input": {
+              "description": "The input a real caller would produce.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "reachable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "caller",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Only an internal call, impossible input, or input the upstream API rejects reaches it.",
+          "properties": {
+            "kind": {
+              "const": "unreachable",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why no user gets there.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not established.",
+          "properties": {
+            "kind": {
+              "const": "unclear",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One lens's report.",
+  "properties": {
+    "alternative": {
+      "default": null,
+      "description": "For the api-bar-raiser: the alternative API it proposes (3–6 lines of code) and why it is\nor isn't better. `None` for the other lenses.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "base": {
+      "description": "The base it was compared with.",
+      "type": "string"
+    },
+    "checked": {
+      "description": "What the lens checked, so \"nothing found\" is auditable.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "findings": {
+      "description": "Findings, most severe first.",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "type": "array"
+    },
+    "head": {
+      "description": "The commit reviewed.",
+      "type": "string"
+    },
+    "held": {
+      "description": "Attacks or checks that held.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "lens": {
+      "$ref": "#/$defs/Lens",
+      "description": "The lens."
+    },
+    "previous_status": {
+      "default": [],
+      "description": "The status of every finding from earlier rounds, re-checked at this `head`.",
+      "items": {
+        "$ref": "#/$defs/PreviousStatus"
+      },
+      "type": "array"
+    },
+    "questions": {
+      "description": "Design or intent questions with no code defect.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "verdict": {
+      "$ref": "#/$defs/LensVerdict",
+      "description": "The lens's verdict on the change."
+    }
+  },
+  "required": [
+    "lens",
+    "head",
+    "base",
+    "findings",
+    "checked",
+    "held",
+    "questions",
+    "verdict"
+  ],
+  "title": "LensReport",
+  "type": "object"
+}

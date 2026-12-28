@@ -1,0 +1,195 @@
+/* Pipelines: the runs list, the run page and its packet. Tone and spacing, no borders. */
+
+.page {
+  max-width: 796px;
+  margin: 0 auto;
+  padding-top: 16px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow);
+}
+.rowTitle {
+  font-weight: 600;
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+  color: var(--ui-text-3);
+  overflow-wrap: anywhere;
+}
+.notes {
+  font-size: 13px;
+  color: var(--ui-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plain {
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  margin: 0;
+}
+.dim {
+  color: var(--ui-text-3);
+  font-size: 13px;
+}
+
+.section {
+  margin: 24px 0 0;
+}
+.sectionTitle {
+  margin: 0 0 10px 2px;
+  font: 700 13px/1.3 var(--ui-font);
+  color: var(--ui-text-2);
+}
+.hint {
+  margin: -4px 0 10px 2px;
+  font-size: 13px;
+  color: var(--ui-text-3);
+}
+
+.headline {
+  margin: 6px 0 4px;
+  font: 700 18px/1.35 var(--ui-font);
+  color: var(--ui-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--ui-surface);
+}
+
+.banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--ui-tint);
+}
+.banner_done {
+  background: var(--ui-done-bg);
+}
+.banner_needs {
+  background: var(--ui-needs-bg);
+}
+.banner_failed {
+  background: var(--ui-failed-bg);
+}
+.bannerTitle {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sheetBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sheetFoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.bullets {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+}
+.bullets li {
+  overflow-wrap: anywhere;
+}
+
+.publish {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.publish summary {
+  cursor: pointer;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.publishBody {
+  margin: 4px 0 0 16px;
+}
+
+.finding {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.code {
+  font-family: var(--ui-mono);
+  font-size: 12px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.title {
+  margin: 0;
+  min-width: 0;
+  font: 700 20px/1.3 var(--ui-font);
+  overflow-wrap: anywhere;
+}
+
+.timeline {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.timeline dt {
+  color: var(--ui-text-3);
+  font-variant-numeric: tabular-nums;
+}
+.timeline dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

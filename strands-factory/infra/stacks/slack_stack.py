@@ -189,8 +189,10 @@ class SlackStack(Stack):
             code=lambda_.Code.from_asset(str(asset_path)),
             timeout=Duration.seconds(60),
             memory_size=128,
-            environment={"STRANDLY_SLACK_SECRETS_ARN": slack_secret_arn,
-                         "STRANDLY_SLACK_HOME_CHANNEL_ENABLED": "false"},
+            environment={
+                "STRANDLY_SLACK_SECRETS_ARN": slack_secret_arn,
+                "STRANDLY_SLACK_HOME_CHANNEL_ENABLED": "false",
+            },
             retry_attempts=0,
             log_group=log_group,
         )

@@ -1,0 +1,47 @@
+{
+  "$defs": {
+    "RulingOutcome": {
+      "description": "The outcome of a dispute.",
+      "oneOf": [
+        {
+          "const": "withdrawn",
+          "description": "The fixer is right; the item is withdrawn.",
+          "type": "string"
+        },
+        {
+          "const": "upheld",
+          "description": "The item stands and must be fixed.",
+          "type": "string"
+        },
+        {
+          "const": "unresolved",
+          "description": "The two roles can't agree; the owner decides.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The ruling on a dispute, by the role that raised the item.",
+  "properties": {
+    "item": {
+      "description": "The disputed item.",
+      "type": "string"
+    },
+    "outcome": {
+      "$ref": "#/$defs/RulingOutcome",
+      "description": "Whether the dispute stands."
+    },
+    "reason": {
+      "description": "Why.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "item",
+    "outcome",
+    "reason"
+  ],
+  "title": "Ruling",
+  "type": "object"
+}

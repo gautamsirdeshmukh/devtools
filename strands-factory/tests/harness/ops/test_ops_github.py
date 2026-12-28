@@ -134,9 +134,7 @@ def test_a_different_port_on_the_same_host_is_another_origin():
     assert github._origin("https://api.github.com/x") != github._origin(
         "https://api.github.com:8443/x"
     )
-    assert github._origin("https://api.github.com/x") != github._origin(
-        "http://api.github.com/x"
-    )
+    assert github._origin("https://api.github.com/x") != github._origin("http://api.github.com/x")
 
 
 # ---------------------------------------------------------------------------
@@ -216,10 +214,7 @@ def test_vocabulary_matches_poller_ack():
     assert poller.ACK_REACTION == github.REACTION_STARTED == "eyes"
     assert github.REACTION_COMPLETED == "rocket"
     assert github.REACTION_FAILED == "confused"
-    assert (
-        len({github.REACTION_STARTED, github.REACTION_COMPLETED, github.REACTION_FAILED})
-        == 3
-    )
+    assert len({github.REACTION_STARTED, github.REACTION_COMPLETED, github.REACTION_FAILED}) == 3
 
 
 def test_add_reaction_posts_content(monkeypatch):

@@ -71,11 +71,15 @@ def test_github_get_builds_the_api_url(monkeypatch):
 
 def test_http_get_is_https_only_and_sends_no_credentials(monkeypatch):
     seen: list[dict[str, str]] = []
-    monkeypatch.setattr(Host, "_http_sync", lambda self, url, headers: seen.append(headers) or {"status": 200})
+    monkeypatch.setattr(
+        Host, "_http_sync", lambda self, url, headers: seen.append(headers) or {"status": 200}
+    )
     host = Host(github_token="t", managed_owners=[])
     with pytest.raises(ValueError):
         asyncio.run(host.http_get("http://169.254.169.254/latest"))
-    asyncio.run(host.http_get("https://example.com", {"Authorization": "x", "Accept": "text/plain"}))
+    asyncio.run(
+        host.http_get("https://example.com", {"Authorization": "x", "Accept": "text/plain"})
+    )
     assert seen == [{"Accept": "text/plain"}]
 
 
@@ -91,10 +95,21 @@ def test_a_check_makes_a_bounded_number_of_requests(monkeypatch):
 def test_pr_status_is_compact(monkeypatch):
     pages = {
         "/pulls/7": {"state": "open", "merged": False, "draft": False, "head": {"sha": "abc"}},
-        "/check-runs": {"check_runs": [{"name": "unit", "status": "completed", "conclusion": "failure", "id": 9}]},
+        "/check-runs": {
+            "check_runs": [
+                {"name": "unit", "status": "completed", "conclusion": "failure", "id": 9}
+            ]
+        },
         "/status": {"statuses": [{"context": "codecov", "state": "pending"}]},
-        "/reviews": [{"id": 1, "user": {"login": "github-actions"}, "state": "COMMENTED",
-                      "submitted_at": "t", "commit_id": "abc"}],
+        "/reviews": [
+            {
+                "id": 1,
+                "user": {"login": "github-actions"},
+                "state": "COMMENTED",
+                "submitted_at": "t",
+                "commit_id": "abc",
+            }
+        ],
         "/issues/7/comments": [{"id": 2, "user": {"login": "bob"}, "created_at": "t"}],
         "/pulls/7/comments": [],
     }
@@ -110,18 +125,28 @@ def test_pr_status_is_compact(monkeypatch):
         {"name": "unit", "status": "completed", "conclusion": "failure", "id": 9},
         {"name": "codecov", "status": "in_progress", "conclusion": "pending"},
     ]
-    assert status["reviews"][0]["author"] == "github-actions" and status["comments"][0]["author"] == "bob"
+    assert (
+        status["reviews"][0]["author"] == "github-actions"
+        and status["comments"][0]["author"] == "bob"
+    )
 
 
 def _run(code: str, state: dict[str, Any] | None = None, host: Host | None = None) -> CheckResult:
-    return asyncio.run(run_check(code, state or {}, host or Host(github_token=None, managed_owners=[])))
+    return asyncio.run(
+        run_check(code, state or {}, host or Host(github_token=None, managed_owners=[]))
+    )
 
 
 def test_a_check_reads_state_calls_the_host_and_answers():
     host = Host(github_token=None, managed_owners=[], now=lambda: NOW)
     code = "seen = state.get('n', 0)\nprint('checked')\n{'fire': seen >= 1, 'summary': now(), 'state': {'n': seen + 1}}"
     first = _run(code, {}, host)
-    assert (first.fire, first.state, first.error, first.output) == (False, {"n": 1}, None, "checked\n")
+    assert (first.fire, first.state, first.error, first.output) == (
+        False,
+        {"n": 1},
+        None,
+        "checked\n",
+    )
     second = _run(code, first.state, host)
     assert second.fire and second.summary == "2030-01-01T12:00:00Z"
 
@@ -143,7 +168,9 @@ def test_a_bad_check_is_an_error_not_an_exception(code, error):
 
 
 def test_a_runaway_check_is_stopped(monkeypatch):
-    monkeypatch.setattr(runner_module, "LIMITS", {**runner_module.LIMITS, "max_feed_duration_secs": 0.5})
+    monkeypatch.setattr(
+        runner_module, "LIMITS", {**runner_module.LIMITS, "max_feed_duration_secs": 0.5}
+    )
     result = _run("while True:\n    pass")
     assert result.error and "limit" in result.error
 
@@ -161,30 +188,48 @@ def test_the_pr_babysit_check_runs_in_monty(monkeypatch):
 
     text = (Path(builtin_skills_dir()) / "_shared" / "pr-babysit.md").read_text()
     code = text.split("```python\n", 1)[1].split("```", 1)[0]
-    code = code.replace("OWNER/REPO", "o/r").replace("NUMBER", "7").replace("YOUR_LOGIN", "example-bot")
+    code = (
+        code.replace("OWNER/REPO", "o/r")
+        .replace("NUMBER", "7")
+        .replace("YOUR_LOGIN", "example-bot")
+    )
     pages = {
         "/pulls/7": {"state": "open", "merged": False, "draft": False, "head": {"sha": "abc1234"}},
-        "/check-runs": {"check_runs": [{"name": "unit", "status": "completed", "conclusion": "failure", "id": 9}]},
+        "/check-runs": {
+            "check_runs": [
+                {"name": "unit", "status": "completed", "conclusion": "failure", "id": 9}
+            ]
+        },
         "/status": {"statuses": []},
         "/reviews": [{"id": 1, "user": {"login": "github-actions[bot]"}, "state": "COMMENTED"}],
         "/issues/7/comments": [{"id": 2, "user": {"login": "example-bot"}}],
         "/pulls/7/comments": [],
     }
     monkeypatch.setattr(
-        Host, "_github_sync", lambda self, url: next(v for k, v in pages.items() if url.split("?")[0].endswith(k))
+        Host,
+        "_github_sync",
+        lambda self, url: next(v for k, v in pages.items() if url.split("?")[0].endswith(k)),
     )
     host = Host(github_token=None, managed_owners=["o"])
     first = _run(code, {}, host)
     assert first.error is None and first.fire and not first.done
     assert "github-actions[bot] (1)" in first.summary and "example-bot" not in first.summary
     assert "not green: unit" in first.summary
-    assert first.state == {"marks": {"reviews": 1, "comments": 2, "review_comments": 0}, "ci_sha": "abc1234"}
+    assert first.state == {
+        "marks": {"reviews": 1, "comments": 2, "review_comments": 0},
+        "ci_sha": "abc1234",
+    }
     again = _run(code, first.state, Host(github_token=None, managed_owners=["o"]))
     assert again.error is None and not again.fire
     # A fork PR waiting for approval is not green, and a new review wakes it without growing state.
     pages["/pulls/7"] = {**pages["/pulls/7"], "head": {"sha": "def5678"}}
-    pages["/check-runs"] = {"check_runs": [{"name": "ci", "status": "completed", "conclusion": "action_required"}]}
-    pages["/reviews"] = [*pages["/reviews"], {"id": 5, "user": {"login": "bob"}, "state": "COMMENTED"}]
+    pages["/check-runs"] = {
+        "check_runs": [{"name": "ci", "status": "completed", "conclusion": "action_required"}]
+    }
+    pages["/reviews"] = [
+        *pages["/reviews"],
+        {"id": 5, "user": {"login": "bob"}, "state": "COMMENTED"},
+    ]
     waiting = _run(code, first.state, Host(github_token=None, managed_owners=["o"]))
     assert "not green: ci" in waiting.summary and "bob (1)" in waiting.summary
     assert waiting.state["marks"]["reviews"] == 5
@@ -206,10 +251,20 @@ def test_only_a_true_fire_fires():
 
 @pytest.mark.parametrize(
     "state",
-    ["{'n': 10 ** 40}", "{'n': 1e300}", "{'n': 1e-300}", "deep", "{'n': 2.5, 'ok': [1, {'a': None}]}"],
+    [
+        "{'n': 10 ** 40}",
+        "{'n': 1e300}",
+        "{'n': 1e-300}",
+        "deep",
+        "{'n': 2.5, 'ok': [1, {'a': None}]}",
+    ],
 )
 def test_state_must_fit_dynamodb(state):
-    code = "d = {}\nfor _ in range(40):\n    d = {'x': d}\n{'state': d}" if state == "deep" else "{'state': " + state + "}"
+    code = (
+        "d = {}\nfor _ in range(40):\n    d = {'x': d}\n{'state': d}"
+        if state == "deep"
+        else "{'state': " + state + "}"
+    )
     result = _run(code)
     if "ok" in state:
         assert result.error is None and result.state == {"n": 2.5, "ok": [1, {"a": None}]}
@@ -257,8 +312,14 @@ def _http_error(code: int, headers: dict[str, str]) -> Any:
 @pytest.mark.parametrize(
     ("code", "headers", "until"),
     [
-        (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int((NOW + timedelta(minutes=20)).timestamp()))},
-         NOW + timedelta(minutes=20)),
+        (
+            403,
+            {
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(int((NOW + timedelta(minutes=20)).timestamp())),
+            },
+            NOW + timedelta(minutes=20),
+        ),
         (429, {"Retry-After": "120"}, NOW + timedelta(seconds=120)),
         (403, {"Retry-After": "30"}, NOW + timedelta(seconds=30)),
     ],
@@ -329,7 +390,9 @@ def test_http_get_refuses_hosts_that_are_not_public(monkeypatch, address):
 
     from strandly.ops.watches import host as host_module
 
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(socket.AF_INET, 0, 0, "", (address, 443))])
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *a, **k: [(socket.AF_INET, 0, 0, "", (address, 443))]
+    )
     with pytest.raises(ValueError, match="not a public address"):
         host_module._require_public("https://internal.example/x")
     host = Host(github_token=None, managed_owners=[])
@@ -342,7 +405,9 @@ def test_http_get_refuses_a_redirect_to_a_private_host(monkeypatch):
 
     from strandly.ops.watches import host as host_module
 
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(socket.AF_INET, 0, 0, "", ("10.1.2.3", 443))])
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *a, **k: [(socket.AF_INET, 0, 0, "", ("10.1.2.3", 443))]
+    )
     handler = host_module._PublicHttpsRedirect()
     with pytest.raises(host_module.urllib.error.HTTPError, match="refusing the redirect"):
         handler.redirect_request(None, None, 302, "Found", {}, "https://internal.example/")
@@ -382,6 +447,12 @@ def test_the_etag_cache_is_safe_across_threads(monkeypatch):
 
 
 def test_a_result_survives_the_runner_lambda_round_trip():
-    result = CheckResult(fire=True, summary="s", state={"n": 1.5}, requests=3, github_requests=2,
-                         limited_until=NOW + timedelta(minutes=5))
+    result = CheckResult(
+        fire=True,
+        summary="s",
+        state={"n": 1.5},
+        requests=3,
+        github_requests=2,
+        limited_until=NOW + timedelta(minutes=5),
+    )
     assert result_from_dict(result_to_dict(result)) == result

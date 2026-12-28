@@ -46,7 +46,10 @@ def test_read_is_none_when_unconfigured_malformed_missing_or_failing():
     client = _Client()
     assert slack.read_thread_link(client, "ledger", "C0HOME", "../x") is None and client.calls == []
     assert slack.read_thread_link(_Client(), "ledger", "C0HOME", "1.2") is None
-    assert slack.read_thread_link(_Client(error=RuntimeError("denied")), "ledger", "C0HOME", "1.2") is None
+    assert (
+        slack.read_thread_link(_Client(error=RuntimeError("denied")), "ledger", "C0HOME", "1.2")
+        is None
+    )
 
 
 def test_client_write_keeps_an_existing_link_and_never_raises():

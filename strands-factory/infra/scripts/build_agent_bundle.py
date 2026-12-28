@@ -70,8 +70,12 @@ def copy_addon_sources(out: Path) -> None:
         path = Path(source).resolve()
         if not path.is_dir():
             raise FileNotFoundError(f"Configured addon source is missing: {path}")
-        shutil.copytree(path, out / "src", dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        shutil.copytree(
+            path,
+            out / "src",
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
 
 
 def strip_local_install_metadata(out: Path) -> None:
@@ -179,7 +183,9 @@ def export_requirements(repo_root: Path, dest: Path, wheel_dir: Path) -> None:
 
 def build(repo_root: Path, requirements: Path, out: Path) -> int:
     if not requirements.is_file():
-        raise FileNotFoundError(f"{requirements} not found (a deploy pipeline writes it with `uv export`)")
+        raise FileNotFoundError(
+            f"{requirements} not found (a deploy pipeline writes it with `uv export`)"
+        )
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)

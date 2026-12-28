@@ -1,6 +1,7 @@
 """Tests for the GitHub historical PR scraper using mocked HTTP responses."""
 
 import base64
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,19 @@ def test_request_retries_transient_errors_and_rate_limit(
     assert sleeps == [1.5, 7.0, 1.0]  # backoff, Retry-After, rate-limit reset (floored at 1s)
 
 
+def test_an_unreadable_contributors_list_fails_instead_of_untrusting_everyone(
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scraper_mod.time, "sleep", lambda _s: None)
+    httpx_mock.add_response(url=f"{API}/contributors?per_page=100&page=1", status_code=404, json={})
+
+    with (
+        GitHubHistoricalScraper(ExtractorConfig(repo="strands-agents/harness-SDK"), token="t") as scraper,
+        pytest.raises(RuntimeError, match="contributors.*HTTP 404"),
+    ):
+        scraper.fetch_contributor_commits()
+
+
 def test_scraper_fetches_senior_team_members_and_fails_loudly(httpx_mock: HTTPXMock) -> None:
     team_url = "https://api.github.com/orgs/strands-agents/teams/senior-contributors/members"
     httpx_mock.add_response(url=f"{team_url}?per_page=100&page=1", json=[{"login": f"u{i}"} for i in range(100)])
@@ -122,3 +136,52 @@ def test_scraper_fetches_senior_team_members_and_fails_loudly(httpx_mock: HTTPXM
         assert len(logins) == 101 and logins[-1] == "unshure"
         with pytest.raises(RuntimeError, match="read:org"):
             scraper.fetch_team_members("strands-agents/senior-contributors")
+
+
+def _mock_repo_metadata(httpx_mock: HTTPXMock) -> None:
+    codeowners = base64.b64encode(b"* @alice\n").decode("ascii")
+    httpx_mock.add_response(url=f"{API}/contents/.github/CODEOWNERS", json={"content": codeowners})
+    httpx_mock.add_response(url=f"{API}/contributors?per_page=100&page=1", json=[])
+    httpx_mock.add_response(url=f"{API}/collaborators?per_page=100&affiliation=all", status_code=403, json={})
+
+
+def _page(*nodes: dict[str, Any], cursor: str | None) -> dict[str, Any]:
+    body = graphql_page(*nodes)
+    body["data"]["repository"]["pullRequests"]["pageInfo"] = {"hasNextPage": cursor is not None, "endCursor": cursor}
+    return body
+
+
+def _merged(number: int, merged: str, updated: str) -> dict[str, Any]:
+    return pr_node(number, createdAt=merged, mergedAt=merged, updatedAt=updated)
+
+
+WINDOW_PAGES = (
+    # Newest-updated first. #50 merged long before the window but was commented on inside it: it is
+    # out of the window, yet it must not end the scrape, since page 2 still holds in-window PRs.
+    _page(_merged(100, "2026-12-20T00:00:00Z", "2026-12-20T00:00:00Z"),
+          _merged(50, "2026-06-01T00:00:00Z", "2026-12-19T00:00:00Z"), cursor="c1"),
+    # #98 was last updated before `since`: every later page is older still, so scraping stops here.
+    _page(_merged(99, "2026-12-16T00:00:00Z", "2026-12-16T00:00:00Z"),
+          _merged(98, "2026-12-10T00:00:00Z", "2026-12-10T00:00:00Z"), cursor="c2"),
+)
+
+
+@pytest.mark.parametrize(
+    ("since", "until", "expected"),
+    [
+        ("7d", None, [100, 99]),  # relative to now = 2026-12-22
+        ("2026-12-15", "2026-12-18", [99]),
+        ("2026-12-16", "2026-12-20", [99]),  # half-open: #99 at `since` is in, #100 at `until` is out
+    ],
+)
+def test_scrape_window_pages_past_old_prs_with_fresh_activity(
+    httpx_mock: HTTPXMock, since: str, until: str | None, expected: list[int]
+) -> None:
+    _mock_repo_metadata(httpx_mock)
+    for page in WINDOW_PAGES:  # a third page is never requested (pytest-httpx fails on unmocked calls)
+        httpx_mock.add_response(method="POST", url="https://api.github.com/graphql", json=page)
+    cfg = ExtractorConfig(repo="strands-agents/harness-SDK", scrape={"since": since, "until": until})
+    with GitHubHistoricalScraper(cfg, token="t") as scraper:
+        scraped = scraper.scrape(now=datetime(2026, 12, 22, tzinfo=UTC))
+    assert [pr.number for pr in scraped.pull_requests] == expected
+    assert scraped.pull_requests[0].updated_at is not None

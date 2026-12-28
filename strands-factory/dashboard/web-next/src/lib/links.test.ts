@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { issueLink, itemLink, itemSessionLink, pullLink, scheduleLink, sessionLink } from "./links";
+import { issueLink, itemLink, itemSessionLink, pipelineRunLink, pullLink, scheduleLink, sessionLink } from "./links";
 
 describe("links", () => {
   it("builds encoded detail routes", () => {
@@ -8,6 +8,8 @@ describe("links", () => {
     expect(sessionLink("gh-o-r-96458419-pr-9")).toBe("/chat/gh-o-r-96458419-pr-9");
     expect(itemSessionLink("o/r", "issue", 3)).toBe("/chat/gh-o-r-96458419-issue-3");
     expect(scheduleLink("daily-review")).toBe("/schedules/daily-review");
+    expect(pipelineRunLink("r-1")).toBe("/pipelines/r-1");
+    expect(pipelineRunLink("r/1", 3)).toBe("/pipelines/r%2F1?packet=3");
   });
   it("sends discussions to GitHub (no in-app page)", () => {
     expect(itemLink("o/r", "disc", 2)).toBe("https://github.com/o/r/discussions/2");

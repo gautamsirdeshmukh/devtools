@@ -1,0 +1,223 @@
+{
+  "$defs": {
+    "Gate": {
+      "description": "Every hard gate, in the order the runner evaluates them.",
+      "oneOf": [
+        {
+          "const": "repo-ci",
+          "description": "The repository's CI: tests, lint, format, types, security audit, build, for every package\nthe change affects.",
+          "type": "string"
+        },
+        {
+          "const": "version-matrix",
+          "description": "The full supported Python and Node version matrix.",
+          "type": "string"
+        },
+        {
+          "const": "integration",
+          "description": "Integration tests against real models. Runs only in a change's final round.",
+          "type": "string"
+        },
+        {
+          "const": "changed-line-coverage",
+          "description": "Every changed executable line is executed by a test.",
+          "type": "string"
+        },
+        {
+          "const": "mutation",
+          "description": "Mutants of changed code are killed by the tests.",
+          "type": "string"
+        },
+        {
+          "const": "suite-diff",
+          "description": "The full suite on base and head: nothing newly failing, skipped or deleted.",
+          "type": "string"
+        },
+        {
+          "const": "api-diff",
+          "description": "The public API diff: breaking changes only where the plan declared them.",
+          "type": "string"
+        },
+        {
+          "const": "security",
+          "description": "Security and secret scan of the diff.",
+          "type": "string"
+        },
+        {
+          "const": "test-quality",
+          "description": "Test-quality lint of changed tests.",
+          "type": "string"
+        },
+        {
+          "const": "change-map",
+          "description": "The diff touches only files in the accepted change map.",
+          "type": "string"
+        },
+        {
+          "const": "dependencies",
+          "description": "No dependency the plan didn't call for.",
+          "type": "string"
+        },
+        {
+          "const": "tests-fail-first",
+          "description": "The plan's tests fail on base (test-first, before implementation).",
+          "type": "string"
+        },
+        {
+          "const": "tests-pass",
+          "description": "The plan's tests pass on head.",
+          "type": "string"
+        },
+        {
+          "const": "property-tests",
+          "description": "Property-based tests exist where the plan requires them.",
+          "type": "string"
+        },
+        {
+          "const": "proofs",
+          "description": "Kani proofs pass for the code the plan declared critical.",
+          "type": "string"
+        }
+      ]
+    },
+    "GateFailure": {
+      "description": "One failure within a gate.",
+      "properties": {
+        "id": {
+          "description": "Stable within the run, such as `mutation-3` or `coverage-src/agent.py:42`.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The line, when it has one.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "What failed.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Where, when it has a location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "GateResult": {
+      "description": "One gate's result.",
+      "properties": {
+        "commands": {
+          "description": "Exact commands run.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "failures": {
+          "description": "Individual failures, each with a stable id the fixer answers.",
+          "items": {
+            "$ref": "#/$defs/GateFailure"
+          },
+          "type": "array"
+        },
+        "gate": {
+          "$ref": "#/$defs/Gate",
+          "description": "The gate."
+        },
+        "log_uri": {
+          "description": "Where the full output is stored.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "default": [],
+          "description": "What the owner should see that doesn't fail the gate, one line each, such as a CI job\nthat fails on the base too.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/GateStatus",
+          "description": "Its status."
+        },
+        "summary": {
+          "description": "One line for the packet, such as `412/412 passed` or `2 mutants survived`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "gate",
+        "status",
+        "summary",
+        "failures",
+        "commands"
+      ],
+      "type": "object"
+    },
+    "GateStatus": {
+      "description": "A gate's status.",
+      "oneOf": [
+        {
+          "const": "passed",
+          "description": "The gate ran and passed.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The gate ran and failed.",
+          "type": "string"
+        },
+        {
+          "const": "not_applicable",
+          "description": "The gate doesn't apply to this change (for example, no Rust changed for Kani).",
+          "type": "string"
+        },
+        {
+          "const": "blocked",
+          "description": "The gate could not run (a missing toolchain, an unreachable service). Counts as failing.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The result of every gate for one commit.",
+  "properties": {
+    "base": {
+      "description": "The base it was compared with.",
+      "type": "string"
+    },
+    "head": {
+      "description": "The commit checked.",
+      "type": "string"
+    },
+    "results": {
+      "description": "One result per gate the job asked for.",
+      "items": {
+        "$ref": "#/$defs/GateResult"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "head",
+    "base",
+    "results"
+  ],
+  "title": "GatesReport",
+  "type": "object"
+}

@@ -20,7 +20,8 @@ NOW = datetime(2026, 6, 26, 12, 0, 0, tzinfo=timezone.utc)
 PEOPLE_TABLE = "strandly-dev-people"
 # The usual test authors, admitted through the people directory.
 DEFAULT_PEOPLE = tuple(
-    {"person_id": {"S": login}, "github_login": {"S": login}} for login in ("example-maintainer", "alice")
+    {"person_id": {"S": login}, "github_login": {"S": login}}
+    for login in ("example-maintainer", "alice")
 )
 
 
@@ -127,7 +128,9 @@ def test_select_mention_picks_latest_comment_and_is_case_insensitive():
         is_pull_request=False,
     )
     assert m is not None and m.source == "comment"
-    assert m.author == "example-maintainer" and m.timestamp == "2026-06-26T10:00:00Z"  # latest matching
+    assert (
+        m.author == "example-maintainer" and m.timestamp == "2026-06-26T10:00:00Z"
+    )  # latest matching
 
 
 def test_select_mention_newest_wins_across_locations():
@@ -211,12 +214,18 @@ def test_select_mention_body_updated_at_does_not_shadow_comment():
         is_pull_request=True,
     )
     assert m is not None and m.source == "comment"
-    assert m.author == "example-maintainer"  # the commenter who actually invoked the bot, not the PR opener
+    assert (
+        m.author == "example-maintainer"
+    )  # the commenter who actually invoked the bot, not the PR opener
 
 
 def test_select_mention_tie_breaks_to_precedence():
     # Equal/unparseable timestamps fall back to location precedence (body over comment).
-    content = {"body": "@example-user b", "user": {"login": "example-maintainer"}, "updated_at": "t"}
+    content = {
+        "body": "@example-user b",
+        "user": {"login": "example-maintainer"},
+        "updated_at": "t",
+    }
     comments = [{"body": "@example-user c", "user": {"login": "alice"}, "updated_at": "t"}]
     m = mentions.select_mention(
         content=content,
@@ -645,7 +654,10 @@ def test_build_session_id_pr_and_issue():
 
 def test_build_prompt_contains_author_source_url_and_body():
     m = mentions.Mention(
-        author="example-maintainer", source="comment", timestamp="t", body="please review @example-user"
+        author="example-maintainer",
+        source="comment",
+        timestamp="t",
+        body="please review @example-user",
     )
     prompt = mentions.build_prompt(m, "o/r", True, 42, NOW)
     assert "@example-maintainer" in prompt and "in comment of o/r#42" in prompt
@@ -990,8 +1002,15 @@ def wired(monkeypatch):
     monkeypatch.setattr(mentions, "add_ack_reaction", lambda url, token: rec.reactions.append(url))
 
     def fake_dispatch(
-        settings, session_id, prompt, ack_url="", trigger_id="", source="", trigger_hash="",
-        github_url="", github_user_id="",
+        settings,
+        session_id,
+        prompt,
+        ack_url="",
+        trigger_id="",
+        source="",
+        trigger_hash="",
+        github_url="",
+        github_user_id="",
     ):
         rec.dispatched.append((session_id, prompt))
         rec.dispatch_github_urls.append(github_url)
@@ -1021,7 +1040,9 @@ def _gather(
 ):
     return {
         "content": {"number": 42, "body": "", "comments_url": "x"},
-        "comments": [{"body": comment_body, "user": {"login": author, "id": 12345}, "updated_at": ts}],
+        "comments": [
+            {"body": comment_body, "user": {"login": author, "id": 12345}, "updated_at": ts}
+        ],
         "reviews": [],
         "review_comments": [],
     }
@@ -1266,7 +1287,11 @@ def test_process_skips_unmanaged_repositories_without_fetching(monkeypatch, wire
     notif = _pr_notification()
     notif["repository"]["full_name"] = repo
     outcome = mentions.process_notification(
-        notif, settings=_settings(managed_owners=managed), token="tok", ddb_client=_PeopleDdb(), now=NOW
+        notif,
+        settings=_settings(managed_owners=managed),
+        token="tok",
+        ddb_client=_PeopleDdb(),
+        now=NOW,
     )
     assert outcome == "skipped-unmanaged-repo"
     assert wired.dispatched == [] and wired.marked_read == ["thread-1"]
@@ -1281,7 +1306,11 @@ def test_process_dispatches_in_managed_repositories(monkeypatch, wired, repo, ma
     notif = _pr_notification(last_read_at="2026-06-26T10:00:00Z")
     notif["repository"]["full_name"] = repo
     outcome = mentions.process_notification(
-        notif, settings=_settings(managed_owners=managed), token="tok", ddb_client=_PeopleDdb(), now=NOW
+        notif,
+        settings=_settings(managed_owners=managed),
+        token="tok",
+        ddb_client=_PeopleDdb(),
+        now=NOW,
     )
     assert outcome == "dispatched"
     assert wired.dispatched[0][0] == mentions.build_session_id(repo, True, 42)
@@ -1290,7 +1319,9 @@ def test_process_dispatches_in_managed_repositories(monkeypatch, wired, repo, ma
 def test_config_manages_the_use_github_owners():
     cfg = Config(values={"STRANDLY_ALLOWED_OWNERS": "example-org, example-team/approved-*"})
     assert cfg.mention_poller.managed_owners == ("example-org", "example-team/approved-*")
-    assert Config(values={}).mention_poller.managed_owners == Config(values={}).github.allowed_owners
+    assert (
+        Config(values={}).mention_poller.managed_owners == Config(values={}).github.allowed_owners
+    )
 
 
 def test_process_no_mention_author_skipped_for_security(monkeypatch, wired):
@@ -1468,7 +1499,9 @@ def test_process_dispatch_pre_send_errors_still_roll_back(monkeypatch):
     errors = [
         EndpointConnectionError(endpoint_url="https://x"),
         ConnectTimeoutError(endpoint_url="https://x"),
-        ClientError({"Error": {"Code": "ThrottlingException", "Message": "slow"}}, "InvokeAgentRuntime"),
+        ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "slow"}}, "InvokeAgentRuntime"
+        ),
     ]
     for err in errors:
         monkeypatch.setattr(mentions, "mark_read", lambda tid, token: None)
@@ -2189,7 +2222,9 @@ def _clear_people_cache():
 
 def test_process_authorizes_via_people_directory_and_introduces_the_author(monkeypatch, wired):
     # Author NOT an org member — but an enabled person in the directory.
-    monkeypatch.setattr(mentions, "_membership_request", lambda *a: pytest.fail("org check must not run"))
+    monkeypatch.setattr(
+        mentions, "_membership_request", lambda *a: pytest.fail("org check must not run")
+    )
     monkeypatch.setattr(mentions, "gather_subject", lambda *a, **k: _gather(author="carol"))
     ddb = _PeopleDdb(CAROL_ROW)
     outcome = mentions.process_notification(
@@ -2227,7 +2262,9 @@ def test_process_disabled_person_authorized_elsewhere_is_not_introduced(monkeypa
     # example-maintainer is an org member but the operator DISABLED his directory row: still dispatched
     # (org membership is its own grant) but the prompt must not vouch for who he is.
     monkeypatch.setattr(mentions, "_membership_request", lambda *a: 204)
-    monkeypatch.setattr(mentions, "gather_subject", lambda *a, **k: _gather(author="example-maintainer"))
+    monkeypatch.setattr(
+        mentions, "gather_subject", lambda *a, **k: _gather(author="example-maintainer")
+    )
     row = {
         "person_id": {"S": "example-maintainer"},
         "name": {"S": "Example Maintainer"},
@@ -2247,7 +2284,9 @@ def test_process_disabled_person_authorized_elsewhere_is_not_introduced(monkeypa
 
 
 @pytest.mark.parametrize(("status", "expected"), [(404, "unauthorized"), (204, "dispatched")])
-def test_process_directory_error_fails_closed_then_org_gate_decides(monkeypatch, wired, status, expected):
+def test_process_directory_error_fails_closed_then_org_gate_decides(
+    monkeypatch, wired, status, expected
+):
     # DynamoDB down: the directory grants nothing (fail-closed) and the org gate is still consulted.
     monkeypatch.setattr(mentions, "_membership_request", lambda *a: status)
     monkeypatch.setattr(mentions, "gather_subject", lambda *a, **k: _gather(author="carol"))
@@ -2263,17 +2302,27 @@ def test_process_directory_error_fails_closed_then_org_gate_decides(monkeypatch,
 
 
 def test_process_without_people_table_never_queries_and_admits_only_org_members(monkeypatch, wired):
-    monkeypatch.setattr(mentions, "_membership_request", lambda org, login, token: 204 if login == "carol" else 404)
+    monkeypatch.setattr(
+        mentions, "_membership_request", lambda org, login, token: 204 if login == "carol" else 404
+    )
     ddb = _PeopleDdb(CAROL_ROW)
-    for thread_id, author, outcome in (("thread-1", "example-maintainer", "unauthorized"), ("thread-2", "carol", "dispatched")):
-        monkeypatch.setattr(mentions, "gather_subject", lambda *a, author=author, **k: _gather(author=author))
-        assert mentions.process_notification(
-            _pr_notification(thread_id, last_read_at="2026-06-26T10:00:00Z"),
-            settings=_settings(allowed_orgs=("strands-agents",), people_table=None),
-            token="tok",
-            ddb_client=ddb,
-            now=NOW,
-        ) == outcome
+    for thread_id, author, outcome in (
+        ("thread-1", "example-maintainer", "unauthorized"),
+        ("thread-2", "carol", "dispatched"),
+    ):
+        monkeypatch.setattr(
+            mentions, "gather_subject", lambda *a, author=author, **k: _gather(author=author)
+        )
+        assert (
+            mentions.process_notification(
+                _pr_notification(thread_id, last_read_at="2026-06-26T10:00:00Z"),
+                settings=_settings(allowed_orgs=("strands-agents",), people_table=None),
+                token="tok",
+                ddb_client=ddb,
+                now=NOW,
+            )
+            == outcome
+        )
     assert ddb.queries == []
     assert "Who @" not in wired.dispatched[0][1]
 
@@ -2293,12 +2342,22 @@ def test_poll_once_ignores_the_legacy_mention_allow_list(monkeypatch):
         }
     )
     authors = iter(("eve", "example-maintainer", "carol"))
-    monkeypatch.setattr(mentions, "fetch_notifications", lambda token: [_pr_notification(t) for t in ("t1", "t2", "t3")])
+    monkeypatch.setattr(
+        mentions,
+        "fetch_notifications",
+        lambda token: [_pr_notification(t) for t in ("t1", "t2", "t3")],
+    )
     monkeypatch.setattr(mentions, "_dynamodb_client", lambda config: _PeopleDdb())
-    monkeypatch.setattr(mentions, "_membership_request", lambda org, login, token: 204 if login == "carol" else 404)
+    monkeypatch.setattr(
+        mentions, "_membership_request", lambda org, login, token: 204 if login == "carol" else 404
+    )
     monkeypatch.setattr(mentions, "gather_subject", lambda *a, **k: _gather(author=next(authors)))
     dispatched: list[str] = []
-    monkeypatch.setattr(mentions, "dispatch", lambda s, sid, prompt, *a, **k: dispatched.append(prompt) or {"status": "accepted"})
+    monkeypatch.setattr(
+        mentions,
+        "dispatch",
+        lambda s, sid, prompt, *a, **k: dispatched.append(prompt) or {"status": "accepted"},
+    )
     monkeypatch.setattr(mentions, "mark_read", lambda *a, **k: None)
     monkeypatch.setattr(mentions, "add_ack_reaction", lambda *a, **k: None)
     out = mentions.poll_once(cfg, now=NOW)
@@ -2308,7 +2367,9 @@ def test_poll_once_ignores_the_legacy_mention_allow_list(monkeypatch):
 
 
 def test_build_prompt_without_person_is_unchanged():
-    mention = mentions.Mention(author="example-maintainer", source="comment", timestamp="2026-06-26T11:00:00Z", body="hi")
+    mention = mentions.Mention(
+        author="example-maintainer", source="comment", timestamp="2026-06-26T11:00:00Z", body="hi"
+    )
     prompt = mentions.build_prompt(mention, "ext/repo", True, 42, NOW)
     assert prompt.splitlines()[:3] == [
         "NEW mention at 2026-06-26T12:00:00Z by @example-maintainer in comment of ext/repo#42.",
@@ -2322,7 +2383,9 @@ def test_dynamodb_client_is_built_when_only_the_people_table_is_configured(monke
     import types
 
     made: list[tuple[str, str | None]] = []
-    fake_boto3 = types.SimpleNamespace(client=lambda svc, region_name=None: made.append((svc, region_name)) or "client")
+    fake_boto3 = types.SimpleNamespace(
+        client=lambda svc, region_name=None: made.append((svc, region_name)) or "client"
+    )
     monkeypatch.setitem(sys.modules, "boto3", fake_boto3)
     config = Config(values={"STRANDLY_PEOPLE_TABLE": "strandly-dev-people"})
     assert mentions._dynamodb_client(config) == "client"
@@ -2332,12 +2395,18 @@ def test_dynamodb_client_is_built_when_only_the_people_table_is_configured(monke
 
 @pytest.mark.parametrize("location", ["body", "comment", "review", "line"])
 def test_selected_mention_preserves_its_immutable_author_id(location):
-    item = {"body": "@example-user check this", "user": {"login": "renameable", "id": 98765}, "created_at": "2026-06-26T11:00:00Z", "submitted_at": "2026-06-26T11:00:00Z"}
+    item = {
+        "body": "@example-user check this",
+        "user": {"login": "renameable", "id": 98765},
+        "created_at": "2026-06-26T11:00:00Z",
+        "submitted_at": "2026-06-26T11:00:00Z",
+    }
     mention = mentions.select_mention(
         content=item if location == "body" else {"user": {"login": "other", "id": 111}},
         comments=[item] if location == "comment" else [],
         reviews=[item] if location == "review" else [],
         review_comments=[item] if location == "line" else [],
-        handle="example-user", is_pull_request=True,
+        handle="example-user",
+        is_pull_request=True,
     )
     assert mention and mention.author == "renameable" and mention.author_id == "98765"
