@@ -46,10 +46,14 @@ def _stack(tmp_path: Path, **kwargs: Any) -> PipelinesStack:
         "agent_account": "example-agent-account",
         "owner_account": "example-owner",
         "github_secret_arn": "arn:aws:secretsmanager:us-east-1:111111111111:secret:example-AbCdEf",
+        "worker_trusted_principals": [DESKTOP],
         "env": _ENV,
         **kwargs,
     }
     return PipelinesStack(cdk.App(), "Pipelines", **args)
+
+
+DESKTOP = "arn:aws:iam::111111111111:role/Desktop"
 
 
 @pytest.fixture
@@ -371,8 +375,51 @@ def test_the_checks_runtime_holds_the_callback_grant_and_is_an_output(template: 
         ("agent_account", ""),
         ("owner_account", ""),
         ("github_secret_arn", ""),
+        ("worker_trusted_principals", []),
     ],
 )
 def test_required_inputs(tmp_path: Path, missing: str, empty: object) -> None:
     with pytest.raises(ValueError, match=missing):
         _stack(tmp_path, **{missing: empty})
+
+
+def _role(t: Template, name: str) -> dict[str, Any]:
+    (role,) = t.find_resources("AWS::IAM::Role", {"Properties": {"RoleName": name}}).values()
+    return role["Properties"]
+
+
+def test_the_worker_role_is_assumed_from_the_desktop_and_holds_the_worker_policy(
+    template: Template,
+) -> None:
+    role = _role(template, "example-agent-dev-pipelines-worker")
+    (statement,) = role["AssumeRolePolicyDocument"]["Statement"]
+    assert statement["Action"] == "sts:AssumeRole"
+    assert statement["Principal"] == {"AWS": DESKTOP}
+    assert role["MaxSessionDuration"] == 12 * 3600
+    (policy,) = role["ManagedPolicyArns"]
+    assert policy == {"Ref": _ref(template, "AWS::IAM::ManagedPolicy")}
+    assert "Policies" not in role
+
+
+def test_the_agent_bedrock_role_can_only_call_bedrock(template: Template) -> None:
+    role = _role(template, "example-agent-dev-pipelines-agent-bedrock")
+    (statement,) = role["AssumeRolePolicyDocument"]["Statement"]
+    assert statement["Principal"] == {"AWS": DESKTOP}
+    assert "ManagedPolicyArns" not in role
+    actions = {
+        action
+        for policy in role["Policies"]
+        for st in policy["PolicyDocument"]["Statement"]
+        for action in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])
+    }
+    assert actions == {
+        "bedrock:InvokeModel",
+        "bedrock:InvokeModelWithResponseStream",
+        "bedrock:GetInferenceProfile",
+        "bedrock:ListInferenceProfiles",
+    }
+
+
+def test_the_role_arns_are_outputs(template: Template) -> None:
+    outputs = template.to_json()["Outputs"]
+    assert {"WorkerRoleArn", "AgentBedrockRoleArn"} <= set(outputs)

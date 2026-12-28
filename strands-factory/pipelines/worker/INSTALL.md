@@ -6,11 +6,26 @@ access: it long-polls the Pipelines stack's desktop queue and calls AWS and GitH
 ## Before you start
 
 - The `Pipelines` stack is deployed (`-c pipelines_enabled=true`). Note its outputs:
-  `DesktopJobsQueueUrl`, `RunTableName`, `ArtifactsBucketName`, `AgentTokenSecretArn` and
-  `WorkerPolicyArn`.
+  `DesktopJobsQueueUrl`, `RunTableName`, `ArtifactsBucketName`, `AgentTokenSecretArn`,
+  `WorkerRoleArn` and `AgentBedrockRoleArn`. Deploy with `-c pipelines_worker_trusted_principals=`
+  set to the role the desktop's own credentials come from, so the desktop can assume both roles.
 - The agents' fine-grained GitHub token (Contents read/write, Metadata read on the forks) is
   stored as the value of the `AgentTokenSecretArn` secret, or in a file readable only by you.
-- An AWS profile for the worker whose role has the `WorkerPolicyArn` managed policy attached.
+- Two AWS profiles that assume the stack's roles from the desktop's own credentials:
+
+  ```ini
+  [profile pipelines-worker]
+  role_arn = <WorkerRoleArn>
+  source_profile = default
+
+  [profile pipelines-bedrock]
+  role_arn = <AgentBedrockRoleArn>
+  source_profile = default
+  region = <a Region with the models enabled>
+  ```
+
+  The worker uses `pipelines-worker` for its own calls. Agents inherit none of the worker's AWS
+  environment; a `byoa` hop gets `AWS_PROFILE=pipelines-bedrock`, which can only call Bedrock.
 - `claude` and `codex` are installed and signed in, and a tiny headless prompt works with each.
 - A webhook URL (for example a Slack incoming webhook) for the one alert the worker sends when
   credentials fail. A webhook needs no AWS credentials, so it still works in that state.

@@ -20,8 +20,9 @@ the executor completes the callback.
 
 Executors complete callbacks with ``lambda:SendDurableExecutionCallback*`` on the orchestrator.
 The checks runtime's grants are made here; the desktop worker runs as an identity outside this
-stack (a role on the cloud desktop), so its grants are a managed policy, ``WorkerPolicy``, that the
-owner attaches to that role. The agent token secret holds the agents' fine-grained GitHub token; its
+stack, on the cloud desktop; it assumes ``WorkerRole`` (holding the ``WorkerPolicy`` managed policy)
+from the desktop's own credentials, and the agents' own-account model hops assume
+``AgentBedrockRole``, which can only call Bedrock. The agent token secret holds the agents' fine-grained GitHub token; its
 value is set by hand.
 """
 
@@ -52,6 +53,8 @@ DESKTOP_MAX_RECEIVES = 3
 #: Artifacts move to infrequent access after this long, and expire after the retention period.
 ARTIFACT_INFREQUENT_ACCESS = Duration.days(30)
 ARTIFACT_RETENTION = Duration.days(365)
+#: The longest session the worker and agent Bedrock roles grant.
+ROLE_SESSION = Duration.hours(12)
 
 #: The control table's index of runs and watches by kind, newest first.
 CONTROL_KIND_INDEX = "by_kind"
@@ -95,6 +98,7 @@ class PipelinesStack(Stack):
         agent_account: str,
         owner_account: str,
         github_secret_arn: str,
+        worker_trusted_principals: list[str],
         **kwargs: object,
     ) -> None:
         """Create the orchestrator, the checks runtime, the desktop job queue, the run and control
@@ -110,6 +114,8 @@ class PipelinesStack(Stack):
             agent_account: The GitHub account owning the agent forks.
             owner_account: The owner's GitHub account.
             github_secret_arn: The secret holding intake's GitHub read and agent tokens.
+            worker_trusted_principals: The IAM principals (on the cloud desktop) that assume the
+                worker role and the agents' Bedrock role.
 
         Raises:
             ValueError: If a required input is empty.
@@ -121,6 +127,7 @@ class PipelinesStack(Stack):
             ("agent_account", agent_account),
             ("owner_account", owner_account),
             ("github_secret_arn", github_secret_arn),
+            ("worker_trusted_principals", ",".join(worker_trusted_principals)),
         ):
             if not value:
                 raise ValueError(f"PipelinesStack needs {label} (pass -c pipelines_{label}=…)")
@@ -330,6 +337,54 @@ class PipelinesStack(Stack):
             ],
         )
 
+        trusted = iam.CompositePrincipal(
+            *(iam.ArnPrincipal(arn) for arn in worker_trusted_principals)
+        )
+        self.worker_role = iam.Role(
+            self,
+            "WorkerRole",
+            role_name=f"{naming.hyphen}-pipelines-worker",
+            description="The pipelines desktop worker's own identity.",
+            assumed_by=trusted,
+            max_session_duration=ROLE_SESSION,
+            managed_policies=[self.worker_policy],
+        )
+        # The agents' `byoa` hops call Bedrock in this account with this role, so neither the
+        # worker's role nor the desktop's own credentials ever reach an agent.
+        self.agent_bedrock_role = iam.Role(
+            self,
+            "AgentBedrockRole",
+            role_name=f"{naming.hyphen}-pipelines-agent-bedrock",
+            description="Bedrock model access for the agents' own-account model hops, and nothing else.",
+            assumed_by=trusted,
+            max_session_duration=ROLE_SESSION,
+            inline_policies={
+                "Bedrock": iam.PolicyDocument(
+                    statements=[
+                        iam.PolicyStatement(
+                            sid="InvokeModels",
+                            actions=[
+                                "bedrock:InvokeModel",
+                                "bedrock:InvokeModelWithResponseStream",
+                            ],
+                            resources=[
+                                f"arn:{self.partition}:bedrock:*::foundation-model/*",
+                                f"arn:{self.partition}:bedrock:*:{self.account}:inference-profile/*",
+                            ],
+                        ),
+                        iam.PolicyStatement(
+                            sid="ReadInferenceProfiles",
+                            actions=[
+                                "bedrock:GetInferenceProfile",
+                                "bedrock:ListInferenceProfiles",
+                            ],
+                            resources=["*"],
+                        ),
+                    ]
+                )
+            },
+        )
+
         CfnOutput(self, "OrchestratorArn", value=self.orchestrator.function_arn)
         CfnOutput(self, "DesktopJobsQueueUrl", value=self.desktop_jobs.queue_url)
         CfnOutput(self, "RunTableName", value=self.runs.table_name)
@@ -338,6 +393,8 @@ class PipelinesStack(Stack):
         CfnOutput(self, "ChecksRuntimeArn", value=checks_arn)
         CfnOutput(self, "AgentTokenSecretArn", value=self.agent_token.secret_arn)
         CfnOutput(self, "WorkerPolicyArn", value=self.worker_policy.managed_policy_arn)
+        CfnOutput(self, "WorkerRoleArn", value=self.worker_role.role_arn)
+        CfnOutput(self, "AgentBedrockRoleArn", value=self.agent_bedrock_role.role_arn)
 
     def _callback_statement(self, sid: str | None = None) -> iam.PolicyStatement:
         """The callback grant, on an ARN built from the function's name rather than referenced:

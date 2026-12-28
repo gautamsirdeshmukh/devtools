@@ -80,6 +80,7 @@ def _stack(tmp_path: Path, app: cdk.App | None = None) -> PipelinesStack:
         agent_account="example-agent-account",
         owner_account="example-owner",
         github_secret_arn=GITHUB_SECRET,
+        worker_trusted_principals=["arn:aws:iam::111111111111:role/Desktop"],
         env=_ENV,
     )
 

@@ -443,6 +443,7 @@ if ctx_bool("pipelines_enabled", False):
         agent_account=ctx("pipelines_agent_account") or "",
         owner_account=ctx("pipelines_owner_account") or "",
         github_secret_arn=ctx("pipelines_github_secret_arn") or "",
+        worker_trusted_principals=ctx_list("pipelines_worker_trusted_principals") or [],
         env=env,
     )
 

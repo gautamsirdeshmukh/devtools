@@ -57,6 +57,7 @@ def _stack(tmp_path: Path, edges: PipelinesEdges = EDGES) -> PipelinesStack:
         agent_account="example-agent-account",
         owner_account="example-owner",
         github_secret_arn="arn:aws:secretsmanager:us-east-1:111111111111:secret:example-AbCdEf",
+        worker_trusted_principals=["arn:aws:iam::111111111111:role/Desktop"],
         env=_ENV,
     )
 

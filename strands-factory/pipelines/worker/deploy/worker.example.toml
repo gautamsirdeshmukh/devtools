@@ -2,8 +2,8 @@
 # the values from the Pipelines stack outputs. Paths must be absolute.
 
 region = "us-east-1"
-# The AWS profile for the worker's own calls (SQS, callbacks, S3, the run table). It needs the
-# PipelinesWorkerPolicy managed policy from the Pipelines stack.
+# The AWS profile for the worker's own calls (SQS, callbacks, S3, the run table): the Pipelines
+# stack's WorkerRole.
 aws_profile = "pipelines-worker"
 
 queue_url = "https://sqs.us-east-1.amazonaws.com/111111111111/example-agent-dev-pipelines-desktop"
@@ -21,8 +21,8 @@ retain_days = 14
 claude = "/home/builder/.local/bin/claude"
 codex = "/home/builder/.local/bin/codex"
 claude_home = "/home/builder/.claude"
-# The AWS profile claude uses for `byoa` hops: a Bedrock-only role in the owner's account.
-byoa_profile = "bedrock-only"
+# The AWS profile `byoa` hops get, and nothing else: the Pipelines stack's AgentBedrockRole.
+byoa_profile = "pipelines-bedrock"
 
 commit_name = "example-bot"
 commit_email = "example-bot@users.noreply.github.com"

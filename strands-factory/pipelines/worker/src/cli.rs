@@ -111,14 +111,43 @@ fn claude_tools(tool: Tool) -> &'static [&'static str] {
 /// The MCP server name, and so the `mcp__pipelines__ask` tool name.
 const MCP_NAME: &str = "pipelines";
 
+/// AWS credential settings an agent must never inherit from the worker, whose own credentials
+/// (the worker role, or whatever the desktop's default profile holds) are for the worker alone.
+const WORKER_AWS_ENV: &[&str] = &[
+    "AWS_PROFILE",
+    "AWS_DEFAULT_PROFILE",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_SECURITY_TOKEN",
+    "AWS_CREDENTIAL_EXPIRATION",
+    "AWS_ROLE_ARN",
+    "AWS_ROLE_SESSION_NAME",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+];
+
 impl Clis {
     /// The command for `run`. The prompt goes on stdin.
+    ///
+    /// The agent gets none of the worker's AWS credentials. A `byoa` hop gets exactly the owner's
+    /// Bedrock profile; a `shared` hop gets no AWS profile, since the CLI reaches its shared
+    /// account on its own.
     #[must_use]
     pub fn command(&self, run: &Run<'_>) -> Command {
         let mut command = match run.harness {
             Harness::Codex => self.codex_command(run),
             Harness::Claude => self.claude_command(run),
         };
+        for name in WORKER_AWS_ENV {
+            command.env_remove(name);
+        }
+        if run.hop.account == Account::Byoa {
+            command.env("AWS_PROFILE", &self.byoa_profile);
+        }
         command.current_dir(run.repo);
         command
     }
@@ -512,6 +541,53 @@ mod tests {
             command.as_std().get_current_dir(),
             Some(Path::new("/w/repo"))
         );
+    }
+
+    /// The environment `command` sets (`Some`) or removes (`None`) for `name`.
+    fn env(command: &Command, name: &str) -> Option<Option<String>> {
+        command
+            .as_std()
+            .get_envs()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    #[test]
+    fn agents_never_inherit_the_workers_aws_credentials() {
+        let run = |harness, account| {
+            clis().command(&Run {
+                harness,
+                hop: &hop(account),
+                tools: &[],
+                session: &Session::New("u-1".into()),
+                repo: Path::new("/w"),
+                writable: &[],
+                output: None,
+                ask: None,
+            })
+        };
+        for harness in [Harness::Claude, Harness::Codex] {
+            let shared = run(harness, Account::Shared);
+            for name in super::WORKER_AWS_ENV {
+                assert_eq!(
+                    env(&shared, name),
+                    Some(None),
+                    "{harness:?} shared keeps {name}"
+                );
+            }
+            let byoa = run(harness, Account::Byoa);
+            assert_eq!(env(&byoa, "AWS_PROFILE"), Some(Some("owner".into())));
+            for name in super::WORKER_AWS_ENV
+                .iter()
+                .filter(|n| **n != "AWS_PROFILE")
+            {
+                assert_eq!(
+                    env(&byoa, name),
+                    Some(None),
+                    "{harness:?} byoa keeps {name}"
+                );
+            }
+        }
     }
 
     #[test]
