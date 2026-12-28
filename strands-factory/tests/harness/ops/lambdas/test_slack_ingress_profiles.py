@@ -24,7 +24,10 @@ USERS_INFO_OK: dict[str, Any] = {
         "real_name": "Example Maintainer",
         "tz": "America/Los_Angeles",
         "tz_offset": -25200,
-        "profile": {"real_name_normalized": "Example Maintainer", "display_name_normalized": "example-handle"},
+        "profile": {
+            "real_name_normalized": "Example Maintainer",
+            "display_name_normalized": "example-handle",
+        },
     },
 }
 
@@ -39,7 +42,11 @@ def _clean_cache():
 @pytest.fixture
 def api(monkeypatch):
     """Fake ``users.info``: records calls, answers from ``responses`` (default: unknown user)."""
-    state: dict[str, Any] = {"calls": [], "responses": {}, "default": {"ok": False, "error": "user_not_found"}}
+    state: dict[str, Any] = {
+        "calls": [],
+        "responses": {},
+        "default": {"ok": False, "error": "user_not_found"},
+    }
 
     def _get(method: str, params: dict[str, str], token: str, **kw: Any) -> dict[str, Any]:
         state["calls"].append({"method": method, "params": params, "token": token, **kw})
@@ -63,7 +70,10 @@ def test_label_skips_a_handle_that_just_repeats_the_name():
 
 
 def test_label_handle_only():
-    assert profiles.UserProfile("U111", handle="Example Maintainer").label() == "Example Maintainer (U111)"
+    assert (
+        profiles.UserProfile("U111", handle="Example Maintainer").label()
+        == "Example Maintainer (U111)"
+    )
 
 
 def test_label_unknown_user_keeps_the_id():
@@ -113,7 +123,9 @@ def test_parse_name_overrides_skips_malformed(raw):
 
 
 def test_parse_name_overrides_keeps_valid_pairs_next_to_junk():
-    assert profiles.parse_name_overrides("junk,U111:Example Maintainer") == {"U111": "Example Maintainer"}
+    assert profiles.parse_name_overrides("junk,U111:Example Maintainer") == {
+        "U111": "Example Maintainer"
+    }
 
 
 # ---------------------------------------------------------------------------

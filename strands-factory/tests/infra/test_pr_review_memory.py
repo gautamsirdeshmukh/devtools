@@ -77,9 +77,12 @@ def test_execution_role_carries_the_managed_inference_policy_on_the_role(backend
     (trust,) = role["Properties"]["AssumeRolePolicyDocument"]["Statement"]
     assert trust["Principal"] == {"Service": "bedrock-agentcore.amazonaws.com"}
     assert trust["Condition"]["StringEquals"] == {"aws:SourceAccount": "111111111111"}
-    assert json.dumps(role["Properties"]["ManagedPolicyArns"]).count(
-        ":iam::aws:policy/AmazonBedrockAgentCoreMemoryBedrockModelInferenceExecutionRolePolicy"
-    ) == 1
+    assert (
+        json.dumps(role["Properties"]["ManagedPolicyArns"]).count(
+            ":iam::aws:policy/AmazonBedrockAgentCoreMemoryBedrockModelInferenceExecutionRolePolicy"
+        )
+        == 1
+    )
     # CreateMemory checks the role's model access, so no grant may live in a separate policy
     # resource, which CloudFormation creates in parallel with the Memory.
     assert not [
@@ -111,7 +114,8 @@ def test_the_app_leaves_it_off_by_default():
 
 def _secret_payload(t: Template) -> str:
     (merge,) = [
-        r for r in t.find_resources("AWS::CloudFormation::CustomResource").values()
+        r
+        for r in t.find_resources("AWS::CloudFormation::CustomResource").values()
         if "Payload" in r["Properties"]
     ]
     return json.dumps(merge["Properties"]["Payload"])
@@ -120,7 +124,8 @@ def _secret_payload(t: Template) -> str:
 def test_the_config_secret_carries_its_id(backend):
     payload = _secret_payload(backend)
     (memory_logical_id,) = [
-        k for k, r in backend.find_resources("AWS::BedrockAgentCore::Memory").items()
+        k
+        for k, r in backend.find_resources("AWS::BedrockAgentCore::Memory").items()
         if r["Properties"]["Name"] == _NAMING.pr_review_memory
     ]
     assert '\\"STRANDLY_PR_REVIEW_MEMORY_ID\\": \\"' in payload
@@ -146,7 +151,8 @@ def _runtime_statements(**kwargs: Any) -> list[dict[str, Any]]:
 
 def test_the_runtime_may_only_retrieve_from_it():
     (statement,) = [
-        st for st in _runtime_statements(with_pr_review_memory=True)
+        st
+        for st in _runtime_statements(with_pr_review_memory=True)
         if _NAMING.pr_review_memory in json.dumps(st["Resource"])
     ]
     assert statement == {

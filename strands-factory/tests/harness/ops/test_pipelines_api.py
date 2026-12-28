@@ -323,6 +323,7 @@ def test_runs_list_with_their_status_and_awaiting_packet(h: Harness) -> None:
             "created_at": "2026-12-26T09:00:00Z",
             "status": "RUNNING",
             "awaiting": 3,
+            "parent": None,
         }
     ]
     assert h.call("GET", "runs", AGENT, query={"limit": "51"})[0] == 400
@@ -610,6 +611,46 @@ def test_a_send_back_carries_the_owners_notes_and_item_choices(h: Harness) -> No
         "items": [{"id": "question-1", "choice": "5"}],
         "decided_by": "iam:OwnerDesktop",
     }
+
+
+# ---- epic digests ----------------------------------------------------------------------------
+
+
+def test_an_epic_digest_is_readable_and_its_delivery_recorded_once_by_the_relay(h: Harness) -> None:
+    h.run_with_packet()
+    digest = {"run_id": RUN, "headline": "3 units: 1 published, 2 running", "units": []}
+    assert h.call("GET", f"runs/{RUN}/digest", OWNER, None)[0] == 404
+    h.store.add_digest(RUN, digest, version=4)
+    status, body = h.call("GET", f"runs/{RUN}/digest", RELAY, None)
+    assert status == 200
+    assert body == {"run_id": RUN, "digest": digest, "version": 4, "delivery": None}
+    assert h.call("GET", f"runs/{RUN}", OWNER, None)[1]["digest"] == digest
+    where = {"channel": "D0123ABC", "ts": "1766740000.000100"}
+    assert h.call("PUT", f"runs/{RUN}/digest/delivery", OWNER, where)[0] == 403
+    assert h.call("PUT", f"runs/{RUN}/digest/delivery", RELAY, where) == (200, {"recorded": True})
+    assert h.call(
+        "PUT", f"runs/{RUN}/digest/delivery", RELAY, {**where, "ts": "1766740009.000100"}
+    ) == (200, {"recorded": False, "delivery": where})
+
+
+def test_a_unit_run_is_readable_and_names_its_epic(h: Harness) -> None:
+    unit = "u-" + "c" * 32
+    h.store.create_run(
+        {
+            "run_id": unit,
+            "created_at": "2026-12-26T09:00:00Z",
+            "pipeline": "implement",
+            "subject": {"repo": "acme/widgets", "number": 12, "pull_request": False},
+            "trigger": f"epic:{RUN}",
+            "notes": None,
+            "invoked": True,
+            "parent": RUN,
+        }
+    )
+    status, body = h.call("GET", f"runs/{unit}", OWNER, None)
+    assert status == 200
+    assert body["run"]["parent"] == RUN
+    assert body["digest"] is None
 
 
 # ---- delivery records ------------------------------------------------------------------------

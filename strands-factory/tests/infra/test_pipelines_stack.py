@@ -168,9 +168,30 @@ def test_orchestrator_writes_run_events_and_packets_but_cannot_read_run_events(
 ) -> None:
     assert _dynamo_actions_by_table(template) == {
         "example-agent-dev-pipeline-runs": {"dynamodb:PutItem"},
-        # A packet's conditional put, and the read that tells its own retried write apart.
-        "example-agent-dev-pipelines-control": {"dynamodb:PutItem", "dynamodb:GetItem"},
+        # A packet's conditional put, the read that tells its own retried write apart, and an
+        # epic's query of its unit reports.
+        "example-agent-dev-pipelines-control": {
+            "dynamodb:PutItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query",
+        },
     }
+
+
+def test_an_epic_may_start_and_be_woken_only_through_its_own_function(template: Template) -> None:
+    statements = _orchestrator_statements(template)
+    own = "arn:<partition>:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-orchestrator"
+    for sid, action in (
+        ("StartUnitRuns", "lambda:InvokeFunction"),
+        ("WakeEpics", "lambda:SendDurableExecutionCallbackSuccess"),
+    ):
+        statement = statements[sid]
+        assert statement["Action"] == action
+        rendered = [
+            "".join(p if isinstance(p, str) else "<partition>" for p in r["Fn::Join"][1])
+            for r in statement["Resource"]
+        ]
+        assert rendered == [own, f"{own}:*"]
 
 
 def test_orchestrator_checkpoints_itself_by_its_real_function_arn(template: Template) -> None:

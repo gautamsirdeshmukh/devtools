@@ -235,6 +235,34 @@ class Store:
             raise
         return True
 
+    # ---- epic digests ----------------------------------------------------------------------
+
+    def get_digest(self, run_id: str) -> dict[str, Any] | None:
+        """The epic's latest digest item (written by the orchestrator), with its delivery."""
+        return _item(
+            self._client.get_item(
+                TableName=self._table,
+                Key=_attrs({"pk": run_pk(run_id), "sk": "digest"}),
+                ConsistentRead=True,
+            ).get("Item")
+        )
+
+    def record_digest_delivery(self, run_id: str, channel: str, ts: str) -> bool:
+        """Record where the digest was posted; ``False`` when a delivery is already recorded."""
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key=_attrs({"pk": run_pk(run_id), "sk": "digest"}),
+                UpdateExpression="SET delivery = :delivery",
+                ConditionExpression="attribute_exists(pk) AND attribute_not_exists(delivery)",
+                ExpressionAttributeValues=_attrs({":delivery": {"channel": channel, "ts": ts}}),
+            )
+        except Exception as e:
+            if _conditional_failed(e):
+                return False
+            raise
+        return True
+
     def record_published(self, run_id: str, seq: int, published: list[dict[str, Any]]) -> None:
         self._update({"pk": run_pk(run_id), "sk": packet_sk(seq)}, {"published": published})
 

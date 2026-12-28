@@ -10,7 +10,7 @@ import pytest
 from botocore.stub import ANY, Stubber
 
 from fake_pipelines import FakeLambda, client_error
-from strandly.ops.pipelines.delivery import PACKET_JOB, deliver
+from strandly.ops.pipelines.delivery import DIGEST_JOB, PACKET_JOB, deliver
 from strandly.ops.pipelines.model import InvalidRequest
 from strandly.ops.pipelines.store import Store, decode_cursor, encode_cursor
 
@@ -229,6 +229,69 @@ def test_delivery_hands_only_new_packets_to_the_slack_head_by_address_alone() ->
     assert invoke["FunctionName"] == "relay-arn" and invoke["InvocationType"] == "Event"
     assert json.loads(invoke["Payload"]) == {PACKET_JOB: {"run_id": RUN, "seq": 3}}
     assert b"cb-secret" not in invoke["Payload"]
+
+
+def _digest_record(event: str, version: str) -> dict[str, Any]:
+    return {
+        "eventName": event,
+        "dynamodb": {
+            "SequenceNumber": "200",
+            "NewImage": {
+                "sk": {"S": "digest"},
+                "run_id": {"S": RUN},
+                "version": {"N": version},
+                "digest": {"S": "{...}"},
+            },
+        },
+    }
+
+
+def test_every_digest_write_is_handed_over_by_address_and_version() -> None:
+    fake = FakeLambda()
+    result = deliver(
+        [
+            _digest_record("INSERT", "1"),
+            _digest_record("MODIFY", "2"),
+            _digest_record("REMOVE", "3"),
+        ],
+        fake,
+        "relay-arn",
+    )
+    assert result == {"batchItemFailures": []}
+    assert [json.loads(i["Payload"]) for i in fake.invokes] == [
+        {DIGEST_JOB: {"run_id": RUN, "version": 1}},
+        {DIGEST_JOB: {"run_id": RUN, "version": 2}},
+    ]
+
+
+def test_a_unit_run_id_is_a_valid_run_id() -> None:
+    from strandly.ops.pipelines.model import RUN_ID_RE
+
+    assert RUN_ID_RE.match("u-" + "b" * 32)
+    assert RUN_ID_RE.match(RUN)
+    assert not RUN_ID_RE.match("x-" + "b" * 32)
+
+
+def test_a_digest_delivery_is_recorded_once(ddb: Any) -> None:
+    store = Store(ddb, "control")
+    key = {"pk": {"S": f"run#{RUN}"}, "sk": {"S": "digest"}}
+    with Stubber(ddb) as stub:
+        stub.add_response(
+            "update_item",
+            {},
+            {
+                "TableName": "control",
+                "Key": key,
+                "UpdateExpression": "SET delivery = :delivery",
+                "ConditionExpression": "attribute_exists(pk) AND attribute_not_exists(delivery)",
+                "ExpressionAttributeValues": {
+                    ":delivery": {"M": {"channel": {"S": "D1"}, "ts": {"S": "1.2"}}}
+                },
+            },
+        )
+        _conditional_failure(stub, "update_item")
+        assert store.record_digest_delivery(RUN, "D1", "1.2") is True
+        assert store.record_digest_delivery(RUN, "D1", "1.3") is False
 
 
 def test_a_failed_hand_over_is_reported_for_retry() -> None:

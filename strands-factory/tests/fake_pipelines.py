@@ -28,6 +28,7 @@ class MemoryStore:
         self.packet_items: dict[tuple[str, int], dict[str, Any]] = {}
         self.watch_items: dict[tuple[str, int], dict[str, Any]] = {}
         self.events: dict[str, list[dict[str, Any]]] = {}
+        self.digest_items: dict[str, dict[str, Any]] = {}
         self.started_at: str | None = None
 
     # runs
@@ -96,6 +97,24 @@ class MemoryStore:
 
     def record_published(self, run_id: str, seq: int, published: list[dict[str, Any]]) -> None:
         self.packet_items[(run_id, seq)]["published"] = copy.deepcopy(published)
+
+    # epic digests
+    def add_digest(self, run_id: str, digest: dict[str, Any], version: int = 1) -> None:
+        self.digest_items[run_id] = {
+            "run_id": run_id,
+            "version": version,
+            "digest": json.dumps(digest),
+        }
+
+    def get_digest(self, run_id: str) -> dict[str, Any] | None:
+        return copy.deepcopy(self.digest_items.get(run_id))
+
+    def record_digest_delivery(self, run_id: str, channel: str, ts: str) -> bool:
+        item = self.digest_items.get(run_id)
+        if item is None or "delivery" in item:
+            return False
+        item["delivery"] = {"channel": channel, "ts": ts}
+        return True
 
     # watches
     def watch(self, repo: str, number: int, *, run_id: str, pipeline: str, since: str) -> bool:

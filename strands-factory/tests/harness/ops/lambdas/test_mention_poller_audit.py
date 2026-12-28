@@ -20,7 +20,9 @@ NOW = datetime(2026, 6, 27, 12, 0, 0, tzinfo=timezone.utc)
 
 
 def _settings(**kw) -> AuditSettings:
-    base = dict(allowed_owners=("example-maintainer", "strands-agents"), token="t", lookback_hours=24)
+    base = dict(
+        allowed_owners=("example-maintainer", "strands-agents"), token="t", lookback_hours=24
+    )
     base.update(kw)
     return AuditSettings(**base)
 
@@ -81,13 +83,23 @@ def test_extract_contributions_skips_malformed_nodes():
 # ---------------------------------------------------------------------------
 def test_extract_events_keeps_writes_in_window():
     events = [
-        {"type": "IssueCommentEvent", "repo": {"name": "example-maintainer/a"}, "created_at": "2026-06-27T11:00:00Z"},
-        {"type": "WatchEvent", "repo": {"name": "example-maintainer/star"}, "created_at": "2026-06-27T11:00:00Z"},
+        {
+            "type": "IssueCommentEvent",
+            "repo": {"name": "example-maintainer/a"},
+            "created_at": "2026-06-27T11:00:00Z",
+        },
+        {
+            "type": "WatchEvent",
+            "repo": {"name": "example-maintainer/star"},
+            "created_at": "2026-06-27T11:00:00Z",
+        },
         {"type": "PushEvent", "repo": {"name": "evil/x"}, "created_at": "2026-06-20T00:00:00Z"},
     ]
     since = NOW.replace(hour=0)  # 2026-06-27T00:00
     repos = audit.extract_repos_from_events(events, since=since)
-    assert repos == {"example-maintainer/a"}  # WatchEvent excluded (not a write), evil/x excluded (too old)
+    assert repos == {
+        "example-maintainer/a"
+    }  # WatchEvent excluded (not a write), evil/x excluded (too old)
 
 
 def test_extract_events_keeps_unparseable_timestamp_failopen():
@@ -96,7 +108,9 @@ def test_extract_events_keeps_unparseable_timestamp_failopen():
 
 
 def test_extract_events_audits_a_fork_against_its_source_repo():
-    events = [{"type": "ForkEvent", "repo": {"name": "evil/x"}, "created_at": "2026-06-27T11:00:00Z"}]
+    events = [
+        {"type": "ForkEvent", "repo": {"name": "evil/x"}, "created_at": "2026-06-27T11:00:00Z"}
+    ]
     assert audit.extract_repos_from_events(events, since=NOW.replace(hour=0)) == {"evil/x"}
 
 
@@ -109,8 +123,17 @@ def test_extract_events_defensive(events):
 # Violation logic
 # ---------------------------------------------------------------------------
 def test_find_violations_flags_out_of_org_case_insensitive():
-    repos = {"example-maintainer/a", "example-maintainer/b", "Strands-Agents/c", "evil/d", "other/e"}
-    assert audit.find_violations(repos, {"example-maintainer", "strands-agents"}) == ["evil/d", "other/e"]
+    repos = {
+        "example-maintainer/a",
+        "example-maintainer/b",
+        "Strands-Agents/c",
+        "evil/d",
+        "other/e",
+    }
+    assert audit.find_violations(repos, {"example-maintainer", "strands-agents"}) == [
+        "evil/d",
+        "other/e",
+    ]
 
 
 def test_find_violations_empty_allowlist_returns_empty_not_everything():
@@ -125,14 +148,27 @@ def test_find_violations_all_in_org():
 def test_find_violations_honours_repo_glob_entries():
     # an allowed repo glob must not be reported as an out-of-org write.
     allowed = {"strands-agents", "aws/bedrock-agentcore-*"}
-    repos = {"aws/bedrock-agentcore-sdk-python", "AWS/Bedrock-AgentCore-Starter", "aws/other", "x/y"}
+    repos = {
+        "aws/bedrock-agentcore-sdk-python",
+        "AWS/Bedrock-AgentCore-Starter",
+        "aws/other",
+        "x/y",
+    }
     assert audit.find_violations(repos, allowed) == ["aws/other", "x/y"]
 
 
 @pytest.mark.parametrize(
     "repo",
-    ["strands-agents/x", "STRANDS-AGENTS/y", "aws/bedrock-agentcore-a", "aws/other", "example-maintainer/z",
-     "evil/bedrock-agentcore-a", "aws/bedrock-agentcore", "a/b"],
+    [
+        "strands-agents/x",
+        "STRANDS-AGENTS/y",
+        "aws/bedrock-agentcore-a",
+        "aws/other",
+        "example-maintainer/z",
+        "evil/bedrock-agentcore-a",
+        "aws/bedrock-agentcore",
+        "a/b",
+    ],
 )
 def test_repo_matching_has_parity_with_the_use_github_guardrail(repo):
     from strandly.tools.github import _target_allowed
@@ -146,13 +182,19 @@ def test_repo_matching_has_parity_with_the_use_github_guardrail(repo):
 # ---------------------------------------------------------------------------
 def test_audit_unions_sources_and_flags_violation(monkeypatch):
     monkeypatch.setattr(
-        audit, "_graphql",
+        audit,
+        "_graphql",
         lambda q, v, t: {"data": {"viewer": _viewer(prs=["example-maintainer/a", "evil/x"])}},
     )
     monkeypatch.setattr(
-        audit, "_rest_get",
+        audit,
+        "_rest_get",
         lambda p, t: [
-            {"type": "IssueCommentEvent", "repo": {"name": "other/y"}, "created_at": "2026-06-27T11:00:00Z"}
+            {
+                "type": "IssueCommentEvent",
+                "repo": {"name": "other/y"},
+                "created_at": "2026-06-27T11:00:00Z",
+            }
         ],
     )
     report = audit.audit(_settings(), now=NOW)
@@ -164,7 +206,11 @@ def test_audit_unions_sources_and_flags_violation(monkeypatch):
 
 
 def test_audit_clean_when_all_in_org(monkeypatch):
-    monkeypatch.setattr(audit, "_graphql", lambda q, v, t: {"data": {"viewer": _viewer(prs=["example-maintainer/a"])}})
+    monkeypatch.setattr(
+        audit,
+        "_graphql",
+        lambda q, v, t: {"data": {"viewer": _viewer(prs=["example-maintainer/a"])}},
+    )
     monkeypatch.setattr(audit, "_rest_get", lambda p, t: [])
     report = audit.audit(_settings(), now=NOW)
     assert report.violations == []
@@ -183,7 +229,11 @@ def test_audit_failsoft_on_graphql_error(monkeypatch):
 
 
 def test_audit_records_graphql_field_errors(monkeypatch):
-    monkeypatch.setattr(audit, "_graphql", lambda q, v, t: {"errors": [{"message": "bad"}], "data": {"viewer": None}})
+    monkeypatch.setattr(
+        audit,
+        "_graphql",
+        lambda q, v, t: {"errors": [{"message": "bad"}], "data": {"viewer": None}},
+    )
     monkeypatch.setattr(audit, "_rest_get", lambda p, t: [])
     report = audit.audit(_settings(), now=NOW)
     assert any("GraphQL errors" in e for e in report.errors)
@@ -235,7 +285,9 @@ def test_notify_publishes_when_configured(monkeypatch):
 
     monkeypatch.setattr(boto3, "client", lambda *a, **k: FakeSNS())
     report = audit.AuditReport(login="agent", violations=["evil/x"], checked_repos=["evil/x"])
-    assert audit.notify(report, _settings(sns_topic_arn="arn:aws:sns:::t", region="us-west-2")) is True
+    assert (
+        audit.notify(report, _settings(sns_topic_arn="arn:aws:sns:::t", region="us-west-2")) is True
+    )
     assert published["TopicArn"] == "arn:aws:sns:::t"
     assert "evil/x" in published["Message"]
     assert len(published["Subject"]) <= 100
@@ -262,9 +314,13 @@ def test_handler_disabled_without_config(monkeypatch):
 
 
 def test_handler_runs_when_enabled(monkeypatch):
-    cfg = Config(values={"STRANDLY_AUDIT_ALLOWED_OWNERS": "example-maintainer", "STRANDLY_AUDIT_TOKEN": "t"})
+    cfg = Config(
+        values={"STRANDLY_AUDIT_ALLOWED_OWNERS": "example-maintainer", "STRANDLY_AUDIT_TOKEN": "t"}
+    )
     monkeypatch.setattr(Config, "load", classmethod(lambda cls: cfg))
-    monkeypatch.setattr(audit, "_graphql", lambda q, v, t: {"data": {"viewer": _viewer(prs=["evil/x"])}})
+    monkeypatch.setattr(
+        audit, "_graphql", lambda q, v, t: {"data": {"viewer": _viewer(prs=["evil/x"])}}
+    )
     monkeypatch.setattr(audit, "_rest_get", lambda p, t: [])
     out = audit.lambda_handler({})
     assert out["status"] == "ok"
@@ -277,7 +333,9 @@ def test_handler_warns_on_degraded_audit_not_clean(monkeypatch, caplog):
     # can tell "couldn't check" apart from "checked and found nothing".
     import logging
 
-    cfg = Config(values={"STRANDLY_AUDIT_ALLOWED_OWNERS": "example-maintainer", "STRANDLY_AUDIT_TOKEN": "t"})
+    cfg = Config(
+        values={"STRANDLY_AUDIT_ALLOWED_OWNERS": "example-maintainer", "STRANDLY_AUDIT_TOKEN": "t"}
+    )
     monkeypatch.setattr(Config, "load", classmethod(lambda cls: cfg))
 
     def boom(*a, **k):
@@ -316,7 +374,12 @@ def test_config_audit_settings_parsed():
 
 
 def test_config_audit_token_falls_back_to_github_token():
-    cfg = Config(values={"STRANDLY_AUDIT_ALLOWED_OWNERS": "example-maintainer", "STRANDLY_GITHUB_TOKEN": "gh"})
+    cfg = Config(
+        values={
+            "STRANDLY_AUDIT_ALLOWED_OWNERS": "example-maintainer",
+            "STRANDLY_GITHUB_TOKEN": "gh",
+        }
+    )
     assert cfg.audit.token == "gh"
     assert cfg.audit_enabled is True
 
@@ -326,7 +389,10 @@ def test_config_audit_disabled_without_token():
     # github.allowed_owners, which itself defaults to STRANDS_ORG_OWNERS — so the gate is
     # effectively token-only. No token -> disabled regardless of owners.
     assert Config(values={}).audit_enabled is False
-    assert Config(values={"STRANDLY_AUDIT_ALLOWED_OWNERS": "example-maintainer"}).audit_enabled is False  # no token
+    assert (
+        Config(values={"STRANDLY_AUDIT_ALLOWED_OWNERS": "example-maintainer"}).audit_enabled
+        is False
+    )  # no token
 
 
 def test_config_audit_allowed_owners_falls_back_to_github_allowed_owners():
@@ -387,7 +453,9 @@ def _paged_rest(pages: dict[int, object], calls: list[str]):
 
 def test_gather_events_unions_multiple_pages(monkeypatch):
     # A violation buried past page 1 (the flood-attack shape) must still be seen.
-    page1 = [_write_event("example-maintainer/noise") for _ in range(100)]  # full page of innocuous noise
+    page1 = [
+        _write_event("example-maintainer/noise") for _ in range(100)
+    ]  # full page of innocuous noise
     page2 = [_write_event("evil/buried")]  # partial page → feed ends here
     calls: list[str] = []
     monkeypatch.setattr(audit, "_rest_get", _paged_rest({1: page1, 2: page2}, calls))
@@ -402,7 +470,9 @@ def test_gather_events_early_stops_when_window_covered(monkeypatch):
     # Newest-first feed: an event older than `since` on page 1 proves the window is fully in
     # view — deeper pages are older still and must not be fetched (no wasted rate limit).
     page1 = [_write_event("example-maintainer/a") for _ in range(99)]
-    page1.append(_write_event("example-maintainer/old", created="2026-06-20T00:00:00Z"))  # pre-window
+    page1.append(
+        _write_event("example-maintainer/old", created="2026-06-20T00:00:00Z")
+    )  # pre-window
     calls: list[str] = []
     monkeypatch.setattr(audit, "_rest_get", _paged_rest({1: page1}, calls))
     errors: list[str] = []
@@ -429,9 +499,7 @@ def test_gather_events_partial_failure_keeps_earlier_pages(monkeypatch):
     # Fail-soft: a page-2 failure records an error but keeps page 1's repos (partial > none).
     page1 = [_write_event("example-maintainer/kept") for _ in range(100)]
     calls: list[str] = []
-    monkeypatch.setattr(
-        audit, "_rest_get", _paged_rest({1: page1, 2: RuntimeError("boom")}, calls)
-    )
+    monkeypatch.setattr(audit, "_rest_get", _paged_rest({1: page1, 2: RuntimeError("boom")}, calls))
     errors: list[str] = []
     repos = audit.gather_events("agent", "t", since=NOW.replace(hour=0), errors=errors)
     assert repos == {"example-maintainer/kept"}
@@ -442,7 +510,9 @@ def test_audit_flags_events_saturation_as_degraded(monkeypatch):
     # End-to-end: a saturated events feed lands in report.errors, so the lambda handler's
     # existing "degraded" warning path fires instead of reporting a clean pass.
     monkeypatch.setattr(
-        audit, "_graphql", lambda q, v, t: {"data": {"viewer": _viewer(prs=["example-maintainer/a"])}}
+        audit,
+        "_graphql",
+        lambda q, v, t: {"data": {"viewer": _viewer(prs=["example-maintainer/a"])}},
     )
     full = [_write_event("example-maintainer/flood") for _ in range(100)]
     calls: list[str] = []
@@ -482,7 +552,9 @@ def test_audit_records_contribution_saturation(monkeypatch):
     monkeypatch.setattr(audit, "_rest_get", lambda p, t: [])
     report = audit.audit(_settings(), now=NOW)
     assert any("contributions saturated" in e for e in report.errors)
-    assert report.checked_repos == ["example-maintainer/a"]  # extraction still works alongside the flag
+    assert report.checked_repos == [
+        "example-maintainer/a"
+    ]  # extraction still works alongside the flag
 
 
 def test_gather_events_non_list_payload_records_error_keeps_earlier_pages(monkeypatch):
@@ -490,9 +562,7 @@ def test_gather_events_non_list_payload_records_error_keeps_earlier_pages(monkey
     # and keeps earlier pages' repos — same fail-soft shape as a raised exception.
     page1 = [_write_event("example-maintainer/kept") for _ in range(100)]
     calls: list[str] = []
-    monkeypatch.setattr(
-        audit, "_rest_get", _paged_rest({1: page1, 2: {"message": "oops"}}, calls)
-    )
+    monkeypatch.setattr(audit, "_rest_get", _paged_rest({1: page1, 2: {"message": "oops"}}, calls))
     errors: list[str] = []
     repos = audit.gather_events("agent", "t", since=NOW.replace(hour=0), errors=errors)
     assert repos == {"example-maintainer/kept"}
@@ -505,7 +575,10 @@ def test_gather_events_naive_since_does_not_raise(monkeypatch):
     # GitHub's always-aware timestamps.
     from datetime import datetime as _datetime
 
-    page1 = [_write_event("example-maintainer/a"), _write_event("example-maintainer/old", created="2026-06-20T00:00:00Z")]
+    page1 = [
+        _write_event("example-maintainer/a"),
+        _write_event("example-maintainer/old", created="2026-06-20T00:00:00Z"),
+    ]
     calls: list[str] = []
     monkeypatch.setattr(audit, "_rest_get", _paged_rest({1: page1}, calls))
     errors: list[str] = []
@@ -531,7 +604,11 @@ def _comment(repo, created=IN_WINDOW, updated=None):
 
 
 def _discussion(repo, created=IN_WINDOW, updated=None):
-    return {"createdAt": created, "updatedAt": updated or created, "repository": {"nameWithOwner": repo}}
+    return {
+        "createdAt": created,
+        "updatedAt": updated or created,
+        "repository": {"nameWithOwner": repo},
+    }
 
 
 def _discussion_viewer(*, head=(), tail=(), total=None, discussions=(), discussions_total=None):
@@ -556,8 +633,11 @@ def test_write_event_types_match_the_throttle():
 
 
 def test_discussions_query_asks_for_discussion_writes():
-    for name in ("repositoryDiscussionComments(first: 100)", "repositoryDiscussionComments(last: 100)",
-                 "repositoryDiscussions(first: 100"):
+    for name in (
+        "repositoryDiscussionComments(first: 100)",
+        "repositoryDiscussionComments(last: 100)",
+        "repositoryDiscussions(first: 100",
+    ):
         assert name in audit._DISCUSSIONS_QUERY
         # Kept out of the contributions request: a discussions failure must not null its viewer.
         assert name not in audit._CONTRIBUTIONS_QUERY
@@ -573,9 +653,14 @@ def test_discussions_failure_keeps_contributions_and_events(monkeypatch):
 
     monkeypatch.setattr(audit, "_graphql", graphql)
     monkeypatch.setattr(
-        audit, "_rest_get",
+        audit,
+        "_rest_get",
         lambda p, t: [
-            {"type": "IssueCommentEvent", "repo": {"name": "other/y"}, "created_at": "2026-06-27T11:00:00Z"}
+            {
+                "type": "IssueCommentEvent",
+                "repo": {"name": "other/y"},
+                "created_at": "2026-06-27T11:00:00Z",
+            }
         ],
     )
     report = audit.audit(_settings(), now=NOW)
@@ -589,7 +674,11 @@ def test_discussions_failure_keeps_contributions_and_events(monkeypatch):
 def test_discussion_comment_outside_allow_list_is_a_violation(monkeypatch):
     def graphql(q, v, t):
         if q is audit._DISCUSSIONS_QUERY:
-            return {"data": {"viewer": _discussion_viewer(head=[_comment("evil/discuss", created=IN_WINDOW)])}}
+            return {
+                "data": {
+                    "viewer": _discussion_viewer(head=[_comment("evil/discuss", created=IN_WINDOW)])
+                }
+            }
         return {"data": {"viewer": _viewer(prs=["example-maintainer/a"])}}
 
     monkeypatch.setattr(audit, "_graphql", graphql)
@@ -600,18 +689,25 @@ def test_discussion_comment_outside_allow_list_is_a_violation(monkeypatch):
 
 def test_extract_discussion_repos_keeps_only_window_activity():
     viewer = _discussion_viewer(
-        head=[_comment("evil/old", created=BEFORE_WINDOW), _comment("evil/edited", BEFORE_WINDOW, IN_WINDOW)],
+        head=[
+            _comment("evil/old", created=BEFORE_WINDOW),
+            _comment("evil/edited", BEFORE_WINDOW, IN_WINDOW),
+        ],
         tail=[_comment("evil/new")],
         discussions=[_discussion("evil/started"), _discussion("evil/ancient", BEFORE_WINDOW)],
     )
     assert audit.extract_repos_from_discussions(viewer, since=SINCE) == {
-        "evil/edited", "evil/new", "evil/started",
+        "evil/edited",
+        "evil/new",
+        "evil/started",
     }
 
 
 def test_extract_discussion_repos_keeps_undated_nodes_and_tolerates_shapes():
     viewer = {
-        "discussionCommentsHead": {"nodes": [{"discussion": {"repository": {"nameWithOwner": "evil/undated"}}}, None, {}]},
+        "discussionCommentsHead": {
+            "nodes": [{"discussion": {"repository": {"nameWithOwner": "evil/undated"}}}, None, {}]
+        },
         "discussionCommentsTail": "garbage",
         "repositoryDiscussions": {"nodes": [{"repository": None}]},
     }
@@ -635,7 +731,9 @@ def test_discussion_saturation_silent_when_middle_is_outside_window():
 
 
 def test_discussion_saturation_silent_when_both_ends_cover_everything():
-    viewer = _discussion_viewer(head=[_comment("a/a")] * 100, tail=[_comment("a/a")] * 100, total=150)
+    viewer = _discussion_viewer(
+        head=[_comment("a/a")] * 100, tail=[_comment("a/a")] * 100, total=150
+    )
     assert audit.discussion_saturation_errors(viewer, since=SINCE) == []
 
 
@@ -644,7 +742,8 @@ def test_discussions_saturation_flags_truncated_tail_inside_window():
     errors = audit.discussion_saturation_errors(viewer, since=SINCE)
     assert any("discussions saturated" in e for e in errors)
     viewer = _discussion_viewer(
-        discussions=[_discussion("a/a")] * 99 + [_discussion("a/a", BEFORE_WINDOW)], discussions_total=101
+        discussions=[_discussion("a/a")] * 99 + [_discussion("a/a", BEFORE_WINDOW)],
+        discussions_total=101,
     )
     assert audit.discussion_saturation_errors(viewer, since=SINCE) == []
 

@@ -118,16 +118,18 @@ def test_cron_special_days():
     after = datetime(2030, 2, 1, tzinfo=UTC)
     assert parse("cron(0 9 L * ? *)").next_runs("UTC", after, 1)[0].day == 28
     # 2030-06-15 is a Saturday: 15W is Friday the 14th.
-    assert parse("cron(0 9 15W * ? *)").next_runs("UTC", datetime(2030, 6, 1, tzinfo=UTC), 1)[
-        0
-    ].day == 14
+    assert (
+        parse("cron(0 9 15W * ? *)").next_runs("UTC", datetime(2030, 6, 1, tzinfo=UTC), 1)[0].day
+        == 14
+    )
     # Second Tuesday of January 2030 is the 8th; L (Saturday) after Tue 1st is the 5th.
-    assert parse("cron(0 9 ? * 3#2 *)").next_runs("UTC", datetime(2030, 1, 1, tzinfo=UTC), 1)[
-        0
-    ].day == 8
-    assert parse("cron(0 9 ? * L *)").next_runs("UTC", datetime(2030, 1, 1, tzinfo=UTC), 1)[
-        0
-    ].day == 5
+    assert (
+        parse("cron(0 9 ? * 3#2 *)").next_runs("UTC", datetime(2030, 1, 1, tzinfo=UTC), 1)[0].day
+        == 8
+    )
+    assert (
+        parse("cron(0 9 ? * L *)").next_runs("UTC", datetime(2030, 1, 1, tzinfo=UTC), 1)[0].day == 5
+    )
 
 
 def test_cron_that_never_fires_again_has_no_runs():
@@ -149,7 +151,10 @@ def test_rate_preview_keeps_the_anchor_phase():
     expr = parse("rate(1 day)")
     anchor = datetime(2029, 12, 20, 19, 28, tzinfo=UTC)
     runs = expr.next_runs("UTC", datetime(2030, 1, 1, 21, tzinfo=UTC), 2, anchor=anchor)
-    assert runs == [datetime(2030, 1, 2, 19, 28, tzinfo=UTC), datetime(2030, 1, 3, 19, 28, tzinfo=UTC)]
+    assert runs == [
+        datetime(2030, 1, 2, 19, 28, tzinfo=UTC),
+        datetime(2030, 1, 3, 19, 28, tzinfo=UTC),
+    ]
     # A future anchor is the first fire.
     future = datetime(2030, 1, 5, 8, tzinfo=UTC)
     assert expr.next_runs("UTC", datetime(2030, 1, 1, tzinfo=UTC), 1, anchor=future) == [future]
@@ -206,4 +211,7 @@ def test_trigger_lambda_bundle_ships_tzdata():
     from pathlib import Path
 
     script = Path(__file__).parents[3] / "infra" / "scripts" / "build-poller-package.sh"
-    assert 'uv pip install --python "${PYTHON:-python3}" "tzdata==${TZDATA_VERSION}" --target "${target}" --no-deps' in script.read_text()
+    assert (
+        'uv pip install --python "${PYTHON:-python3}" "tzdata==${TZDATA_VERSION}" --target "${target}" --no-deps'
+        in script.read_text()
+    )

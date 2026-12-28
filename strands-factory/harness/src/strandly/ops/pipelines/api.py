@@ -152,6 +152,10 @@ class Api:
             return 200, self._run(run_id)
         if rest == ["artifacts"] and method == "GET":
             return 200, self._artifact(run_id, query.get("uri"))
+        if rest == ["digest"] and method == "GET":
+            return 200, self._digest(run_id)
+        if rest == ["digest", "delivery"] and method == "PUT":
+            return 200, self._digest_delivery(run_id, _object(body), caller)
         if len(rest) >= 2 and rest[0] == "packets" and _SEQ_RE.match(rest[1]):
             seq = int(rest[1])
             action = rest[2:]
@@ -200,11 +204,39 @@ class Api:
         if run is None:
             raise HttpError(404, "no such run")
         packets = self._store.packets(run_id)
+        digest = self._store.get_digest(run_id)
         return {
             "run": self._summary(run, packets),
             "events": self._store.run_events(run_id),
             "packets": [_packet_summary(p) for p in packets],
+            "digest": json.loads(digest["digest"]) if digest else None,
         }
+
+    def _digest(self, run_id: str) -> dict[str, Any]:
+        item = self._store.get_digest(run_id)
+        if item is None:
+            raise HttpError(404, "this run has no digest")
+        return {
+            "run_id": run_id,
+            "digest": json.loads(item["digest"]),
+            "version": item.get("version"),
+            "delivery": item.get("delivery"),
+        }
+
+    def _digest_delivery(self, run_id: str, body: dict[str, Any], caller: Caller) -> dict[str, Any]:
+        if caller.role != "relay":
+            raise HttpError(403, "only the Slack relay records deliveries")
+        channel, ts = body.get("channel"), body.get("ts")
+        if not isinstance(channel, str) or not _CHANNEL_RE.match(channel):
+            raise model.InvalidRequest("channel must be a Slack channel id")
+        if not isinstance(ts, str) or not _TS_RE.match(ts):
+            raise model.InvalidRequest("ts must be a Slack message timestamp")
+        if self._store.record_digest_delivery(run_id, channel, ts):
+            return {"recorded": True}
+        item = self._store.get_digest(run_id)
+        if item is None:
+            raise HttpError(404, "this run has no digest")
+        return {"recorded": False, "delivery": item.get("delivery")}
 
     def _packet(self, run_id: str, seq: int, caller: Caller) -> dict[str, Any]:
         item = self._store.get_packet(run_id, seq)
@@ -317,6 +349,8 @@ class Api:
             "created_at": run.get("created_at"),
             "status": self._runs.status(run),
             "awaiting": awaiting[-1] if awaiting else None,
+            # A unit run of an epic names its epic.
+            "parent": run.get("parent"),
         }
 
     def _portal_url(self, run_id: str, seq: int) -> str | None:

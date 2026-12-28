@@ -24,7 +24,8 @@ WATCHING_PIPELINES = frozenset({"implement", "port", "review-own"})
 
 REPO_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
-RUN_ID_RE = re.compile(r"^r-[0-9a-f]{32}$")
+#: A run started by a trigger (``r-``), or a unit run an epic started (``u-``).
+RUN_ID_RE = re.compile(r"^[ru]-[0-9a-f]{32}$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 NOTES_MAX = 4000
 

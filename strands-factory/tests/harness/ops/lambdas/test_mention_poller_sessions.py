@@ -87,7 +87,11 @@ def test_mention_poller_uses_the_same_canonical_scheme():
 def test_every_builder_gives_one_lowercase_id_however_the_repository_is_cased(monkeypatch, cased):
     expected = "gh-strands-agents-sdk-python-b00b0499-pr-42"
     assert mentions.build_session_id(cased, True, 42) == expected
-    ctx = {"repository": cased, "event_name": "pull_request", "event": {"pull_request": {"number": 42}}}
+    ctx = {
+        "repository": cased,
+        "event_name": "pull_request",
+        "event": {"pull_request": {"number": 42}},
+    }
     assert session_id_from_github_event(ctx) == expected
     monkeypatch.setenv("GITHUB_REPOSITORY", cased)
     monkeypatch.setenv("GITHUB_RUN_ID", "7")

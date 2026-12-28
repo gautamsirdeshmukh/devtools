@@ -102,7 +102,9 @@ class _Server:
             def do_POST(self):  # noqa: N802 — stdlib API
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length)
-                server.requests.append({"path": self.path, "body": body, "headers": dict(self.headers)})
+                server.requests.append(
+                    {"path": self.path, "body": body, "headers": dict(self.headers)}
+                )
                 if server.mode == "slow":
                     time.sleep(server.sleep_s)
                 if server.mode == "ok":
@@ -224,7 +226,10 @@ def test_plain_client_in_lambda_sends_the_lambda_trace(endpoint, in_lambda):
 
     endpoint.mode = "ok"
     boto3.Session(region_name="us-west-2").client("bedrock-agentcore").invoke_agent_runtime(
-        agentRuntimeArn=ARN, runtimeSessionId="s" * 33, payload=b"{}", contentType="application/json"
+        agentRuntimeArn=ARN,
+        runtimeSessionId="s" * 33,
+        payload=b"{}",
+        contentType="application/json",
     )
     assert _trace_headers(endpoint) == [LAMBDA_TRACE]
 
@@ -288,7 +293,9 @@ def test_dashboard_chat_poll_retries_and_does_not_mask_errors(endpoint, monkeypa
 
 
 @pytest.mark.parametrize("call", ["poll", "cancel"])
-def test_dashboard_chat_control_timeout_reports_starting_after_both_attempts(endpoint, monkeypatch, call):
+def test_dashboard_chat_control_timeout_reports_starting_after_both_attempts(
+    endpoint, monkeypatch, call
+):
     """A cold session: both attempts read-time-out, and the caller is told to retry — not a crash."""
     handler = _load_dashboard_handler()
     monkeypatch.setattr(handler, "CHAT_CONTROL_READ_TIMEOUT_S", 0.4)
@@ -307,7 +314,10 @@ def test_mcp_package_mirrors_the_launch_rule(endpoint, monkeypatch):
     from strandly_mcp import agentcore
 
     assert agentcore.INVOKE_READ_TIMEOUT_S == runtime_client.INVOKE_READ_TIMEOUT_S
-    assert agentcore.client_config(launch=True).retries == {"total_max_attempts": 1, "mode": "standard"}
+    assert agentcore.client_config(launch=True).retries == {
+        "total_max_attempts": 1,
+        "mode": "standard",
+    }
     assert agentcore.client_config(launch=False).retries["total_max_attempts"] == 3
     monkeypatch.setattr(agentcore, "INVOKE_READ_TIMEOUT_S", 0.4)
     with pytest.raises(Exception):  # noqa: B017
@@ -341,8 +351,12 @@ def test_launch_maybe_accepted_only_for_errors_after_the_request_was_sent():
     not_sent = [
         ConnectTimeoutError(endpoint_url=url),
         EndpointConnectionError(endpoint_url=url),
-        ClientError({"Error": {"Code": "ThrottlingException", "Message": "x"}}, "InvokeAgentRuntime"),
-        ClientError({"Error": {"Code": "ValidationException", "Message": "x"}}, "InvokeAgentRuntime"),
+        ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "x"}}, "InvokeAgentRuntime"
+        ),
+        ClientError(
+            {"Error": {"Code": "ValidationException", "Message": "x"}}, "InvokeAgentRuntime"
+        ),
         RuntimeError("cannot dispatch: runtime_arn=None"),
     ]
     assert all(launch_maybe_accepted(e) for e in sent)
@@ -355,7 +369,9 @@ def test_sandbox_command_http_failure_has_one_total_attempt(endpoint, monkeypatc
 
     monkeypatch.setattr(sandbox_runtime, "SANDBOX_CLIENT_READ_TIMEOUT_SECONDS", 0.2)
     endpoint.mode = mode
-    sandbox = sandbox_runtime.RuntimeSandbox(runtime_arn=ARN, session_key="http-retry-test", region="us-west-2")
+    sandbox = sandbox_runtime.RuntimeSandbox(
+        runtime_arn=ARN, session_key="http-retry-test", region="us-west-2"
+    )
     client = sandbox._ensure_client()
     assert client.meta.config.retries == {"total_max_attempts": 1, "mode": "standard"}
     with pytest.raises(Exception):  # noqa: B017 — HTTP 500 or socket read timeout

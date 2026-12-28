@@ -139,7 +139,9 @@ def test_launch_keeps_a_home_thread_target_as_a_thread_reply(launches):
 
     from strandly.ops.schedules.model import NotifyTarget
 
-    job = replace(_job(), notify=NotifyTarget("slack", channel="C0HOME", thread_ts="1712345678.000100"))
+    job = replace(
+        _job(), notify=NotifyTarget("slack", channel="C0HOME", thread_ts="1712345678.000100")
+    )
     dispatch.launch(job, _home_config(), now=NOW, trigger_source="x")
     assert launches.calls[0]["prompt"] == job.run_prompt()
 
@@ -203,7 +205,8 @@ def env(monkeypatch) -> Env:
 
 def test_job_id_event_fires_the_table_job(env):
     env.service.create(
-        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"), Actor("portal:a", "dashboard")
+        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"),
+        Actor("portal:a", "dashboard"),
     )
     out = invoker.lambda_handler({"job_id": "nightly", "scheduled_time": "2030-01-01T12:00:00Z"})
     assert out == {"status": "ok", "dispatched": ["nightly"], "results": {"nightly": "dispatched"}}
@@ -225,7 +228,8 @@ def test_unconfigured_table(monkeypatch):
 
 def test_reconcile_event(env):
     env.service.create(
-        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"), Actor("portal:a", "dashboard")
+        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"),
+        Actor("portal:a", "dashboard"),
     )
     env.scheduler.schedules.clear()
     out = invoker.lambda_handler({"reconcile": True})
@@ -239,7 +243,8 @@ def test_empty_event_is_a_noop(env):
 
 def test_schedules_disabled_env_skips_fires(env, monkeypatch):
     env.service.create(
-        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"), Actor("portal:a", "dashboard")
+        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"),
+        Actor("portal:a", "dashboard"),
     )
     monkeypatch.setenv(invoker.ENV_ENABLED, "false")
     out = invoker.lambda_handler({"job_id": "nightly"})
@@ -267,7 +272,8 @@ def test_handler_never_raises(env, monkeypatch):
 def test_cold_start_resyncs_unsynced_rows_once(env, monkeypatch):
     env.scheduler.fail.add("create_schedule")
     env.service.create(
-        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"), Actor("portal:a", "dashboard")
+        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"),
+        Actor("portal:a", "dashboard"),
     )
     env.scheduler.fail.clear()
     monkeypatch.setitem(invoker._cold, "start", True)
@@ -282,7 +288,8 @@ def test_cold_start_resyncs_unsynced_rows_once(env, monkeypatch):
 
 def test_cold_start_reconcile_failure_does_not_stop_the_fire(env, monkeypatch):
     env.service.create(
-        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"), Actor("portal:a", "dashboard")
+        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"),
+        Actor("portal:a", "dashboard"),
     )
     monkeypatch.setitem(invoker._cold, "start", True)
 
@@ -316,7 +323,8 @@ def in_lambda(monkeypatch):
 
 def test_each_invocation_logs_one_summary_line_at_info(env, in_lambda, caplog):
     env.service.create(
-        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"), Actor("portal:a", "dashboard")
+        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"),
+        Actor("portal:a", "dashboard"),
     )
     invoker.lambda_handler({"job_id": "nightly", "scheduled_time": "2030-01-01T12:00:00Z"})
     invoker.lambda_handler({"job_id": "nightly", "scheduled_time": "2030-01-01T12:00:00Z"})
@@ -335,7 +343,8 @@ def test_each_invocation_logs_one_summary_line_at_info(env, in_lambda, caplog):
 
 def test_launch_event_runs_the_job_now_without_a_window_or_record(env):
     env.service.create(
-        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"), Actor("portal:a", "dashboard")
+        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"),
+        Actor("portal:a", "dashboard"),
     )
     out = invoker.lambda_handler({"launch": {"job_id": "nightly"}})
     assert out == {
@@ -359,7 +368,9 @@ def test_launch_event_for_an_unknown_job_is_a_structured_noop(env):
 
 
 def test_launch_carries_a_home_channel_thread_as_the_slack_payload_keys(launches):
-    job = _job().with_changes(notify=NotifyTarget("slack", channel="C0HOME", thread_ts="1791234567.000100"))
+    job = _job().with_changes(
+        notify=NotifyTarget("slack", channel="C0HOME", thread_ts="1791234567.000100")
+    )
     dispatch.launch(job, _home_config(), now=NOW, trigger_source="scheduled:dependabot-review")
     (call,) = launches.calls
     assert call["slackChannelId"] == "C0HOME" and call["slackThreadTs"] == "1791234567.000100"
@@ -371,11 +382,14 @@ def test_launch_carries_a_home_channel_thread_as_the_slack_payload_keys(launches
     assert dispatch.notify_context(job) == {}
 
 
-@pytest.mark.parametrize("item", [
-    {"kind": "slack", "channel": "D0VICTIM"},
-    {"kind": "slack", "channel": "D0VICTIM", "thread_ts": "1.2", "set_from": "D0VICTIM"},
-    {"kind": "slack", "channel": "D0VICTIM", "owner": "U0VICTIM"},
-])
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"kind": "slack", "channel": "D0VICTIM"},
+        {"kind": "slack", "channel": "D0VICTIM", "thread_ts": "1.2", "set_from": "D0VICTIM"},
+        {"kind": "slack", "channel": "D0VICTIM", "owner": "U0VICTIM"},
+    ],
+)
 def test_launch_never_gives_a_run_a_dm(launches, item):
     """A legacy row's stored DM target, however it was recorded, posts nothing to that DM."""
     planted = _job().with_changes(
@@ -391,8 +405,10 @@ def test_launch_never_gives_a_run_a_dm(launches, item):
 @pytest.mark.parametrize("key", [invoker.ENV_ENABLED, "STRANDLY_SCHEDULED_ENABLED"])
 def test_launch_kill_switch_refuses_before_loading_service(monkeypatch, key):
     monkeypatch.setenv(key, "false")
+
     def forbidden():
         raise AssertionError("disabled launch must not load clients")
+
     monkeypatch.setattr(invoker, "_service", forbidden)
     result = invoker.lambda_handler({"launch": {"job_id": "nightly"}})
     assert result == {"status": "noop", "outcome": {"status": "disabled", "session_id": ""}}
@@ -401,12 +417,12 @@ def test_launch_kill_switch_refuses_before_loading_service(monkeypatch, key):
 def test_invoker_exception_is_logged_not_returned(monkeypatch, caplog):
     def fail():
         raise RuntimeError("arn:aws:iam::123456789012:role/secret")
+
     monkeypatch.setattr(invoker, "_service", fail)
     result = invoker.lambda_handler({"launch": {"job_id": "nightly"}})
     assert result["status"] == "error"
     assert "123456789012" not in str(result) and "arn:" not in str(result)
     assert "arn:aws:iam::123456789012:role/secret" in caplog.text
-
 
 
 @pytest.mark.parametrize("response", [{}, {"raw": "not json"}, [], {"status": "unexpected"}])
@@ -422,15 +438,18 @@ def test_undecodable_launch_response_is_unknown_not_retryable(launches):
     assert outcome.status == "maybe-dispatched" and len(launches.calls) == 1
 
 
-@pytest.mark.parametrize("values,expected", [
-    ({}, True),
-    ({"STRANDLY_SCHEDULES_ENABLED": "true", "STRANDLY_SCHEDULED_ENABLED": "1"}, True),
-    ({"STRANDLY_SCHEDULES_ENABLED": "false"}, False),
-    ({"STRANDLY_SCHEDULED_ENABLED": "false"}, False),
-    ({"STRANDLY_SCHEDULES_ENABLED": "true", "STRANDLY_SCHEDULED_ENABLED": "off"}, False),
-    ({"STRANDLY_SCHEDULES_ENABLED": "  FALSE  "}, False),
-    ({"STRANDLY_SCHEDULES_ENABLED": "invalid"}, False),
-])
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        ({}, True),
+        ({"STRANDLY_SCHEDULES_ENABLED": "true", "STRANDLY_SCHEDULED_ENABLED": "1"}, True),
+        ({"STRANDLY_SCHEDULES_ENABLED": "false"}, False),
+        ({"STRANDLY_SCHEDULED_ENABLED": "false"}, False),
+        ({"STRANDLY_SCHEDULES_ENABLED": "true", "STRANDLY_SCHEDULED_ENABLED": "off"}, False),
+        ({"STRANDLY_SCHEDULES_ENABLED": "  FALSE  "}, False),
+        ({"STRANDLY_SCHEDULES_ENABLED": "invalid"}, False),
+    ],
+)
 def test_shared_dispatch_kill_switch(values, expected):
     assert dispatch.schedules_enabled(values) is expected
 
@@ -444,7 +463,8 @@ def test_direct_launcher_honors_kill_switch(launches, monkeypatch, flag):
 
 def test_invoker_honors_legacy_kill_switch(env, monkeypatch):
     env.service.create(
-        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"), Actor("portal:a", "dashboard")
+        JobSpec(id="nightly", name="n", expression="rate(1 day)", prompt="p"),
+        Actor("portal:a", "dashboard"),
     )
     monkeypatch.setenv("STRANDLY_SCHEDULES_ENABLED", "true")
     monkeypatch.setenv("STRANDLY_SCHEDULED_ENABLED", "false")
@@ -456,8 +476,12 @@ def test_invoker_honors_legacy_kill_switch(env, monkeypatch):
 @pytest.mark.parametrize("home", ["", "C0HOME"])
 @pytest.mark.parametrize("flag", [None, "false", "invalid"])
 def test_disabled_home_does_not_add_scheduler_posting(launches, token, home, flag):
-    values = {"STRANDLY_RUNTIME_ARN": ARN, "AWS_REGION": "us-west-2",
-              "STRANDLY_SLACK_BOT_TOKEN": token, "STRANDLY_SLACK_HOME_CHANNEL": home}
+    values = {
+        "STRANDLY_RUNTIME_ARN": ARN,
+        "AWS_REGION": "us-west-2",
+        "STRANDLY_SLACK_BOT_TOKEN": token,
+        "STRANDLY_SLACK_HOME_CHANNEL": home,
+    }
     if flag is not None:
         values["STRANDLY_SLACK_HOME_CHANNEL_ENABLED"] = flag
     dispatch.launch(_job(), Config(values=values), now=NOW, trigger_source="scheduled:test")
@@ -466,6 +490,11 @@ def test_disabled_home_does_not_add_scheduler_posting(launches, token, home, fla
 
 
 def test_enabled_scheduler_accepts_only_the_home_channel():
-    for channel, allowed in [("D0ORIGIN", False), ("C0HOME", True), ("C0OTHER", False), ("G0OTHER", False)]:
+    for channel, allowed in [
+        ("D0ORIGIN", False),
+        ("C0HOME", True),
+        ("C0OTHER", False),
+        ("G0OTHER", False),
+    ]:
         job = _job().with_changes(notify=NotifyTarget("slack", channel=channel, thread_ts="1.2"))
         assert bool(dispatch.notify_context(job, _home_config())) is allowed

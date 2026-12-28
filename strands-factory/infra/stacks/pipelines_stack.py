@@ -268,7 +268,26 @@ class PipelinesStack(Stack):
         self.desktop_jobs.grant_send_messages(self.orchestrator)
         self.runs.grant(self.orchestrator, "dynamodb:PutItem")
         # Packets: a conditional put, and a read to tell its own retried write from another wait.
-        self.control.grant(self.orchestrator, "dynamodb:PutItem", "dynamodb:GetItem")
+        # Epics also query their unit reports.
+        self.control.grant(
+            self.orchestrator, "dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query"
+        )
+        # An epic starts each unit as a durable execution of this same function, and a unit's
+        # run wakes its epic by completing the epic's callback.
+        self.orchestrator.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="StartUnitRuns",
+                actions=["lambda:InvokeFunction"],
+                resources=[own_arn, f"{own_arn}:*"],
+            )
+        )
+        self.orchestrator.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="WakeEpics",
+                actions=["lambda:SendDurableExecutionCallbackSuccess"],
+                resources=[own_arn, f"{own_arn}:*"],
+            )
+        )
 
         # The orchestrator reads the outputs jobs store, and nothing else in the bucket.
         self.orchestrator.add_to_role_policy(

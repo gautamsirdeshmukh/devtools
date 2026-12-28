@@ -78,8 +78,13 @@ class Env:
 
     def _launch(self, job, config, *, now, trigger_source):
         self.launches.append(
-            {"id": job.id, "prompt": job.run_prompt(), "trigger": trigger_source,
-             "session": job.session_id(now), "job": job}
+            {
+                "id": job.id,
+                "prompt": job.run_prompt(),
+                "trigger": trigger_source,
+                "session": job.session_id(now),
+                "job": job,
+            }
         )
         return RunOutcome(self.outcome, job.session_id(now), task_id="t1")
 
@@ -122,7 +127,9 @@ def test_create_recurring_writes_row_revision_and_schedule(env):
     assert sched["ScheduleExpressionTimezone"] == "Europe/Istanbul"
     assert sched["FlexibleTimeWindow"] == {"Mode": "OFF"}
     assert sched["State"] == "ENABLED" and sched["ActionAfterCompletion"] == "NONE"
-    assert sched["Target"]["Arn"] == "arn:fn:invoker" and sched["Target"]["RoleArn"] == "arn:role:jobs"
+    assert (
+        sched["Target"]["Arn"] == "arn:fn:invoker" and sched["Target"]["RoleArn"] == "arn:role:jobs"
+    )
     assert json.loads(sched["Target"]["Input"]) == {
         "job_id": "daily",
         "scheduled_time": "<aws.scheduler.scheduled-time>",
@@ -142,8 +149,12 @@ def test_once_time_in_the_past_is_rejected_in_its_timezone(env):
         env.service.create(spec(expression="at(2029-12-31T09:00:00)"), DASH)
     # 14:00 in Istanbul is 11:00 UTC, already past; 14:00 in New York is still ahead.
     with pytest.raises(ValidationError, match="past"):
-        env.service.create(spec(expression="at(2030-01-01T14:00:00)", timezone="Europe/Istanbul"), DASH)
-    env.service.create(spec(expression="at(2030-01-01T14:00:00)", timezone="America/New_York"), DASH)
+        env.service.create(
+            spec(expression="at(2030-01-01T14:00:00)", timezone="Europe/Istanbul"), DASH
+        )
+    env.service.create(
+        spec(expression="at(2030-01-01T14:00:00)", timezone="America/New_York"), DASH
+    )
 
 
 def test_created_id_is_derived_from_the_name_when_not_given(env):
@@ -198,7 +209,9 @@ def test_a_sub_hour_job_keeps_firing_but_edits_that_keep_its_interval_are_refuse
     assert env.service.fire("fast") == "dispatched"
     assert len(env.launches) == 1
     for actor in (DASH, AGENT, TEAM):
-        with pytest.raises(ValidationError, match="more often than the one-hour minimum.*paused or deleted"):
+        with pytest.raises(
+            ValidationError, match="more often than the one-hour minimum.*paused or deleted"
+        ):
             env.service.update("fast", {"name": "renamed"}, actor)
     assert env.service.get("fast").version == job.version
     moved = env.service.update("fast", {"expression": "rate(1 hour)"}, DASH)
@@ -293,13 +306,18 @@ def test_the_team_holds_at_most_100_active_jobs_across_surfaces(env):
 
 def test_the_team_cap_comes_from_the_settings(env, monkeypatch):
     base = {
-        "STRANDLY_SCHEDULES_TABLE": "t", "STRANDLY_SCHEDULES_GROUP": "g",
-        "STRANDLY_SCHEDULES_TARGET_ARN": "arn:fn", "STRANDLY_SCHEDULES_ROLE_ARN": "arn:role",
+        "STRANDLY_SCHEDULES_TABLE": "t",
+        "STRANDLY_SCHEDULES_GROUP": "g",
+        "STRANDLY_SCHEDULES_TARGET_ARN": "arn:fn",
+        "STRANDLY_SCHEDULES_ROLE_ARN": "arn:role",
     }
     assert ScheduleSettings.from_env(base).max_active == 100
     assert ScheduleSettings.from_env({**base, "STRANDLY_SCHEDULES_MAX_ACTIVE": "3"}).max_active == 3
     for bad in ("0", "-1", "many"):
-        assert ScheduleSettings.from_env({**base, "STRANDLY_SCHEDULES_MAX_ACTIVE": bad}).max_active == 100
+        assert (
+            ScheduleSettings.from_env({**base, "STRANDLY_SCHEDULES_MAX_ACTIVE": bad}).max_active
+            == 100
+        )
     env.service._max_active = 2
     env.service.create(spec(id="one"), AGENT)
     env.service.create(spec(id="two"), DASH)
@@ -326,8 +344,11 @@ def test_concurrent_activations_cannot_overshoot_the_team_cap(env, monkeypatch):
     env.service._max_active = 2
     env.service.create(spec(id="one"), AGENT)
     rival = ScheduleService(
-        JobStore(env.ddb, "strandly-test-schedules"), env.service.timer,
-        clock=env.clock, sleep=lambda _s: None, max_active=2,
+        JobStore(env.ddb, "strandly-test-schedules"),
+        env.service.timer,
+        clock=env.clock,
+        sleep=lambda _s: None,
+        max_active=2,
     )
     _race_after_count(env, monkeypatch, lambda: rival.create(spec(id="two"), DASH))
     with pytest.raises(ValidationError, match="the team already has 2 active jobs"):
@@ -345,8 +366,11 @@ def test_concurrent_activations_cannot_overshoot_the_team_cap(env, monkeypatch):
 def test_an_activation_raced_below_the_cap_is_retried(env, monkeypatch):
     env.service._max_active = 3
     rival = ScheduleService(
-        JobStore(env.ddb, "strandly-test-schedules"), env.service.timer,
-        clock=env.clock, sleep=lambda _s: None, max_active=3,
+        JobStore(env.ddb, "strandly-test-schedules"),
+        env.service.timer,
+        clock=env.clock,
+        sleep=lambda _s: None,
+        max_active=3,
     )
     _race_after_count(env, monkeypatch, lambda: rival.create(spec(id="two"), DASH))
     assert env.service.create(spec(id="one"), TEAM).status == STATUS_ACTIVE
@@ -358,7 +382,9 @@ def test_an_activation_raced_below_the_cap_is_retried(env, monkeypatch):
 
 def test_update_bumps_version_and_records_a_revision(env):
     env.service.create(spec(skill="parity-sync"), DASH)
-    job = env.service.update("daily", {"prompt": "new", "skill": None, "expression": "cron(0 9 * * ? *)"}, DASH)
+    job = env.service.update(
+        "daily", {"prompt": "new", "skill": None, "expression": "cron(0 9 * * ? *)"}, DASH
+    )
     assert job.version == 2 and job.skill is None and job.updated_by == DASH
     row = env.row("daily")
     assert row["prompt"] == "new" and "skill" not in row and row["version"] == 2
@@ -414,7 +440,9 @@ def test_pause_and_resume(env):
 
 
 def _run_of(env, job_id: str) -> ScheduleService:
-    return env.service.for_run_of(job_id, session_id=f"sched-{job_id}-20300101", trigger=f"scheduled:{job_id}")
+    return env.service.for_run_of(
+        job_id, session_id=f"sched-{job_id}-20300101", trigger=f"scheduled:{job_id}"
+    )
 
 
 def test_a_jobs_own_run_records_via_on_every_revision(env):
@@ -432,7 +460,9 @@ def test_a_jobs_own_run_records_via_on_every_revision(env):
 
 
 def test_a_scheduled_run_acts_as_the_team_on_any_job(env):
-    env.service.create(spec(id="parent"), Actor("person:example-maintainer", "agent", "strandly:people"))
+    env.service.create(
+        spec(id="parent"), Actor("person:example-maintainer", "agent", "strandly:people")
+    )
     env.service.create(spec(id="peer"), DASH)
     run = _run_of(env, "parent")
     child = run.create(spec(id="child", expression="rate(2 hours)"), TEAM)
@@ -442,7 +472,9 @@ def test_a_scheduled_run_acts_as_the_team_on_any_job(env):
     run.pause("peer", TEAM)
     env.clock.now = NOW + timedelta(days=30)
     resumed = run.resume("peer", TEAM, expires_at=iso(env.clock.now + timedelta(days=200)))
-    assert resumed.status == STATUS_ACTIVE and resumed.expires_at == iso(env.clock.now + timedelta(days=90))
+    assert resumed.status == STATUS_ACTIVE and resumed.expires_at == iso(
+        env.clock.now + timedelta(days=90)
+    )
     deleted = run.delete("child", TEAM)
     restored = run.revert("child", 1, TEAM, expected_version=deleted.rev)
     assert restored.status == STATUS_ACTIVE and restored.created_by == TEAM
@@ -456,7 +488,10 @@ def test_a_scheduled_run_paces_once_jobs_and_never_runs_now(env):
     run = _run_of(env, "parent")
     with pytest.raises(ValidationError, match="at least 15 minutes ahead"):
         run.create(spec(id="soon", expression="at(2030-01-01T12:14:00)"), TEAM)
-    assert run.create(spec(id="later", expression="at(2030-01-01T12:15:00)"), TEAM).status == STATUS_ACTIVE
+    assert (
+        run.create(spec(id="later", expression="at(2030-01-01T12:15:00)"), TEAM).status
+        == STATUS_ACTIVE
+    )
     # A person may still ask for a job in five minutes.
     assert env.service.create(spec(id="soon", expression="at(2030-01-01T12:05:00)"), AGENT)
     with pytest.raises(ForbiddenError, match="may not run a job now"):
@@ -610,7 +645,7 @@ def test_fire_dispatches_records_and_dedupes_per_day(env):
     assert launch["session"] == "sched-daily-20300101" and launch["trigger"] == "scheduled:daily"
     assert launch["prompt"] == (
         'skills(skill_name="parity-sync")\n\ndo the thing\n\n'
-        'This run belongs to scheduled job daily. When the job\'s goal is done or it should stop, '
+        "This run belongs to scheduled job daily. When the job's goal is done or it should stop, "
         'pause it: schedule(action="pause").'
     )
     row = env.row("daily")
@@ -713,7 +748,10 @@ def test_notify_target_is_added_to_the_prompt_only_when_set(env):
     assert plain.run_prompt() == f"do the thing\n\n{plain.own_job_line()}"
     assert "scheduled job plain." in plain.own_job_line()
     slack = env.service.create(
-        spec(id="slack", notify={"kind": "slack", "channel": "C0123ABC", "thread_ts": "1700000000.000100"}),
+        spec(
+            id="slack",
+            notify={"kind": "slack", "channel": "C0123ABC", "thread_ts": "1700000000.000100"},
+        ),
         AGENT,
         slack_from=NotifyTarget("slack", channel="C0123ABC", thread_ts="1700000000.000100"),
     )
@@ -769,7 +807,9 @@ def test_settings_from_env():
 def test_edit_that_keeps_the_schedule_makes_no_scheduler_call(env):
     env.service.create(spec(), DASH)
     calls = list(env.scheduler.calls)
-    job = env.service.update("daily", {"prompt": "new", "name": "Renamed", "skill": "parity-sync"}, DASH)
+    job = env.service.update(
+        "daily", {"prompt": "new", "name": "Renamed", "skill": "parity-sync"}, DASH
+    )
     assert env.scheduler.calls == calls
     assert job.sync_state == SYNC_SYNCED and env.row("daily")["sync_state"] == SYNC_SYNCED
     env.service.update("daily", {"timezone": "Europe/Istanbul"}, DASH)
@@ -870,7 +910,11 @@ def test_late_redelivery_of_an_older_window_does_not_run(env):
 
 def test_rate_windows_are_utc_slots_on_the_jobs_phase(env):
     job = env.service.create(
-        spec(expression="rate(2 hours)", starts_at="2030-01-01T12:30:00Z", timezone="America/New_York"),
+        spec(
+            expression="rate(2 hours)",
+            starts_at="2030-01-01T12:30:00Z",
+            timezone="America/New_York",
+        ),
         DASH,
     )
     assert job.window_for(datetime(2030, 1, 1, 14, 29, 40, tzinfo=UTC)) == "2030-01-01T14:30:00Z"
@@ -916,9 +960,13 @@ def test_an_expiry_can_be_moved_but_never_removed(env, actor):
     cleared = env.service.update("daily", {"expires_at": None}, actor)
     assert cleared.expires_at == iso(env.clock.now + timedelta(days=90))
     assert env.schedule("daily")["EndDate"] == env.clock.now + timedelta(days=90)
-    far = env.service.update("daily", {"expires_at": iso(env.clock.now + timedelta(days=365))}, actor)
+    far = env.service.update(
+        "daily", {"expires_at": iso(env.clock.now + timedelta(days=365))}, actor
+    )
     assert far.expires_at == iso(env.clock.now + timedelta(days=90))
-    near = env.service.update("daily", {"expires_at": iso(env.clock.now + timedelta(days=3))}, actor)
+    near = env.service.update(
+        "daily", {"expires_at": iso(env.clock.now + timedelta(days=3))}, actor
+    )
     assert near.expires_at == iso(env.clock.now + timedelta(days=3))
     once = env.service.create(spec(id="once", expression="at(2030-02-01T00:00:00)"), actor)
     assert once.expires_at is None
@@ -995,7 +1043,9 @@ def test_cheap_reconcile_only_resyncs_unsynced_rows(env):
     report = env.service.reconcile(only_unsynced=True, max_late=0)
     assert report.created == ["bad"] and report.deleted == []
     assert env.scheduler.calls[calls:] == [("update", "bad"), ("create", "bad")]
-    assert env.row("bad")["sync_state"] == SYNC_SYNCED and (GROUP, "orphan") in env.scheduler.schedules
+    assert (
+        env.row("bad")["sync_state"] == SYNC_SYNCED and (GROUP, "orphan") in env.scheduler.schedules
+    )
 
 
 def test_reconcile_reads_consistently_and_rechecks_orphans(env, monkeypatch):
@@ -1010,7 +1060,11 @@ def test_reconcile_reads_consistently_and_rechecks_orphans(env, monkeypatch):
 def test_reconcile_deletes_orphans_only_in_a_jobs_group(env):
     other = ScheduleService(
         env.service.store,
-        JobTimer(env.scheduler, TimerSettings("default", "arn:fn:invoker", "arn:role:jobs"), clock=env.clock),
+        JobTimer(
+            env.scheduler,
+            TimerSettings("default", "arn:fn:invoker", "arn:role:jobs"),
+            clock=env.clock,
+        ),
         skills=None,
         clock=env.clock,
     )
@@ -1022,8 +1076,11 @@ def test_reconcile_deletes_orphans_only_in_a_jobs_group(env):
 
 def test_next_runs_follow_the_schedule(env):
     rate = env.service.create(
-        spec(expression="rate(1 day)", starts_at="2030-01-01T19:28:00Z",
-             expires_at="2030-01-04T00:00:00Z"),
+        spec(
+            expression="rate(1 day)",
+            starts_at="2030-01-01T19:28:00Z",
+            expires_at="2030-01-04T00:00:00Z",
+        ),
         DASH,
     )
     env.clock.now = datetime(2030, 1, 1, 21, 0, tzinfo=UTC)
@@ -1167,7 +1224,9 @@ def test_deleted_restore_without_creator_history_records_the_restorer(env, monke
     job = env.service.create(spec(), DASH)
     deleted = env.service.delete(job.id, DASH)
     revisions = env.service.store.revisions(job.id)
-    monkeypatch.setattr(env.service.store, "revisions", lambda _id: [r for r in revisions if r.action != "create"])
+    monkeypatch.setattr(
+        env.service.store, "revisions", lambda _id: [r for r in revisions if r.action != "create"]
+    )
     restored = env.service.revert(job.id, deleted.rev, AGENT, expected_version=deleted.rev)
     assert restored.created_by == AGENT and restored.status == STATUS_ACTIVE
 
@@ -1190,30 +1249,37 @@ def test_disabled_reconcile_does_not_dispatch_late_once_jobs(env, monkeypatch):
     env.service.reconcile()
     assert not env.launches
     current = env.service.get(job.id)
-    assert current.status == STATUS_ACTIVE and current.last_run is None and current.fire_window is None
+    assert (
+        current.status == STATUS_ACTIVE and current.last_run is None and current.fire_window is None
+    )
 
 
 # --- Slack targets ------------------------------------------------------------------------------
 
 HOME_THREAD = NotifyTarget("slack", channel="C0HOME", thread_ts="1700000000.000100")
 DM_A = NotifyTarget("slack", channel="D0AAA", thread_ts="1700000000.000100")
-HOME_CONFIG = Config.load({
-    "STRANDLY_SLACK_BOT_TOKEN": "xoxb-1",
-    "STRANDLY_SLACK_HOME_CHANNEL": "C0HOME",
-    "STRANDLY_SLACK_HOME_CHANNEL_ENABLED": "true",
-})
+HOME_CONFIG = Config.load(
+    {
+        "STRANDLY_SLACK_BOT_TOKEN": "xoxb-1",
+        "STRANDLY_SLACK_HOME_CHANNEL": "C0HOME",
+        "STRANDLY_SLACK_HOME_CHANNEL_ENABLED": "true",
+    }
+)
 
 
 def _launched_context(env) -> dict:
     return dispatch.notify_context(env.launches[-1]["job"], HOME_CONFIG)
 
 
-@pytest.mark.parametrize("target", [
-    {"kind": "slack", "channel": "D0AAA"},
-    {"kind": "slack", "channel": "D0AAA", "thread_ts": "1700000000.000100"},
-    {"kind": "slack", "channel": "C0HOME"},
-    {"kind": "slack", "channel": "C0ANY"},
-])
+@pytest.mark.parametrize(
+    "target",
+    [
+        {"kind": "slack", "channel": "D0AAA"},
+        {"kind": "slack", "channel": "D0AAA", "thread_ts": "1700000000.000100"},
+        {"kind": "slack", "channel": "C0HOME"},
+        {"kind": "slack", "channel": "C0ANY"},
+    ],
+)
 @pytest.mark.parametrize("actor", [AGENT, DASH])
 def test_a_slack_target_is_refused_without_a_requester_in_that_home_channel(env, target, actor):
     with pytest.raises(ValidationError):
@@ -1235,7 +1301,10 @@ def test_a_home_channel_thread_is_set_from_that_thread_and_fires_there(env):
     job = env.service.create(spec(notify=HOME_THREAD), AGENT, slack_from=HOME_THREAD)
     assert job.notify == HOME_THREAD
     env.service.run_now(job.id, AGENT)
-    assert _launched_context(env) == {"slackChannelId": "C0HOME", "slackThreadTs": "1700000000.000100"}
+    assert _launched_context(env) == {
+        "slackChannelId": "C0HOME",
+        "slackThreadTs": "1700000000.000100",
+    }
     # Kept unchanged by anyone, or cleared to the home channel's root.
     kept = env.service.update(job.id, {"prompt": "new", "notify": HOME_THREAD.to_item()}, DASH)
     assert kept.notify == HOME_THREAD
@@ -1248,18 +1317,26 @@ def test_a_home_thread_caller_sets_only_its_own_thread_or_the_root(env):
     other = NotifyTarget("slack", channel="C0HOME", thread_ts="1700000000.000999")
     with pytest.raises(ValidationError):
         env.service.create(spec(notify=other), AGENT, slack_from=HOME_THREAD)
-    root = env.service.create(spec(id="root", notify={"kind": "slack", "channel": "C0HOME"}), AGENT, slack_from=HOME_THREAD)
+    root = env.service.create(
+        spec(id="root", notify={"kind": "slack", "channel": "C0HOME"}),
+        AGENT,
+        slack_from=HOME_THREAD,
+    )
     assert root.notify == NotifyTarget("slack", channel="C0HOME")
     with pytest.raises(ValidationError):
         env.service.update(root.id, {"notify": other.to_item()}, AGENT, slack_from=HOME_THREAD)
-    own = env.service.update(root.id, {"notify": HOME_THREAD.to_item()}, AGENT, slack_from=HOME_THREAD)
+    own = env.service.update(
+        root.id, {"notify": HOME_THREAD.to_item()}, AGENT, slack_from=HOME_THREAD
+    )
     assert own.notify == HOME_THREAD
 
 
 def _legacy_dm_job(env, job_id: str = "daily"):
     """A row written before this rule: a DM target (``set_from`` recorded) on a job made in it."""
     job = env.service.create(
-        spec(id=job_id), AGENT, origin={"surface": "slack", "channel": "D0AAA", "thread": "1700000000.000100"}
+        spec(id=job_id),
+        AGENT,
+        origin={"surface": "slack", "channel": "D0AAA", "thread": "1700000000.000100"},
     )
     env.row(job.id)["notify"] = {**DM_A.to_item(), "set_from": "D0AAA"}
     for rev in env.revs(job.id):

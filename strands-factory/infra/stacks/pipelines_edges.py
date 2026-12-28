@@ -245,7 +245,16 @@ class Edges(Construct):
                                 "NewImage": {"sk": {"S": lambda_.FilterRule.begins_with("packet#")}}
                             },
                         }
-                    )
+                    ),
+                    # An epic's digest, on every update, so the owner's message follows it.
+                    lambda_.FilterCriteria.filter(
+                        {
+                            "eventName": lambda_.FilterRule.or_("INSERT", "MODIFY"),
+                            "dynamodb": {
+                                "NewImage": {"sk": {"S": lambda_.FilterRule.is_equal("digest")}}
+                            },
+                        }
+                    ),
                 ],
             )
         )
