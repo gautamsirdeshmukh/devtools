@@ -10,10 +10,13 @@ use aws_durable_execution_sdk::test_util::{CallbackReply, LocalRunner};
 use aws_durable_execution_sdk::{BoxError, DurableContext};
 use aws_sdk_dynamodb::types::AttributeValue;
 use pipelines_orchestrator::owner::{
-    AwaitError, OWNER_TIMEOUT, PacketStore, StoredPacket, await_owner, operation_name, packet_item,
+    AwaitError, OWNER_TIMEOUT, PacketStore, StoredPacket, UnitReport, await_owner, operation_name,
+    packet_item, run_item,
 };
-use pipelines_protocol::inputs::{Decision, ItemChoice, OwnerDecision};
-use pipelines_protocol::packet::{Details, Packet, Subject, Verdict};
+use pipelines_protocol::inputs::{
+    Decision, ItemChoice, OwnerDecision, Pipeline, StartRun, SubjectRef,
+};
+use pipelines_protocol::packet::{Details, Digest, Packet, Subject, Verdict};
 
 #[derive(Clone, Default)]
 struct MemoryStore(Arc<Mutex<Vec<StoredPacket>>>);
@@ -22,6 +25,30 @@ impl PacketStore for MemoryStore {
     async fn put(&self, packet: StoredPacket) -> Result<(), BoxError> {
         self.0.lock().expect("lock").push(packet);
         Ok(())
+    }
+
+    async fn put_digest(&self, _: Digest) -> Result<(), BoxError> {
+        Err("no epics here".into())
+    }
+
+    async fn start_run(&self, _: StartRun, _: String) -> Result<(), BoxError> {
+        Err("no epics here".into())
+    }
+
+    async fn arm(&self, _: String, _: String, _: usize) -> Result<(), BoxError> {
+        Err("no epics here".into())
+    }
+
+    async fn reports(&self, _: String) -> Result<Vec<UnitReport>, BoxError> {
+        Err("no epics here".into())
+    }
+
+    async fn report(&self, _: String, _: UnitReport) -> Result<(), BoxError> {
+        Err("no epics here".into())
+    }
+
+    async fn wake(&self, _: String) -> Result<(), BoxError> {
+        Err("no epics here".into())
     }
 }
 
@@ -40,7 +67,50 @@ fn packet() -> Packet {
         needs_you: vec![],
         details: Details::default(),
         on_approve: vec![],
+        thread: None,
     }
+}
+
+#[test]
+fn a_unit_run_item_has_the_shape_the_pipelines_api_reads() -> Result<(), BoxError> {
+    let start = StartRun {
+        run_id: "u-1".into(),
+        pipeline: Pipeline::Implement,
+        subject: SubjectRef {
+            repo: "acme/widgets".into(),
+            number: 7,
+            pull_request: false,
+        },
+        notes: None,
+        trigger: "epic:r-1".into(),
+        dedup_key: "r-1/png".into(),
+        port_target: None,
+        parent: None,
+    };
+    let item: HashMap<_, _> = run_item(&start, "r-1", UNIX_EPOCH + Duration::from_secs(60))?
+        .into_iter()
+        .collect();
+    assert_eq!(item["pk"], AttributeValue::S("run#u-1".into()));
+    assert_eq!(item["sk"], AttributeValue::S("run".into()));
+    assert_eq!(item["kind"], AttributeValue::S("run".into()));
+    assert_eq!(item["pipeline"], AttributeValue::S("implement".into()));
+    assert_eq!(item["parent"], AttributeValue::S("r-1".into()));
+    assert_eq!(item["invoked"], AttributeValue::Bool(true));
+    assert_eq!(item["notes"], AttributeValue::Null(true));
+    assert_eq!(
+        item["created_at"],
+        AttributeValue::S("1970-01-01T00:01:00Z".into())
+    );
+    let AttributeValue::M(subject) = &item["subject"] else {
+        panic!("subject is a map");
+    };
+    assert_eq!(subject["number"], AttributeValue::N("7".into()));
+    assert_eq!(subject["pull_request"], AttributeValue::Bool(false));
+    let AttributeValue::S(stored) = &item["start"] else {
+        panic!("start is a string");
+    };
+    assert_eq!(serde_json::from_str::<StartRun>(stored)?, start);
+    Ok(())
 }
 
 fn approved() -> OwnerDecision {

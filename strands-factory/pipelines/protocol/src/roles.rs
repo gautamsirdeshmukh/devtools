@@ -153,6 +153,220 @@ pub struct Plan {
     pub open_questions: Vec<OpenQuestion>,
 }
 
+/// The planner's output: the issue broken into work units, each a full [`Plan`] that becomes its
+/// own change and pull request.
+///
+/// A change that is one reviewable PR is one unit. The executor checks the structure with
+/// [`PlanSet::check`] before the plan is accepted, and stores each unit's plan on its own as
+/// `plan-<unit>.json`, which every later step of that unit reads.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PlanSet {
+    /// How the issue maps onto the units.
+    pub breakdown: Breakdown,
+    /// The units, each one reviewable pull request.
+    pub units: Vec<WorkUnit>,
+}
+
+/// How the issue's requirements map onto the work units.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Breakdown {
+    /// One paragraph: why the work is split this way, or why it is one unit.
+    pub summary: String,
+    /// Every requirement, checkbox or ask of the issue, the thread and the owner's notes, each
+    /// either covered by a unit or explicitly out of scope.
+    pub requirements: Vec<Requirement>,
+}
+
+/// One requirement of the issue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Requirement {
+    /// Stable within the plan, such as `r-3`.
+    pub id: String,
+    /// The requirement, quoted or closely paraphrased from its source.
+    pub text: String,
+    /// Where it comes from: `issue`, `comment:<author>` or `owner`.
+    pub source: String,
+    /// Which unit covers it, or why it is out of scope.
+    pub coverage: Coverage,
+}
+
+/// What happens to a requirement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Coverage {
+    /// The unit with this id delivers it.
+    Unit {
+        /// The unit.
+        unit: String,
+    },
+    /// No unit delivers it.
+    OutOfScope {
+        /// Why, with evidence: already done, not reproducible, a decision for the owner, or
+        /// belongs to another repository.
+        reason: String,
+    },
+}
+
+/// One unit of work: one change, one pull request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WorkUnit {
+    /// Lowercase letters, digits and hyphens, at most 40 characters, unique in the plan, such as
+    /// `tmux-flicker`. It names the unit's plan file and child run.
+    pub id: String,
+    /// The unit's pull-request title.
+    pub title: String,
+    /// Units that must be published before this one starts. This unit starts from their
+    /// published branches.
+    pub depends_on: Vec<String>,
+    /// The unit's plan.
+    pub plan: Plan,
+}
+
+/// A structural defect in a [`PlanSet`].
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PlanSetError {
+    /// There are no units.
+    #[error("the plan has no units")]
+    Empty,
+    /// A unit id isn't lowercase letters, digits and hyphens, or is longer than 40 characters.
+    #[error("unit id {0:?} must be 1-40 lowercase letters, digits or hyphens")]
+    BadId(String),
+    /// Two units share an id.
+    #[error("unit id {0:?} is used twice")]
+    DuplicateUnit(String),
+    /// A unit depends on, or a requirement names, a unit that doesn't exist.
+    #[error("{0} names unknown unit {1:?}")]
+    UnknownUnit(String, String),
+    /// The dependencies form a cycle through this unit.
+    #[error("unit {0:?} depends on itself through its dependencies")]
+    Cycle(String),
+    /// Two independent units plan to change the same file.
+    #[error("units {0:?} and {1:?} both change {2}, but neither depends on the other")]
+    Overlap(String, String, String),
+    /// A unit covers no requirement.
+    #[error("unit {0:?} covers no requirement")]
+    Uncovering(String),
+}
+
+fn valid_unit_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 40
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+impl PlanSet {
+    /// The unit with id `id`.
+    #[must_use]
+    pub fn unit(&self, id: &str) -> Option<&WorkUnit> {
+        self.units.iter().find(|unit| unit.id == id)
+    }
+
+    /// The file name a unit's plan is stored under.
+    #[must_use]
+    pub fn unit_file(id: &str) -> String {
+        format!("plan-{id}.json")
+    }
+
+    /// Checks what code can check about the breakdown: ids, dependencies, coverage references,
+    /// and that independent units don't change the same file. Whether the split is sensible is
+    /// for the critics.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first defect found.
+    pub fn check(&self) -> Result<(), PlanSetError> {
+        use std::collections::{BTreeMap, BTreeSet};
+        if self.units.is_empty() {
+            return Err(PlanSetError::Empty);
+        }
+        let mut ids = BTreeSet::new();
+        for unit in &self.units {
+            if !valid_unit_id(&unit.id) {
+                return Err(PlanSetError::BadId(unit.id.clone()));
+            }
+            if !ids.insert(unit.id.as_str()) {
+                return Err(PlanSetError::DuplicateUnit(unit.id.clone()));
+            }
+        }
+        for unit in &self.units {
+            for dep in &unit.depends_on {
+                if !ids.contains(dep.as_str()) {
+                    return Err(PlanSetError::UnknownUnit(
+                        format!("unit {}", unit.id),
+                        dep.clone(),
+                    ));
+                }
+            }
+        }
+        let mut covered = BTreeSet::new();
+        for requirement in &self.breakdown.requirements {
+            if let Coverage::Unit { unit } = &requirement.coverage {
+                if !ids.contains(unit.as_str()) {
+                    return Err(PlanSetError::UnknownUnit(
+                        format!("requirement {}", requirement.id),
+                        unit.clone(),
+                    ));
+                }
+                covered.insert(unit.as_str());
+            }
+        }
+        if let Some(unit) = self.units.iter().find(|u| !covered.contains(u.id.as_str())) {
+            return Err(PlanSetError::Uncovering(unit.id.clone()));
+        }
+        // Every unit's transitive dependencies; a unit among its own is a cycle.
+        let deps: BTreeMap<&str, Vec<&str>> = self
+            .units
+            .iter()
+            .map(|u| {
+                (
+                    u.id.as_str(),
+                    u.depends_on.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        let mut reach: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for unit in &self.units {
+            let mut seen = BTreeSet::new();
+            let mut stack: Vec<&str> = deps[unit.id.as_str()].clone();
+            while let Some(next) = stack.pop() {
+                if next == unit.id {
+                    return Err(PlanSetError::Cycle(unit.id.clone()));
+                }
+                if seen.insert(next) {
+                    stack.extend(deps[next].iter().copied());
+                }
+            }
+            reach.insert(unit.id.as_str(), seen);
+        }
+        for (i, a) in self.units.iter().enumerate() {
+            for b in &self.units[i + 1..] {
+                let ordered = reach[a.id.as_str()].contains(b.id.as_str())
+                    || reach[b.id.as_str()].contains(a.id.as_str());
+                if ordered {
+                    continue;
+                }
+                let paths: BTreeSet<&str> =
+                    a.plan.change_map.iter().map(|c| c.path.as_str()).collect();
+                if let Some(shared) = b
+                    .plan
+                    .change_map
+                    .iter()
+                    .find(|c| paths.contains(c.path.as_str()))
+                {
+                    return Err(PlanSetError::Overlap(
+                        a.id.clone(),
+                        b.id.clone(),
+                        shared.path.clone(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// What the change must do, built from verified claims.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Contract {
@@ -285,6 +499,10 @@ pub struct Critique {
     pub suggestions: Vec<String>,
     /// For a bug the planner couldn't reproduce or judged contrived: the critic's own attempt.
     pub bug_check: Option<BugAssessment>,
+    /// The unit this critique judges, as its input named it; `None` for a critique of the
+    /// breakdown as a whole.
+    #[serde(default)]
+    pub unit: Option<String>,
 }
 
 /// A critic's verdict.
@@ -302,8 +520,12 @@ pub enum CritiqueVerdict {
 pub struct Objection {
     /// Whether it blocks the plan.
     pub blocking: bool,
-    /// The plan section it concerns: `contract`, `tests`, `change_map`, `reuse`, `risks` or `bug`.
+    /// The plan section it concerns: `contract`, `tests`, `change_map`, `reuse`, `risks`, `bug`,
+    /// or `breakdown` for the split itself (coverage, overlap, dependencies, grouping).
     pub section: String,
+    /// The units it concerns, when it is about specific units of a breakdown.
+    #[serde(default)]
+    pub units: Vec<String>,
     /// What is wrong.
     pub claim: String,
     /// The evidence. A blocking objection without evidence is treated as a suggestion.
@@ -695,4 +917,123 @@ pub struct InlineComment {
     pub line: u32,
     /// The comment, at most 15 visible lines, evidence collapsed.
     pub body: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A unit changing `paths`, depending on `deps`.
+    fn unit(id: &str, deps: &[&str], paths: &[&str]) -> WorkUnit {
+        WorkUnit {
+            id: id.into(),
+            title: format!("Unit {id}"),
+            depends_on: deps.iter().map(|d| (*d).into()).collect(),
+            plan: Plan {
+                contract: Contract {
+                    summary: "s".into(),
+                    acceptance_criteria: vec!["c".into()],
+                    out_of_scope: Vec::new(),
+                    rejected_claims: Vec::new(),
+                },
+                tests: Vec::new(),
+                change_map: paths
+                    .iter()
+                    .map(|p| PlannedChange {
+                        path: (*p).into(),
+                        behavior: "b".into(),
+                    })
+                    .collect(),
+                reuse: Vec::new(),
+                public_api_changes: Vec::new(),
+                new_dependencies: Vec::new(),
+                needs_property_tests: false,
+                critical_rust: Vec::new(),
+                parity_out_of_scope: Vec::new(),
+                port_map: Vec::new(),
+                bug: None,
+                risks: Vec::new(),
+                open_questions: Vec::new(),
+            },
+        }
+    }
+
+    fn set(units: Vec<WorkUnit>) -> PlanSet {
+        let requirements = units
+            .iter()
+            .map(|u| Requirement {
+                id: format!("r-{}", u.id),
+                text: "t".into(),
+                source: "issue".into(),
+                coverage: Coverage::Unit { unit: u.id.clone() },
+            })
+            .collect();
+        PlanSet {
+            breakdown: Breakdown {
+                summary: "s".into(),
+                requirements,
+            },
+            units,
+        }
+    }
+
+    #[test]
+    fn a_sound_breakdown_passes() {
+        let ok = set(vec![
+            unit("a", &[], &["x.py"]),
+            unit("b", &["a"], &["x.py", "y.py"]),
+            unit("c", &[], &["z.py"]),
+        ]);
+        assert_eq!(ok.check(), Ok(()));
+        assert_eq!(PlanSet::unit_file("a"), "plan-a.json");
+    }
+
+    #[test]
+    fn structural_defects_are_named() {
+        assert_eq!(set(Vec::new()).check(), Err(PlanSetError::Empty));
+        assert_eq!(
+            set(vec![unit("Bad_Id", &[], &[])]).check(),
+            Err(PlanSetError::BadId("Bad_Id".into()))
+        );
+        assert_eq!(
+            set(vec![unit("a", &[], &[]), unit("a", &[], &[])]).check(),
+            Err(PlanSetError::DuplicateUnit("a".into()))
+        );
+        assert_eq!(
+            set(vec![unit("a", &["ghost"], &[])]).check(),
+            Err(PlanSetError::UnknownUnit("unit a".into(), "ghost".into()))
+        );
+        assert_eq!(
+            set(vec![unit("a", &["b"], &[]), unit("b", &["a"], &[])]).check(),
+            Err(PlanSetError::Cycle("a".into()))
+        );
+        assert_eq!(
+            set(vec![unit("a", &[], &["x.py"]), unit("b", &[], &["x.py"])]).check(),
+            Err(PlanSetError::Overlap("a".into(), "b".into(), "x.py".into()))
+        );
+        // Transitively ordered units may share files.
+        let chain = set(vec![
+            unit("a", &[], &["x.py"]),
+            unit("b", &["a"], &[]),
+            unit("c", &["b"], &["x.py"]),
+        ]);
+        assert_eq!(chain.check(), Ok(()));
+        let mut uncovered = set(vec![unit("a", &[], &[]), unit("b", &[], &[])]);
+        uncovered.breakdown.requirements.pop();
+        assert_eq!(uncovered.check(), Err(PlanSetError::Uncovering("b".into())));
+        let mut dangling = set(vec![unit("a", &[], &[])]);
+        dangling.breakdown.requirements.push(Requirement {
+            id: "r-x".into(),
+            text: "t".into(),
+            source: "issue".into(),
+            coverage: Coverage::Unit { unit: "zz".into() },
+        });
+        assert_eq!(
+            dangling.check(),
+            Err(PlanSetError::UnknownUnit(
+                "requirement r-x".into(),
+                "zz".into()
+            ))
+        );
+    }
 }

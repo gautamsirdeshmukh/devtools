@@ -13,7 +13,7 @@ use pipelines_gates::intake::{
     self, FailingCheck, GitHub, Intake, IntakeInput, PushTarget, ReviewThread,
 };
 use pipelines_gates::runner::{DirStore, Settings};
-use pipelines_protocol::inputs::{Pipeline, SubjectRef};
+use pipelines_protocol::inputs::{BranchRef, Pipeline, SubjectRef};
 use pipelines_protocol::job::Outcome;
 use serde_json::{Value, json};
 
@@ -189,6 +189,107 @@ fn fixture() -> Result<Fixture, Error> {
     })
 }
 
+/// Pushes a branch to the agent fork: `main` plus `files` (path, content), committed.
+fn unit_branch(f: &Fixture, branch: &str, files: &[(&str, &str)]) -> Result<String, Error> {
+    let work = f.root.join(format!("unit-{branch}"));
+    git(
+        &f.root,
+        &[
+            "clone",
+            "-q",
+            "git/up/sdk.git",
+            work.to_str().ok_or("path")?,
+        ],
+    )?;
+    for (path, content) in files {
+        std::fs::write(work.join(path), content)?;
+    }
+    git(&work, &["add", "-A"])?;
+    git(&work, &["commit", "-qm", branch])?;
+    let fork = f.root.join("git/agent/sdk.git").display().to_string();
+    git(
+        &work,
+        &["push", "-q", &fork, &format!("HEAD:refs/heads/{branch}")],
+    )?;
+    git(&work, &["rev-parse", "HEAD"])
+}
+
+fn run_from(f: &Fixture, run_id: &str, branches: &[&str]) -> Result<Intake, String> {
+    let settings = Settings {
+        work: f.root.join("work"),
+        config_dir: f.root.join("configs"),
+        node_dir: f.root.join("node"),
+        run_as: None,
+    };
+    let input = IntakeInput {
+        pipeline: Pipeline::Implement,
+        subject: SubjectRef {
+            repo: "up/sdk".into(),
+            number: 3,
+            pull_request: false,
+        },
+        port_target: None,
+        start_from: branches
+            .iter()
+            .map(|b| BranchRef {
+                repo: "agent/sdk".into(),
+                branch: (*b).into(),
+            })
+            .collect(),
+    };
+    let out = f.root.join("out").join(run_id);
+    intake::run(&settings, &f.gh, &input, run_id, &DirStore(out.clone()))?;
+    let body = std::fs::read(out.join("intake.json")).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&body).map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_unit_starts_from_its_dependencies_published_branches() -> Result<(), Error> {
+    let f = fixture()?;
+    let one = unit_branch(&f, "unit-one", &[("b.py", "b = 1\n")])?;
+    unit_branch(&f, "unit-two", &[("c.py", "c = 1\n")])?;
+
+    // One dependency: the unit starts at its tip, and measures its change from there.
+    let single = run_from(&f, "run-u1", &["unit-one"])?;
+    assert_eq!(
+        (
+            single.workspace.base.as_str(),
+            single.workspace.head.as_str()
+        ),
+        (one.as_str(), one.as_str())
+    );
+    assert_eq!(fork_branch(&f, "pipelines/run-u1")?, one);
+
+    // Two independent dependencies: merged, so both units' files are in the start commit.
+    let both = run_from(&f, "run-u2", &["unit-one", "unit-two"])?;
+    assert_eq!(both.workspace.base, both.workspace.head);
+    let fork = f.root.join("git/agent/sdk.git");
+    let files = git(&fork, &["ls-tree", "--name-only", &both.workspace.head])?;
+    assert!(files.contains("b.py") && files.contains("c.py"), "{files}");
+    let parents = git(
+        &fork,
+        &["rev-list", "--parents", "-n1", &both.workspace.head],
+    )?;
+    assert_eq!(
+        parents.split_whitespace().count(),
+        3,
+        "a merge commit: {parents}"
+    );
+    Ok(())
+}
+
+#[test]
+fn conflicting_dependencies_fail_intake_naming_the_branch() -> Result<(), Error> {
+    let f = fixture()?;
+    unit_branch(&f, "unit-x", &[("a.py", "x = 10\n")])?;
+    unit_branch(&f, "unit-y", &[("a.py", "x = 20\n")])?;
+    let error = run_from(&f, "run-u3", &["unit-x", "unit-y"])
+        .err()
+        .unwrap_or_default();
+    assert!(error.contains("agent/sdk:unit-y conflicts"), "{error}");
+    Ok(())
+}
+
 fn run(
     f: &Fixture,
     pipeline: Pipeline,
@@ -211,6 +312,7 @@ fn run(
             pull_request,
         },
         port_target: port_target.map(str::to_owned),
+        start_from: Vec::new(),
     };
     let out = f.root.join("out").join(run_id);
     let result = intake::run(&settings, &f.gh, &input, run_id, &DirStore(out.clone()))?;

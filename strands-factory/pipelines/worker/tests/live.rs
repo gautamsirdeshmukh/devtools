@@ -42,10 +42,13 @@ const PLANNER_SKILL: &str = r#"This is a test of the pipelines worker. Do not ex
 Write exactly this JSON to the output file this prompt names, then reply with one sentence saying
 the plan's summary is "tiny".
 
-{"contract": {"summary": "tiny", "acceptance_criteria": ["c"], "out_of_scope": [], "rejected_claims": []},
+{"breakdown": {"summary": "tiny", "requirements": [{"id": "r-1", "text": "t", "source": "issue",
+ "coverage": {"kind": "unit", "unit": "change"}}]},
+ "units": [{"id": "change", "title": "tiny", "depends_on": [], "plan":
+ {"contract": {"summary": "tiny", "acceptance_criteria": ["c"], "out_of_scope": [], "rejected_claims": []},
  "tests": [], "change_map": [], "reuse": [], "public_api_changes": [], "new_dependencies": [],
  "needs_property_tests": false, "critical_rust": [], "parity_out_of_scope": [], "port_map": [], "bug": null,
- "risks": [], "open_questions": []}
+ "risks": [], "open_questions": []}}]}
 "#;
 
 const CRITIC_SKILL: &str = r#"This is a test of the pipelines worker. Do not explore the repository.

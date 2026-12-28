@@ -2,7 +2,8 @@
 //!
 //! The environment names everything a run reaches, all set by the Pipelines stack:
 //! `PIPELINES_DESKTOP_QUEUE_URL`, `PIPELINES_SANDBOX_RUNTIME_ARN`, `PIPELINES_PUBLISH_FUNCTION`,
-//! `PIPELINES_RUN_TABLE` and `PIPELINES_CONTROL_TABLE`.
+//! `PIPELINES_RUN_TABLE` and `PIPELINES_CONTROL_TABLE`. `AWS_LAMBDA_FUNCTION_NAME`, which
+//! Lambda sets, names the function an epic starts its unit runs on.
 
 use aws_config::BehaviorVersion;
 use aws_durable_execution_sdk as durable;
@@ -42,7 +43,12 @@ async fn main() -> Result<(), lambda_runtime::Error> {
         },
         log: DynamoRunLog::new(dynamodb.clone(), env("PIPELINES_RUN_TABLE")?),
         store: S3ArtifactStore::new(aws_sdk_s3::Client::new(&config)),
-        packets: DynamoPacketStore::new(dynamodb, env("PIPELINES_CONTROL_TABLE")?),
+        // Unit runs of an epic are durable executions of this same function, which Lambda names.
+        packets: DynamoPacketStore::new(dynamodb, env("PIPELINES_CONTROL_TABLE")?)
+            .with_orchestrator(
+                aws_sdk_lambda::Client::new(&config),
+                env("AWS_LAMBDA_FUNCTION_NAME")?,
+            ),
     };
     durable::run(move |request: StartRun, ctx: durable::DurableContext| {
         pipelines::run(ctx, services.clone(), request)

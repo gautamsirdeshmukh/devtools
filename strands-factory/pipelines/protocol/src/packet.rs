@@ -27,6 +27,84 @@ pub struct Packet {
     pub details: Details,
     /// What Approve does: the publish actions it will take.
     pub on_approve: Vec<PublishAction>,
+    /// For a unit of an epic: the epic's run, whose digest thread the packet is posted in.
+    #[serde(default)]
+    pub thread: Option<String>,
+}
+
+/// The overview of an epic: its breakdown and where each unit stands. Delivery keeps one message
+/// per epic up to date with it, and posts each unit's packets in that message's thread.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Digest {
+    /// The epic's run.
+    pub run_id: String,
+    /// The issue the epic is about.
+    pub subject: Subject,
+    /// One line, such as "6 units: 2 published, 3 running, 1 waiting".
+    pub headline: String,
+    /// Why the work is split this way.
+    pub summary: String,
+    /// The units, in plan order.
+    pub units: Vec<DigestUnit>,
+    /// Requirements no unit covers, with the reason, one line each.
+    pub out_of_scope: Vec<String>,
+    /// Bumped on every update, so delivery can tell a stale update from a new one.
+    pub version: u32,
+}
+
+/// One unit of an epic, as the digest shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DigestUnit {
+    /// The unit.
+    pub id: String,
+    /// Its pull-request title.
+    pub title: String,
+    /// The units it waits for.
+    pub depends_on: Vec<String>,
+    /// Where it stands.
+    pub status: UnitStatus,
+    /// Its run, once started.
+    pub run_id: Option<String>,
+}
+
+/// Where a unit of an epic stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum UnitStatus {
+    /// Waiting for the units it depends on.
+    Waiting,
+    /// Its run is in progress: planning its tests, implementing, reviewing, or waiting for the
+    /// owner's decision on its packet.
+    Running,
+    /// The owner approved it and it was published.
+    Published {
+        /// The branch its pull request was opened from, which dependent units start from.
+        repo: String,
+        /// The branch.
+        branch: String,
+    },
+    /// The owner discarded it.
+    Discarded,
+    /// The owner didn't decide in time.
+    Expired,
+    /// Its run failed.
+    Failed {
+        /// Why, as one line.
+        reason: String,
+    },
+    /// It can't start: a unit it depends on was not published, or the epic ran out of time.
+    Blocked {
+        /// Why, as one line.
+        reason: String,
+    },
+}
+
+impl UnitStatus {
+    /// Whether the unit will not change any more.
+    #[must_use]
+    pub fn is_final(&self) -> bool {
+        !matches!(self, Self::Waiting | Self::Running)
+    }
 }
 
 /// The item a run is about.

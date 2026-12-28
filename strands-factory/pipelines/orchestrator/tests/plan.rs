@@ -27,7 +27,7 @@ fn planner_revision(run: &Run, op: &str) -> pipelines_protocol::inputs::Revision
 async fn critics_judge_independently_then_in_dialogue_and_the_plan_is_revised_until_both_accept() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", PLAN, &plan());
+    h.planner("plan-1/planner", &plan());
     let objection = revise("no test covers the error path", true);
     critics(&mut h, "critique-1", &objection, &accept());
     critics(&mut h, "dialogue-1", &objection, &accept());
@@ -74,7 +74,7 @@ async fn critics_judge_independently_then_in_dialogue_and_the_plan_is_revised_un
 async fn a_blocking_objection_without_evidence_does_not_force_a_revision() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", PLAN, &plan());
+    h.planner("plan-1/planner", &plan());
     critics(
         &mut h,
         "critique-1",
@@ -95,7 +95,7 @@ async fn a_blocking_objection_without_evidence_does_not_force_a_revision() {
 async fn the_dialogue_can_settle_an_objection_without_a_revision() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", PLAN, &plan());
+    h.planner("plan-1/planner", &plan());
     critics(
         &mut h,
         "critique-1",
@@ -117,7 +117,7 @@ async fn the_dialogue_can_settle_an_objection_without_a_revision() {
 async fn a_bug_neither_critic_can_reproduce_is_not_implemented_and_approve_posts_the_comment() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", PLAN, &unreproduced());
+    h.planner("plan-1/planner", &unreproduced());
     critics(&mut h, "bug-check-1", &bug_check(false), &bug_check(false));
     h.owner(1, Decision::Approve).publish(1);
 
@@ -160,7 +160,7 @@ async fn a_bug_neither_critic_can_reproduce_is_not_implemented_and_approve_posts
 async fn a_bug_one_critic_reproduces_sends_the_plan_back_for_revision() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", PLAN, &unreproduced());
+    h.planner("plan-1/planner", &unreproduced());
     critics(&mut h, "bug-check-1", &bug_check(true), &bug_check(false));
     plan_accepted(&mut h, 2, &plan());
 
@@ -256,7 +256,7 @@ async fn critics_that_keep_objecting_get_every_angle_then_the_owner() {
     intake_issue(&mut h);
     let objection = revise("no test covers the error path", true);
     for p in 1..=5 {
-        h.job(&format!("plan-{p}/planner"), PLAN, &plan());
+        h.planner(&format!("plan-{p}/planner"), &plan());
         critics(&mut h, &format!("critique-{p}"), &objection, &accept());
         critics(&mut h, &format!("dialogue-{p}"), &objection, &accept());
     }
@@ -293,7 +293,7 @@ async fn critics_that_keep_objecting_get_every_angle_then_the_owner() {
 async fn a_bug_judged_contrived_is_checked_by_both_critics_too() {
     let mut h = Harness::default();
     intake_issue(&mut h);
-    h.job("plan-1/planner", PLAN, &contrived());
+    h.planner("plan-1/planner", &contrived());
     critics(&mut h, "bug-check-1", &bug_check(false), &bug_check(false));
 
     let run = h.run(implement()).await;
@@ -311,10 +311,10 @@ async fn an_objection_that_returns_after_a_revision_is_a_stall_even_with_fewer_o
     intake_issue(&mut h);
     let first = revise("no test covers the error path", true);
     let second = revise("the change map misses the client", true);
-    h.job("plan-1/planner", PLAN, &plan());
+    h.planner("plan-1/planner", &plan());
     critics(&mut h, "critique-1", &first, &second);
     critics(&mut h, "dialogue-1", &first, &second);
-    h.job("plan-2/planner", PLAN, &plan());
+    h.planner("plan-2/planner", &plan());
     critics(&mut h, "critique-2", &first, &accept());
     critics(&mut h, "dialogue-2", &first, &accept());
     plan_accepted(&mut h, 3, &plan());

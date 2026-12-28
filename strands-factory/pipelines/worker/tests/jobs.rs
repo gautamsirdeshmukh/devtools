@@ -50,9 +50,19 @@ async fn a_planner_job_measures_its_result_and_stores_its_output() -> TestResult
         })
     );
     assert_eq!(result.claim.as_deref(), Some("did ok"));
+    // The plan set, and each unit's plan beside it.
     assert_eq!(
         names(&result),
-        ["plan.json", "transcript-job-0.jsonl", "attempts.json"]
+        [
+            "plan.json",
+            "plan-change.json",
+            "transcript-job-0.jsonl",
+            "attempts.json"
+        ]
+    );
+    assert_eq!(
+        result.artifacts[1].uri,
+        "s3://artifacts/runs/run-1/plan/planner/plan-change.json"
     );
     let plan = &result.artifacts[0];
     assert_eq!(plan.uri, "s3://artifacts/runs/run-1/plan/planner/plan.json");

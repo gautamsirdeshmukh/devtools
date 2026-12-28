@@ -177,7 +177,7 @@ pub struct DiffStats {
 }
 
 /// A stored output of a job.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Artifact {
     /// What the artifact is, such as `plan.md` or `gates.json`.
     pub name: String,

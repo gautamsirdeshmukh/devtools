@@ -57,9 +57,15 @@ pub type Reported = BTreeMap<String, (String, u64)>;
 
 /// Records every artifact `result` reports, so later reads can be checked against it.
 pub fn remember(reported: &mut Reported, result: &JobResult) {
+    remember_artifacts(reported, &result.artifacts);
+}
+
+/// Records `artifacts`, reported by a job of another run, such as a unit's plan its epic
+/// accepted, so this run checks its reads of them too.
+pub fn remember_artifacts(reported: &mut Reported, artifacts: &[Artifact]) {
     for Artifact {
         uri, sha256, bytes, ..
-    } in &result.artifacts
+    } in artifacts
     {
         reported.insert(uri.clone(), (sha256.to_ascii_lowercase(), *bytes));
     }

@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::process::Command;
 
-use pipelines_protocol::inputs::{Pipeline, PortInput, SubjectRef, Workspace};
+use pipelines_protocol::inputs::{BranchRef, Pipeline, PortInput, SubjectRef, Workspace};
 use pipelines_protocol::job::{JobResult, Measured, Outcome};
 pub use pipelines_protocol::roles::{FailingCheck, Intake, PushTarget, ReviewThread};
 use serde_json::Value;
@@ -28,6 +28,9 @@ pub struct IntakeInput {
     pub subject: SubjectRef,
     /// For a port: the language to port to.
     pub port_target: Option<String>,
+    /// For a unit of an epic: the published branches of the units it depends on, merged in
+    /// order onto the head before the unit starts.
+    pub start_from: Vec<BranchRef>,
 }
 
 /// Where GitHub is, and the accounts and tokens intake uses.
@@ -425,7 +428,10 @@ pub fn run(
     run_id: &str,
     store: &dyn Store,
 ) -> Result<JobResult, String> {
-    let Resolved { intake, head_ref } = resolve(gh, input, run_id)?;
+    let Resolved {
+        mut intake,
+        head_ref,
+    } = resolve(gh, input, run_id)?;
     let sandbox = Sandbox::new(settings.run_as, &settings.work.join("home"));
     for dir in [&settings.work, &settings.work.join("home")] {
         sandbox
@@ -442,9 +448,17 @@ pub fn run(
         repo.fetch(&gh.git_url(&ws.repo), &[&head_ref])
             .map_err(|e| e.to_string())?;
     }
-    let head = repo
+    let mut head = repo
         .resolve(&ws.head)
         .map_err(|e| format!("{head_ref} doesn't hold {}: {e}", ws.head))?;
+    if !input.start_from.is_empty() {
+        head = start_from(&repo, gh, &head, &input.start_from)?;
+        // The unit's own change is measured from its dependencies' work, not from the default
+        // branch, so its diff, change map and gates cover only what it adds.
+        intake.workspace.base.clone_from(&head);
+        intake.workspace.head.clone_from(&head);
+    }
+    let ws = &intake.workspace;
     push(&repo, &gh.git_url(&ws.fork), &head, &ws.branch, gh)?;
     let body = serde_json::to_vec_pretty(&intake).map_err(|e| e.to_string())?;
     let uri = store.put("intake.json", &body, "application/json")?;
@@ -457,6 +471,126 @@ pub fn run(
         claim: None,
         artifacts: vec![artifact("intake.json", uri, &body)],
     })
+}
+
+/// Merges each of `branches`, in order, onto `head` and returns the result: a branch that already
+/// contains the head replaces it, one the head already contains is skipped, and any other is
+/// merged with a merge commit. A conflict fails intake, naming the branch.
+fn start_from(
+    repo: &Repo,
+    gh: &GitHub,
+    head: &str,
+    branches: &[BranchRef],
+) -> Result<String, String> {
+    let mut head = head.to_owned();
+    for branch in branches {
+        let name = format!("refs/heads/{}", branch.branch);
+        let local = format!(
+            "refs/pipelines/start-from/{}/{}",
+            branch.repo, branch.branch
+        );
+        let fetched = git(repo, gh)
+            .args(["fetch", "--quiet", "--no-tags", &gh.git_url(&branch.repo)])
+            .arg(format!("+{name}:{local}"))
+            .output()
+            .map_err(|e| format!("git fetch: {e}"))?;
+        if !fetched.status.success() {
+            return Err(format!(
+                "fetching {}:{}: {}",
+                branch.repo,
+                branch.branch,
+                String::from_utf8_lossy(&fetched.stderr).trim()
+            ));
+        }
+        let tip = git_text(repo, gh, &["rev-parse", &local])?;
+        if is_ancestor(repo, gh, &head, &tip)? {
+            head = tip;
+        } else if !is_ancestor(repo, gh, &tip, &head)? {
+            let merged = git(repo, gh)
+                .args(["merge-tree", "--write-tree", &head, &tip])
+                .output()
+                .map_err(|e| format!("git merge-tree: {e}"))?;
+            if !merged.status.success() {
+                return Err(format!(
+                    "{}:{} conflicts with the units merged before it",
+                    branch.repo, branch.branch
+                ));
+            }
+            let tree = String::from_utf8_lossy(&merged.stdout)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let message = format!("Merge {}:{} for this unit", branch.repo, branch.branch);
+            head = git_committer(repo, gh)
+                .args([
+                    "commit-tree",
+                    &tree,
+                    "-p",
+                    &head,
+                    "-p",
+                    &tip,
+                    "-m",
+                    &message,
+                ])
+                .output()
+                .map_err(|e| format!("git commit-tree: {e}"))
+                .and_then(|out| {
+                    if out.status.success() {
+                        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+                    } else {
+                        Err(format!(
+                            "git commit-tree: {}",
+                            String::from_utf8_lossy(&out.stderr).trim()
+                        ))
+                    }
+                })?;
+        }
+    }
+    Ok(head)
+}
+
+fn is_ancestor(repo: &Repo, gh: &GitHub, ancestor: &str, of: &str) -> Result<bool, String> {
+    let status = git(repo, gh)
+        .args(["merge-base", "--is-ancestor", ancestor, of])
+        .status()
+        .map_err(|e| format!("git merge-base: {e}"))?;
+    match status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!(
+            "git merge-base --is-ancestor {ancestor} {of} failed"
+        )),
+    }
+}
+
+fn git_text(repo: &Repo, gh: &GitHub, args: &[&str]) -> Result<String, String> {
+    let out = git(repo, gh)
+        .args(args)
+        .output()
+        .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// [`git`] with a fixed author and committer, for the merge commits intake makes.
+fn git_committer(repo: &Repo, gh: &GitHub) -> Command {
+    let mut command = git(repo, gh);
+    for (key, value) in [
+        ("GIT_AUTHOR_NAME", "pipelines"),
+        ("GIT_AUTHOR_EMAIL", "pipelines@users.noreply.github.com"),
+        ("GIT_COMMITTER_NAME", "pipelines"),
+        ("GIT_COMMITTER_EMAIL", "pipelines@users.noreply.github.com"),
+    ] {
+        command.env(key, value);
+    }
+    command
 }
 
 /// Pushes `commit` to `branch` of `url`. The agent token goes to git in the runner's own

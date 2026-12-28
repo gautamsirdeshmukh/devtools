@@ -261,13 +261,18 @@ heartbeat_secs = 10
 chain = [{ model = "claude-opus-5-6", account = "shared", effort = "xhigh" }]
 "#;
 
-/// A valid plan, which the fake CLIs copy to the output file on `ok`.
+/// A valid one-unit plan set, which the fake CLIs copy to the output file on `ok`.
 pub fn plan() -> Value {
     json!({
-        "contract": {"summary": "s", "acceptance_criteria": ["c"], "out_of_scope": [], "rejected_claims": []},
-        "tests": [], "change_map": [], "reuse": [], "public_api_changes": [], "new_dependencies": [],
-        "needs_property_tests": false, "critical_rust": [], "parity_out_of_scope": [], "port_map": [], "bug": null,
-        "risks": [], "open_questions": [],
+        "breakdown": {"summary": "one change", "requirements": [
+            {"id": "r-1", "text": "t", "source": "issue", "coverage": {"kind": "unit", "unit": "change"}},
+        ]},
+        "units": [{"id": "change", "title": "The change", "depends_on": [], "plan": {
+            "contract": {"summary": "s", "acceptance_criteria": ["c"], "out_of_scope": [], "rejected_claims": []},
+            "tests": [], "change_map": [], "reuse": [], "public_api_changes": [], "new_dependencies": [],
+            "needs_property_tests": false, "critical_rust": [], "parity_out_of_scope": [], "port_map": [], "bug": null,
+            "risks": [], "open_questions": [],
+        }}],
     })
 }
 

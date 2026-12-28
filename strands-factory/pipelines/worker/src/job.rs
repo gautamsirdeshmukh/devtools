@@ -401,9 +401,15 @@ impl Worker {
                 let bytes = self
                     .checked_output(&request, success.hop, path, kind, dirs, &mut attempts)
                     .await?;
+                let derived = kind
+                    .derived(&bytes)
+                    .map_err(|e| format!("could not split the output: {e}"))?;
                 report
                     .artifacts
                     .push(self.put(job, kind.file.to_owned(), bytes).await?);
+                for (name, bytes) in derived {
+                    report.artifacts.push(self.put(job, name, bytes).await?);
+                }
             }
             self.finish_git(
                 job,

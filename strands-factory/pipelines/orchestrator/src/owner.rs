@@ -16,8 +16,8 @@ use aws_durable_execution_sdk::{
 use aws_sdk_dynamodb::primitives::{DateTime, DateTimeFormat};
 use aws_sdk_dynamodb::types::AttributeValue;
 
-use pipelines_protocol::inputs::OwnerDecision;
-use pipelines_protocol::packet::Packet;
+use pipelines_protocol::inputs::{OwnerDecision, StartRun};
+use pipelines_protocol::packet::{Digest, Packet, UnitStatus};
 
 /// The longest a packet waits for the owner, which is also how long its decision tokens stay
 /// valid. A wait may be shorter, to keep a long run inside its execution limit.
@@ -36,10 +36,58 @@ pub struct StoredPacket {
     pub packet: Packet,
 }
 
-/// Stores packets for delivery.
+/// What a unit's run reported to its epic when it ended.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UnitReport {
+    /// The unit.
+    pub unit: String,
+    /// How it ended.
+    pub status: UnitStatus,
+}
+
+/// The pipelines control table: packets for delivery, and what an epic and its unit runs share.
 pub trait PacketStore: Clone + Send + Sync + 'static {
     /// Stores `packet`. Storing the same `(run_id, seq)` with the same callback twice keeps one.
     fn put(&self, packet: StoredPacket) -> impl Future<Output = Result<(), BoxError>> + Send;
+
+    /// Stores the latest `digest` of an epic, which delivery keeps the owner's message in step
+    /// with.
+    fn put_digest(&self, digest: Digest) -> impl Future<Output = Result<(), BoxError>> + Send;
+
+    /// Starts a unit's run once: records it as a run of the epic `parent`, and starts its
+    /// durable execution, named by its run id.
+    fn start_run(
+        &self,
+        start: StartRun,
+        parent: String,
+    ) -> impl Future<Output = Result<(), BoxError>> + Send;
+
+    /// Records the epic's current wake callback, which an ending unit completes. When more units
+    /// have reported than the `known` the epic has already seen, completes it at once, so a unit
+    /// that ended while the epic was busy is never missed.
+    fn arm(
+        &self,
+        epic: String,
+        callback_id: String,
+        known: usize,
+    ) -> impl Future<Output = Result<(), BoxError>> + Send;
+
+    /// Every report the epic's units made so far.
+    fn reports(
+        &self,
+        epic: String,
+    ) -> impl Future<Output = Result<Vec<UnitReport>, BoxError>> + Send;
+
+    /// Records how a unit ended, for its epic.
+    fn report(
+        &self,
+        epic: String,
+        report: UnitReport,
+    ) -> impl Future<Output = Result<(), BoxError>> + Send;
+
+    /// Wakes the epic: completes its current wake callback. A callback that is already closed
+    /// is fine: the epic reads every report when it wakes.
+    fn wake(&self, epic: String) -> impl Future<Output = Result<(), BoxError>> + Send;
 }
 
 /// Why no decision arrived.
@@ -114,6 +162,7 @@ pub async fn await_owner<S: PacketStore>(
 pub struct DynamoPacketStore {
     client: aws_sdk_dynamodb::Client,
     table: String,
+    orchestrator: Option<(aws_sdk_lambda::Client, String)>,
 }
 
 impl DynamoPacketStore {
@@ -123,8 +172,101 @@ impl DynamoPacketStore {
         Self {
             client,
             table: table.into(),
+            orchestrator: None,
         }
     }
+
+    /// Unit runs start as durable executions of `function`, and epics are woken through its
+    /// callbacks.
+    #[must_use]
+    pub fn with_orchestrator(mut self, lambda: aws_sdk_lambda::Client, function: String) -> Self {
+        self.orchestrator = Some((lambda, function));
+        self
+    }
+
+    fn orchestrator(&self) -> Result<&(aws_sdk_lambda::Client, String), BoxError> {
+        self.orchestrator
+            .as_ref()
+            .ok_or_else(|| "this packet store can't start or wake runs".into())
+    }
+
+    async fn complete(&self, callback_id: &str) -> Result<(), BoxError> {
+        let (lambda, _) = self.orchestrator()?;
+        match lambda
+            .send_durable_execution_callback_success()
+            .callback_id(callback_id)
+            .result(aws_sdk_lambda::primitives::Blob::new("null"))
+            .send()
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error)
+                if error.as_service_error().is_some_and(|e| {
+                    e.is_callback_timeout_exception() || e.is_resource_not_found_exception()
+                }) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+/// The control-table item of a unit's run, as the Pipelines API writes the runs it starts.
+///
+/// # Errors
+///
+/// Returns an error when the request doesn't serialize or `now` doesn't format.
+pub fn run_item(
+    start: &StartRun,
+    parent: &str,
+    now: SystemTime,
+) -> Result<Vec<(&'static str, AttributeValue)>, BoxError> {
+    let created_at =
+        DateTime::from_secs(DateTime::from(now).secs()).fmt(DateTimeFormat::DateTime)?;
+    let subject = std::collections::HashMap::from([
+        (
+            "repo".to_owned(),
+            AttributeValue::S(start.subject.repo.clone()),
+        ),
+        (
+            "number".to_owned(),
+            AttributeValue::N(start.subject.number.to_string()),
+        ),
+        (
+            "pull_request".to_owned(),
+            AttributeValue::Bool(start.subject.pull_request),
+        ),
+    ]);
+    Ok(vec![
+        ("pk", AttributeValue::S(format!("run#{}", start.run_id))),
+        ("sk", AttributeValue::S("run".into())),
+        ("kind", AttributeValue::S("run".into())),
+        ("run_id", AttributeValue::S(start.run_id.clone())),
+        ("created_at", AttributeValue::S(created_at)),
+        (
+            "pipeline",
+            AttributeValue::S(
+                serde_json::to_value(start.pipeline)?
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+        ),
+        ("subject", AttributeValue::M(subject)),
+        (
+            "notes",
+            start
+                .notes
+                .clone()
+                .map_or(AttributeValue::Null(true), AttributeValue::S),
+        ),
+        ("trigger", AttributeValue::S(start.trigger.clone())),
+        ("dedup_key", AttributeValue::S(start.dedup_key.clone())),
+        ("start", AttributeValue::S(serde_json::to_string(start)?)),
+        ("invoked", AttributeValue::Bool(true)),
+        ("parent", AttributeValue::S(parent.to_owned())),
+    ])
 }
 
 /// The control-table item for `packet`, created at `now`.
@@ -204,6 +346,141 @@ impl PacketStore for DynamoPacketStore {
                 packet.seq, packet.run_id
             )
             .into())
+        }
+    }
+
+    async fn put_digest(&self, digest: Digest) -> Result<(), BoxError> {
+        self.client
+            .put_item()
+            .table_name(&self.table)
+            .item("pk", AttributeValue::S(format!("run#{}", digest.run_id)))
+            .item("sk", AttributeValue::S("digest".into()))
+            .item("run_id", AttributeValue::S(digest.run_id.clone()))
+            .item("version", AttributeValue::N(digest.version.to_string()))
+            .item("digest", AttributeValue::S(serde_json::to_string(&digest)?))
+            // An older update arriving late never replaces a newer one.
+            .condition_expression("attribute_not_exists(version) OR version < :version")
+            .expression_attribute_values(":version", AttributeValue::N(digest.version.to_string()))
+            .send()
+            .await
+            .map(drop)
+            .or_else(|error| {
+                if error.as_service_error().is_some_and(
+                    aws_sdk_dynamodb::operation::put_item::PutItemError::is_conditional_check_failed_exception,
+                ) {
+                    Ok(())
+                } else {
+                    Err(error.into())
+                }
+            })
+    }
+
+    async fn start_run(&self, start: StartRun, parent: String) -> Result<(), BoxError> {
+        let (lambda, function) = self.orchestrator()?;
+        let mut put = self
+            .client
+            .put_item()
+            .table_name(&self.table)
+            .condition_expression("attribute_not_exists(pk)");
+        for (name, value) in run_item(&start, &parent, SystemTime::now())? {
+            put = put.item(name, value);
+        }
+        if let Err(error) = put.send().await
+            && !error.as_service_error().is_some_and(
+                aws_sdk_dynamodb::operation::put_item::PutItemError::is_conditional_check_failed_exception,
+            )
+        {
+            return Err(error.into());
+        }
+        match lambda
+            .invoke()
+            .function_name(function)
+            .invocation_type(aws_sdk_lambda::types::InvocationType::Event)
+            .durable_execution_name(&start.run_id)
+            .payload(aws_sdk_lambda::primitives::Blob::new(serde_json::to_vec(&start)?))
+            .send()
+            .await
+        {
+            Ok(_) => Ok(()),
+            // The same name with the same payload: the run already started.
+            Err(error)
+                if error
+                    .as_service_error()
+                    .is_some_and(aws_sdk_lambda::operation::invoke::InvokeError::is_durable_execution_already_started_exception) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn arm(&self, epic: String, callback_id: String, known: usize) -> Result<(), BoxError> {
+        self.client
+            .put_item()
+            .table_name(&self.table)
+            .item("pk", AttributeValue::S(format!("run#{epic}")))
+            .item("sk", AttributeValue::S("wake".into()))
+            .item("callback_id", AttributeValue::S(callback_id.clone()))
+            .send()
+            .await?;
+        if self.reports(epic).await?.len() > known {
+            self.complete(&callback_id).await?;
+        }
+        Ok(())
+    }
+
+    async fn reports(&self, epic: String) -> Result<Vec<UnitReport>, BoxError> {
+        let mut reports = Vec::new();
+        let mut start = None;
+        loop {
+            let page = self
+                .client
+                .query()
+                .table_name(&self.table)
+                .consistent_read(true)
+                .key_condition_expression("pk = :pk AND begins_with(sk, :unit)")
+                .expression_attribute_values(":pk", AttributeValue::S(format!("run#{epic}")))
+                .expression_attribute_values(":unit", AttributeValue::S("unit#".into()))
+                .set_exclusive_start_key(start)
+                .send()
+                .await?;
+            for item in page.items() {
+                if let Some(AttributeValue::S(report)) = item.get("report") {
+                    reports.push(serde_json::from_str(report)?);
+                }
+            }
+            match page.last_evaluated_key() {
+                Some(key) => start = Some(key.clone()),
+                None => return Ok(reports),
+            }
+        }
+    }
+
+    async fn report(&self, epic: String, report: UnitReport) -> Result<(), BoxError> {
+        self.client
+            .put_item()
+            .table_name(&self.table)
+            .item("pk", AttributeValue::S(format!("run#{epic}")))
+            .item("sk", AttributeValue::S(format!("unit#{}", report.unit)))
+            .item("report", AttributeValue::S(serde_json::to_string(&report)?))
+            .send()
+            .await?;
+        Ok(())
+    }
+
+    async fn wake(&self, epic: String) -> Result<(), BoxError> {
+        let item = self
+            .client
+            .get_item()
+            .table_name(&self.table)
+            .consistent_read(true)
+            .key("pk", AttributeValue::S(format!("run#{epic}")))
+            .key("sk", AttributeValue::S("wake".into()))
+            .send()
+            .await?;
+        match item.item().and_then(|i| i.get("callback_id")) {
+            Some(AttributeValue::S(id)) => self.complete(id).await,
+            _ => Ok(()),
         }
     }
 }

@@ -62,6 +62,8 @@ pub(crate) struct Header {
     pub pipeline: Pipeline,
     /// The subject.
     pub subject: Subject,
+    /// For a unit of an epic: the epic's run.
+    pub thread: Option<String>,
 }
 
 impl Header {
@@ -82,6 +84,7 @@ impl Header {
                 title: intake.title.clone(),
                 url: intake.url.clone(),
             },
+            thread: None,
         }
     }
 
@@ -103,6 +106,7 @@ impl Header {
             needs_you,
             details,
             on_approve,
+            thread: self.thread.clone(),
         }
     }
 }
@@ -224,11 +228,34 @@ pub(crate) fn plan_changes(plan: &Plan) -> Vec<String> {
     changes
 }
 
+/// What a plan set's breakdown changes, in at most [`CHANGES`] bullets.
+pub(crate) fn breakdown_changes(set: &pipelines_protocol::roles::PlanSet) -> Vec<String> {
+    let mut changes: Vec<String> = set
+        .units
+        .iter()
+        .map(|unit| line(&format!("{}: {}", unit.id, unit.title), LINE))
+        .collect();
+    if changes.len() > CHANGES {
+        let more = changes.len() - (CHANGES - 1);
+        changes.truncate(CHANGES - 1);
+        changes.push(format!("…and {more} more units"));
+    }
+    changes
+}
+
 /// The body of the PR a plan's change opens.
-pub(crate) fn pr_body(plan: &Plan, number: u64, port_target: Option<&str>) -> String {
-    let link = match port_target {
-        Some(target) => format!("Ports #{number} to {target}."),
-        None => format!("Resolves #{number}."),
+pub(crate) fn pr_body(
+    plan: &Plan,
+    number: u64,
+    port_target: Option<&str>,
+    unit: Option<&str>,
+) -> String {
+    let link = match (port_target, unit) {
+        // A unit delivers part of its issue: closing the issue is for the owner, not one PR.
+        (Some(target), Some(unit)) => format!("Part of porting #{number} to {target} ({unit})."),
+        (None, Some(unit)) => format!("Part of #{number} ({unit})."),
+        (Some(target), None) => format!("Ports #{number} to {target}."),
+        (None, None) => format!("Resolves #{number}."),
     };
     let criteria: Vec<String> = plan
         .contract

@@ -7,11 +7,12 @@
 //! nothing is published until the owner approves it.
 
 mod change;
+mod epic;
 mod plan;
 mod review_others;
 
 use aws_durable_execution_sdk::{BoxError, DurableContext};
-use pipelines_protocol::inputs::{Pipeline, RoleInput, StartRun};
+use pipelines_protocol::inputs::{ParentRef, Pipeline, RoleInput, StartRun};
 use pipelines_protocol::job::Executor;
 use pipelines_protocol::roles::Intake;
 use serde_json::json;
@@ -36,11 +37,16 @@ pub async fn run<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore>(
     services: Services<T, L, A, P>,
     request: StartRun,
 ) -> Result<RunOutcome, BoxError> {
+    let parent = request.parent.clone();
     let mut run = Run::new(ctx, services, request.run_id.clone());
     let outcome = run.pipeline(request).await;
     if let Err(error) = &outcome {
-        run.event("failed", None, json!({ "error": error.to_string() }))
+        // The alternate form carries a failed step's own error, not only "step failed".
+        run.event("failed", None, json!({ "error": format!("{error:#}") }))
             .await?;
+    }
+    if let Some(parent) = parent {
+        run.report_to_epic(&parent, &outcome).await?;
     }
     outcome
 }
@@ -53,6 +59,8 @@ pub(crate) struct Brief {
     pub intake: Intake,
     /// What every packet shares.
     pub header: Header,
+    /// For a unit of an epic: its link to the epic.
+    pub unit: Option<ParentRef>,
 }
 
 impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> {
@@ -71,17 +79,21 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         if start.pipeline == Pipeline::Port && intake.port.is_none() {
             return Err("intake resolved no port source".into());
         }
-        let header = Header::new(
+        let mut header = Header::new(
             &self.id,
             start.pipeline,
             &start.subject.repo,
             start.subject.number,
             &intake,
         );
+        header.thread = start.parent.as_ref().map(|parent| parent.run_id.clone());
+        self.push = Some(intake.push.clone());
+        let unit = start.parent.clone();
         let brief = Brief {
             start,
             intake,
             header,
+            unit,
         };
         match brief.start.pipeline {
             Pipeline::Implement | Pipeline::Port => self.implement(&brief).await,
@@ -95,6 +107,11 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             pipeline: start.pipeline,
             subject: start.subject.clone(),
             port_target: start.port_target.clone(),
+            start_from: start
+                .parent
+                .as_ref()
+                .map(|parent| parent.start_from.clone())
+                .unwrap_or_default(),
         };
         let job = self.job("intake", "intake", Executor::Sandbox, &input)?;
         let result = self.run_job(job.clone()).await?;

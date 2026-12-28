@@ -28,7 +28,8 @@ pub fn schemas() -> Vec<(&'static str, serde_json::Value)> {
     }
     vec![
         ("intake.schema.json", schema::<roles::Intake>()),
-        ("plan.schema.json", schema::<roles::Plan>()),
+        ("plan.schema.json", schema::<roles::PlanSet>()),
+        ("unit-plan.schema.json", schema::<roles::Plan>()),
         ("critique.schema.json", schema::<roles::Critique>()),
         ("findings.schema.json", schema::<roles::LensReport>()),
         ("verdicts.schema.json", schema::<roles::Verification>()),
@@ -45,6 +46,7 @@ pub fn schemas() -> Vec<(&'static str, serde_json::Value)> {
         ("review-draft.schema.json", schema::<roles::ReviewDraft>()),
         ("gates.schema.json", schema::<gates::GatesReport>()),
         ("packet.schema.json", schema::<packet::Packet>()),
+        ("digest.schema.json", schema::<packet::Digest>()),
         ("role-input.schema.json", schema::<inputs::RoleInput>()),
         ("start-run.schema.json", schema::<inputs::StartRun>()),
         (
@@ -99,7 +101,7 @@ mod tests {
     #[test]
     fn every_schema_requires_fields_in_each_shape() {
         let schemas = super::schemas();
-        assert_eq!(schemas.len(), 16);
+        assert_eq!(schemas.len(), 18);
         for (name, schema) in schemas {
             let shapes = schema["oneOf"]
                 .as_array()

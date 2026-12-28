@@ -49,6 +49,13 @@ pub enum RunOutcome {
     Discarded,
     /// The owner didn't decide in time.
     Expired,
+    /// An epic followed its units to their ends; each unit's run published on its own.
+    Epic {
+        /// How many units were published.
+        published: usize,
+        /// How many units the epic had.
+        units: usize,
+    },
 }
 
 /// What the owner sent back.
@@ -121,7 +128,9 @@ pub(crate) struct Run<T, L, A, P> {
     /// The last packet.
     packets: u32,
     /// What executors reported about the artifacts they stored, checked on every read.
-    reported: Reported,
+    pub(crate) reported: Reported,
+    /// Where Approve pushes the run's work, once intake found it.
+    pub push: Option<pipelines_protocol::roles::PushTarget>,
 }
 
 impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> {
@@ -137,6 +146,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             rounds: 0,
             packets: 0,
             reported: Reported::new(),
+            push: None,
         }
     }
 

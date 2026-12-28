@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use aws_durable_execution_sdk::test_util::{CallbackReply, LocalRunner, TestResult};
 use aws_durable_execution_sdk::{BoxError, DurableContext};
 use pipelines_orchestrator::artifacts::ArtifactStore;
-use pipelines_orchestrator::owner::{PacketStore, StoredPacket};
+use pipelines_orchestrator::owner::{PacketStore, StoredPacket, UnitReport};
 use pipelines_orchestrator::runlog::{RunEvent, RunLog};
 use pipelines_orchestrator::transport::Transport;
 use pipelines_orchestrator::{RunOutcome, Services, pipelines};
@@ -20,12 +20,13 @@ use pipelines_protocol::inputs::{
     Decision, ItemChoice, OwnerDecision, Pipeline, RoleInput, StartRun, SubjectRef, Workspace,
 };
 use pipelines_protocol::job::{Artifact, Executor, JobEnvelope, JobResult, Measured, Outcome};
-use pipelines_protocol::packet::Packet;
+use pipelines_protocol::packet::{Digest, Packet};
+use pipelines_protocol::roles::{Breakdown, Coverage, Requirement, WorkUnit};
 use pipelines_protocol::roles::{
     BugAssessment, CodeRef, Contract, Critique, CritiqueVerdict, Disposition, Evidence, Finding,
     FindingVerdict, FixAction, FixReport, FixResponse, ImplementationReport, Intake, Lens,
-    LensReport, LensVerdict, Objection, Plan, PlannedChange, PlannedTest, PushTarget, Reach,
-    ReviewDraft, Ruling, RulingOutcome, TestKind, Tier, Verification,
+    LensReport, LensVerdict, Objection, Plan, PlanSet, PlannedChange, PlannedTest, PushTarget,
+    Reach, ReviewDraft, Ruling, RulingOutcome, TestKind, Tier, Verification,
 };
 use serde::Serialize;
 
@@ -50,6 +51,18 @@ pub struct Fake {
     store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     log: Arc<Mutex<Vec<RunEvent>>>,
     packets: Arc<Mutex<Vec<StoredPacket>>>,
+    /// Every digest an epic stored, in order.
+    pub digests: Arc<Mutex<Vec<Digest>>>,
+    /// Every unit run an epic started, with its epic.
+    pub started: Arc<Mutex<Vec<(StartRun, String)>>>,
+    /// Every wake an epic armed: (epic, known).
+    pub armed: Arc<Mutex<Vec<(String, usize)>>>,
+    /// What each successive read of the unit reports returns; the last repeats.
+    pub report_script: Arc<Mutex<Vec<Vec<UnitReport>>>>,
+    /// Every report a unit run made, with its epic.
+    pub reported: Arc<Mutex<Vec<(String, UnitReport)>>>,
+    /// Every epic a unit run woke.
+    pub woken: Arc<Mutex<Vec<String>>>,
 }
 
 impl Transport for Fake {
@@ -88,6 +101,43 @@ impl PacketStore for Fake {
         }
         Ok(())
     }
+
+    async fn put_digest(&self, digest: Digest) -> Result<(), BoxError> {
+        self.digests.lock().expect("lock").push(digest);
+        Ok(())
+    }
+
+    async fn start_run(&self, start: StartRun, parent: String) -> Result<(), BoxError> {
+        let mut started = self.started.lock().expect("lock");
+        if !started.iter().any(|(s, _)| s.run_id == start.run_id) {
+            started.push((start, parent));
+        }
+        Ok(())
+    }
+
+    async fn arm(&self, epic: String, _callback_id: String, known: usize) -> Result<(), BoxError> {
+        self.armed.lock().expect("lock").push((epic, known));
+        Ok(())
+    }
+
+    async fn reports(&self, _epic: String) -> Result<Vec<UnitReport>, BoxError> {
+        let mut script = self.report_script.lock().expect("lock");
+        Ok(if script.len() > 1 {
+            script.remove(0)
+        } else {
+            script.first().cloned().unwrap_or_default()
+        })
+    }
+
+    async fn report(&self, epic: String, report: UnitReport) -> Result<(), BoxError> {
+        self.reported.lock().expect("lock").push((epic, report));
+        Ok(())
+    }
+
+    async fn wake(&self, epic: String) -> Result<(), BoxError> {
+        self.woken.lock().expect("lock").push(epic);
+        Ok(())
+    }
 }
 
 /// A run's script: the result of every job, decision and publish, queued by operation name.
@@ -114,7 +164,8 @@ impl Harness {
         self
     }
 
-    fn store(&mut self, op: &str, name: &str, output: &impl Serialize) -> Artifact {
+    /// Stores `output` as artifact `name` of the job `op`, as its executor would.
+    pub fn store(&mut self, op: &str, name: &str, output: &impl Serialize) -> Artifact {
         self.artifacts += 1;
         let uri = format!("mem://{op}/{}/{name}", self.artifacts);
         let bytes = serde_json::to_vec(output).expect("encode");
@@ -136,6 +187,27 @@ impl Harness {
                 bytes.extend_from_slice(b" ");
             }
         }
+        self
+    }
+
+    /// The planner job `op` writes a one-unit plan set of `plan`.
+    pub fn planner(&mut self, op: &str, plan: &Plan) -> &mut Self {
+        self.planner_set(op, &one_unit(plan.clone()))
+    }
+
+    /// The planner job `op` writes `set`, with each unit's plan beside it, as the worker stores
+    /// them.
+    pub fn planner_set(&mut self, op: &str, set: &PlanSet) -> &mut Self {
+        let mut artifacts = vec![self.store(op, PLAN, set)];
+        for unit in &set.units {
+            artifacts.push(self.store(op, &PlanSet::unit_file(&unit.id), &unit.plan));
+        }
+        self.result(op, None, artifacts)
+    }
+
+    /// Successive reads of an epic's unit reports return each of `rounds` in turn.
+    pub fn reports(&mut self, rounds: Vec<Vec<UnitReport>>) -> &mut Self {
+        *self.fake.report_script.lock().expect("lock") = rounds;
         self
     }
 
@@ -226,7 +298,7 @@ impl Harness {
                     };
                     async move {
                         let outcome = pipelines::run(ctx, services, request).await;
-                        Ok::<_, BoxError>(outcome.map_err(|error| error.to_string()))
+                        Ok::<_, BoxError>(outcome.map_err(|error| format!("{error:#}")))
                     }
                 },
                 request,
@@ -375,6 +447,7 @@ pub fn request(pipeline: Pipeline, number: u64, notes: Option<&str>) -> StartRun
         trigger: "desktop".into(),
         dedup_key: "key".into(),
         port_target: matches!(pipeline, Pipeline::Port).then(|| "rust".to_owned()),
+        parent: None,
     }
 }
 
@@ -406,6 +479,53 @@ pub fn intake(head: &str) -> Intake {
 
 // ---------------------------------------------------------------------------------------------
 // Role outputs
+
+/// `plan` as the only unit of a plan set.
+pub fn one_unit(plan: Plan) -> PlanSet {
+    set_of(vec![(
+        "change",
+        "Keep the timeout on retries",
+        Vec::new(),
+        plan,
+    )])
+}
+
+/// A plan set of `units`: (id, title, depends on, plan), each covering one requirement.
+pub fn set_of(units: Vec<(&str, &str, Vec<&str>, Plan)>) -> PlanSet {
+    PlanSet {
+        breakdown: Breakdown {
+            summary: "How the work splits.".into(),
+            requirements: units
+                .iter()
+                .map(|(id, title, _, _)| Requirement {
+                    id: format!("r-{id}"),
+                    text: (*title).into(),
+                    source: "issue".into(),
+                    coverage: Coverage::Unit { unit: (*id).into() },
+                })
+                .collect(),
+        },
+        units: units
+            .into_iter()
+            .map(|(id, title, deps, plan)| WorkUnit {
+                id: id.into(),
+                title: title.into(),
+                depends_on: deps.into_iter().map(str::to_owned).collect(),
+                plan,
+            })
+            .collect(),
+    }
+}
+
+/// A plan changing only `path`.
+pub fn plan_on(path: &str) -> Plan {
+    let mut plan = plan();
+    plan.change_map = vec![PlannedChange {
+        path: path.into(),
+        behavior: format!("changes {path}"),
+    }];
+    plan
+}
 
 pub fn plan() -> Plan {
     Plan {
@@ -483,6 +603,7 @@ pub fn accept() -> Critique {
         objections: Vec::new(),
         suggestions: Vec::new(),
         bug_check: None,
+        unit: None,
     }
 }
 
@@ -501,9 +622,11 @@ pub fn revise(claim: &str, evidenced: bool) -> Critique {
                     quote: "def retry(".into(),
                 },
             }),
+            units: Vec::new(),
         }],
         suggestions: Vec::new(),
         bug_check: None,
+        unit: None,
     }
 }
 
@@ -683,7 +806,7 @@ pub fn intake_issue(h: &mut Harness) {
 
 /// Plan round `p`, which both critics accept independently.
 pub fn plan_accepted(h: &mut Harness, p: u32, plan: &Plan) {
-    h.job(&format!("plan-{p}/planner"), PLAN, plan);
+    h.planner(&format!("plan-{p}/planner"), plan);
     critics(h, &format!("critique-{p}"), &accept(), &accept());
 }
 

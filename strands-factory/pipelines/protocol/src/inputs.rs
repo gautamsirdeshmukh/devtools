@@ -40,8 +40,13 @@ pub enum RoleInput {
         subject: SubjectRef,
         /// For a port: the language to port to.
         port_target: Option<String>,
+        /// For a unit of an epic: the published branches of the units it depends on, merged in
+        /// order onto the base before the unit starts. Empty otherwise.
+        #[serde(default)]
+        start_from: Vec<BranchRef>,
     },
-    /// Write or revise a plan. Output: [`Plan`](crate::roles::Plan).
+    /// Write or revise a plan. Output: [`PlanSet`](crate::roles::PlanSet), the work split into
+    /// one or more units, each a full [`Plan`](crate::roles::Plan).
     Planner {
         /// The code.
         workspace: Workspace,
@@ -70,6 +75,10 @@ pub enum RoleInput {
         /// independent critique, which this critic questions before its final verdict.
         #[serde(default)]
         peer: Option<ArtifactUri>,
+        /// The unit of the plan set to judge, or `None` to judge the breakdown as a whole. A
+        /// one-unit plan set has a single critique per critic, which judges both.
+        #[serde(default)]
+        unit: Option<String>,
     },
     /// Write the plan's tests only, committed before any implementation. Output:
     /// [`ImplementationReport`](crate::roles::ImplementationReport), beside the commit.
@@ -307,6 +316,10 @@ pub struct Revision {
     pub critiques: Vec<ArtifactUri>,
     /// The angle this revision takes, when the planning loop is stalled.
     pub angle: Option<Angle>,
+    /// When one unit of an epic is re-planned: that unit. The planner revises only it and
+    /// returns a plan set with that one unit.
+    #[serde(default)]
+    pub unit: Option<String>,
 }
 
 /// One item for the fixer.
@@ -355,6 +368,37 @@ pub struct StartRun {
     /// For a port: the language to port to. Required by [`Pipeline::Port`].
     #[serde(default)]
     pub port_target: Option<String>,
+    /// For a unit of an epic: the epic run that started it and the unit's accepted plan. The
+    /// run skips planning and implements the unit.
+    #[serde(default)]
+    pub parent: Option<ParentRef>,
+}
+
+/// A unit run's link to its epic.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ParentRef {
+    /// The epic's run.
+    pub run_id: String,
+    /// The unit.
+    pub unit: String,
+    /// The unit's pull-request title.
+    pub title: String,
+    /// The unit's accepted plan (`plan-<unit>.json`).
+    pub plan: crate::job::Artifact,
+    /// The epic's accepted plan set, which a re-plan of the unit revises.
+    pub plan_set: crate::job::Artifact,
+    /// The published branches of the units this one depends on.
+    #[serde(default)]
+    pub start_from: Vec<BranchRef>,
+}
+
+/// A branch on a repository.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BranchRef {
+    /// `owner/repo`.
+    pub repo: String,
+    /// The branch.
+    pub branch: String,
 }
 
 /// The pipelines.

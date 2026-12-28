@@ -119,11 +119,13 @@ fn parse(envelope: &JobEnvelope) -> Result<Input, String> {
                 pipeline,
                 subject,
                 port_target,
+                start_from,
             },
         ) => Ok(Input::Intake(IntakeInput {
             pipeline,
             subject,
             port_target,
+            start_from,
         })),
         ("gates" | "intake", _) => Err(format!("the input is not a {} input", envelope.job.role)),
         (role, _) => Err(format!(

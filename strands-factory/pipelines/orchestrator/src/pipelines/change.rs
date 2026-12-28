@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use aws_durable_execution_sdk::BoxError;
 use pipelines_protocol::gates::{Gate, GatesReport};
-use pipelines_protocol::inputs::{Angle, Pipeline, Revision, RoleInput, Workspace};
+use pipelines_protocol::inputs::{Angle, ParentRef, Pipeline, Revision, RoleInput, Workspace};
 use pipelines_protocol::job::{Executor, Job};
 use pipelines_protocol::packet::{Details, FindingStatus, Packet, PacketFinding, PublishAction};
 use pipelines_protocol::roles::{
@@ -24,7 +24,7 @@ use serde_json::json;
 
 use super::plan::Planned;
 use super::{Brief, merge_notes};
-use crate::artifacts::{ArtifactStore, output, read};
+use crate::artifacts::{ArtifactStore, output, read, remember_artifacts};
 use crate::items::{
     Arbiter, Item, Source, gate_checks, gate_items, kept_findings, lens_role, port_items,
 };
@@ -131,6 +131,10 @@ pub(crate) struct Work {
     pub workspace: Workspace,
     /// The accepted plan, when the run has one.
     pub plan: Option<String>,
+    /// The plan set the plan belongs to, which a re-plan revises.
+    plan_set: Option<String>,
+    /// For a unit of an epic: the unit, which a re-plan revises alone.
+    unit: Option<String>,
     /// The implementer's report, once it has run.
     implementation: Option<String>,
     /// The commit the implementer started from, which holds only the plan's tests.
@@ -162,6 +166,8 @@ impl Work {
         Self {
             workspace,
             plan,
+            plan_set: None,
+            unit: None,
             implementation: None,
             tests_commit: None,
             pending,
@@ -174,6 +180,14 @@ impl Work {
             previous: Vec::new(),
             send_backs: 0,
         }
+    }
+
+    /// This work's plan comes from the plan set `set`, as its unit `unit` when it is one of
+    /// several.
+    fn in_set(mut self, set: String, unit: Option<String>) -> Self {
+        self.plan_set = Some(set);
+        self.unit = unit;
+        self
     }
 
     fn record(&mut self, evaluation: Evaluation) {
@@ -339,17 +353,22 @@ fn gates(stage: Stage, planned: bool) -> Vec<Gate> {
 }
 
 impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> {
-    /// Implement and Port: plan, write the tests, implement, review and fix, and deliver.
+    /// Implement and Port: plan, then either implement the one unit, or start every unit of a
+    /// larger plan as its own run and follow them.
     pub(crate) async fn implement(&mut self, brief: &Brief) -> Result<RunOutcome, BoxError> {
+        if let Some(parent) = &brief.unit {
+            return self.implement_unit(brief, parent.clone()).await;
+        }
         let base = &brief.intake.workspace;
         let mut notes = brief.start.notes.clone();
-        let plan = loop {
+        let (set, units) = loop {
             let planned = self.plan(brief, base, notes.clone(), None, true).await?;
             let packet = match planned {
                 Planned::Accepted {
-                    plan,
+                    set,
+                    units,
                     blocked: false,
-                } => break plan,
+                } => break (set, units),
                 planned => self.planning_packet(brief, planned).await?,
             };
             match self.present(&packet).await? {
@@ -359,10 +378,42 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                 }
             }
         };
-        let mut work = Work::new(base.clone(), Some(plan.clone()), Vec::new());
+        if units.len() > 1 {
+            return self.epic(brief, set, units).await;
+        }
+        let plan = units
+            .into_iter()
+            .next()
+            .ok_or("an accepted plan set with no units")?
+            .plan;
+        let work = Work::new(base.clone(), Some(plan.uri), Vec::new()).in_set(set.uri, None);
+        self.build(brief, work).await
+    }
+
+    /// One unit of an epic: its plan is already accepted, so the run starts at the tests.
+    async fn implement_unit(
+        &mut self,
+        brief: &Brief,
+        parent: ParentRef,
+    ) -> Result<RunOutcome, BoxError> {
+        remember_artifacts(
+            &mut self.reported,
+            &[parent.plan.clone(), parent.plan_set.clone()],
+        );
+        let work = Work::new(
+            brief.intake.workspace.clone(),
+            Some(parent.plan.uri.clone()),
+            Vec::new(),
+        )
+        .in_set(parent.plan_set.uri.clone(), Some(parent.unit.clone()));
+        self.build(brief, work).await
+    }
+
+    /// Writes the plan's tests, then converges and delivers.
+    async fn build(&mut self, brief: &Brief, mut work: Work) -> Result<RunOutcome, BoxError> {
         let input = RoleInput::TestWriter {
             workspace: work.workspace.clone(),
-            plan,
+            plan: work.plan.clone().unwrap_or_default(),
         };
         self.commit(&mut work, "build", "test-writer", &input)
             .await?;
@@ -493,18 +544,20 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         }
     }
 
-    /// Re-plans around the stuck point. Returns whether the critics accepted a new plan.
+    /// Re-plans around the stuck point. Returns whether the critics accepted a new plan. A unit
+    /// of an epic re-plans alone: the planner revises only that unit.
     async fn replan(
         &mut self,
         brief: &Brief,
         work: &mut Work,
         angle: &Angle,
     ) -> Result<bool, BoxError> {
-        let (notes, revision) = if let Some(plan) = &work.plan {
+        let (notes, revision) = if let Some(plan) = work.plan_set.as_ref().or(work.plan.as_ref()) {
             let revision = Revision {
                 plan: plan.clone(),
                 critiques: Vec::new(),
                 angle: Some(angle.clone()),
+                unit: work.unit.clone(),
             };
             (brief.start.notes.clone(), Some(revision))
         } else {
@@ -520,10 +573,23 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         let workspace = work.workspace.clone();
         match self.plan(brief, &workspace, notes, revision, false).await? {
             Planned::Accepted {
-                plan,
+                set,
+                units,
                 blocked: false,
             } => {
-                work.plan = Some(plan);
+                let chosen = match &work.unit {
+                    Some(id) => units.into_iter().find(|unit| &unit.id == id),
+                    None if units.len() == 1 => units.into_iter().next(),
+                    // A re-plan that splits a one-unit change can't be followed inside this run.
+                    None => None,
+                };
+                let Some(unit) = chosen else {
+                    return Ok(false);
+                };
+                work.plan = Some(unit.plan.uri);
+                if work.plan_set.is_some() && work.unit.is_none() {
+                    work.plan_set = Some(set.uri);
+                }
                 Ok(true)
             }
             _ => Ok(false),
@@ -823,6 +889,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         let header = brief.header.clone();
         let intake = brief.intake.clone();
         let port_target = brief.start.port_target.clone();
+        let unit = brief.unit.clone();
         let own_pr = brief.start.pipeline == Pipeline::ReviewOwn;
         let work = work.clone();
         self.packet(move |store| async move {
@@ -860,6 +927,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             let (changes, mut on_approve) = if own_pr {
                 own_actions(&header.subject, &intake, &work)
             } else {
+                let unit = unit.as_ref();
                 let changes = plan.as_ref().map(packet::plan_changes).unwrap_or_default();
                 let actions = plan
                     .as_ref()
@@ -870,6 +938,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                             &intake,
                             &work,
                             port_target.as_deref(),
+                            unit,
                         )
                     })
                     .unwrap_or_default();
@@ -917,10 +986,12 @@ fn pr_actions(
     intake: &Intake,
     work: &Work,
     port_target: Option<&str>,
+    unit: Option<&ParentRef>,
 ) -> Vec<PublishAction> {
+    let title = unit.map_or_else(|| intake.title.clone(), |unit| unit.title.clone());
     let title = match port_target {
-        Some(target) => format!("{} ({target} port)", intake.title),
-        None => intake.title.clone(),
+        Some(target) => format!("{title} ({target} port)"),
+        None => title,
     };
     let owner = intake.push.repo.split('/').next().unwrap_or_default();
     vec![
@@ -930,7 +1001,12 @@ fn pr_actions(
             head: format!("{owner}:{}", intake.push.branch),
             base: intake.base_branch.clone(),
             title,
-            body: packet::pr_body(plan, subject.number, port_target),
+            body: packet::pr_body(
+                plan,
+                subject.number,
+                port_target,
+                unit.map(|unit| unit.unit.as_str()),
+            ),
         },
     ]
 }
