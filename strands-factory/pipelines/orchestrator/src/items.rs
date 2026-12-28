@@ -202,22 +202,20 @@ pub(crate) fn gate_items(report: &GatesReport, detail: &str) -> Vec<Item> {
 }
 
 /// One line per gate, for the packet.
+/// A gate's notes (such as a CI job that fails on the base too) follow its line, one line each.
 pub(crate) fn gate_checks(report: &GatesReport) -> Vec<String> {
-    report
-        .results
-        .iter()
-        .map(|result| {
-            line(
-                &format!(
-                    "{}: {} ({})",
-                    kebab(&result.gate),
-                    kebab(&result.status),
-                    result.summary
-                ),
-                LINE,
-            )
-        })
-        .collect()
+    let mut checks = Vec::new();
+    for result in &report.results {
+        let gate = kebab(&result.gate);
+        checks.push(line(
+            &format!("{gate}: {} ({})", kebab(&result.status), result.summary),
+            LINE,
+        ));
+        for note in &result.notes {
+            checks.push(line(&format!("{gate}: {note}"), LINE));
+        }
+    }
+    checks
 }
 
 /// The findings the verifier kept, split into red and yellow, which must be resolved, and white,
@@ -378,6 +376,33 @@ mod tests {
     }
 
     #[test]
+    fn a_ci_job_failing_on_the_base_too_is_a_check_line_not_an_item() {
+        let report = GatesReport {
+            head: String::new(),
+            base: String::new(),
+            results: vec![GateResult {
+                gate: Gate::RepoCi,
+                status: GateStatus::Passed,
+                summary: "4 jobs passed (strands-py)".into(),
+                failures: Vec::new(),
+                commands: Vec::new(),
+                log_uri: None,
+                notes: vec![
+                    "strands-py / docs fails on the base too (not caused by this change)".into(),
+                ],
+            }],
+        };
+        assert!(gate_items(&report, "gates").is_empty());
+        assert_eq!(
+            gate_checks(&report),
+            [
+                "repo-ci: passed (4 jobs passed (strands-py))",
+                "repo-ci: strands-py / docs fails on the base too (not caused by this change)"
+            ]
+        );
+    }
+
+    #[test]
     fn a_failing_gate_without_itemized_failures_is_one_item() {
         let report = GatesReport {
             head: String::new(),
@@ -390,6 +415,7 @@ mod tests {
                     failures: Vec::new(),
                     commands: Vec::new(),
                     log_uri: Some("log".into()),
+                    notes: Vec::new(),
                 },
                 GateResult {
                     gate: Gate::Security,
@@ -398,6 +424,7 @@ mod tests {
                     failures: Vec::new(),
                     commands: Vec::new(),
                     log_uri: None,
+                    notes: Vec::new(),
                 },
             ],
         };

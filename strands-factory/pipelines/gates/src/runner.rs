@@ -116,6 +116,7 @@ fn store_report(
             failures: verdict.failures,
             commands: verdict.commands,
             log_uri,
+            notes: verdict.notes,
         });
     }
     let report = GatesReport {

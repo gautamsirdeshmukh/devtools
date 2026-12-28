@@ -142,6 +142,14 @@
             "null"
           ]
         },
+        "notes": {
+          "default": [],
+          "description": "What the owner should see that doesn't fail the gate, one line each, such as a CI job\nthat fails on the base too.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "status": {
           "$ref": "#/$defs/GateStatus",
           "description": "Its status."

@@ -86,6 +86,10 @@ pub struct GateResult {
     pub commands: Vec<String>,
     /// Where the full output is stored.
     pub log_uri: Option<String>,
+    /// What the owner should see that doesn't fail the gate, one line each, such as a CI job
+    /// that fails on the base too.
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 /// A gate's status.

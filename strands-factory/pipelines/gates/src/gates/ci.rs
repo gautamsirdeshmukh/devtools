@@ -160,14 +160,10 @@ pub(super) fn repo_ci(ctx: &Context<'_>) -> Verdict {
         "repo-ci",
         format!("{ran} jobs passed ({})", packages.join(", ")),
     );
-    if !pre_existing.is_empty() {
-        verdict.summary = format!(
-            "{}; {} failing on the base too, not caused by the change: {}",
-            verdict.summary,
-            pre_existing.len(),
-            pre_existing.join(", ")
-        );
-    }
+    verdict.notes = pre_existing
+        .iter()
+        .map(|job| format!("{job} fails on the base too (not caused by this change)"))
+        .collect();
     verdict
 }
 

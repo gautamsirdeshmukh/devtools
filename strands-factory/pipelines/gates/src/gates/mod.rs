@@ -59,6 +59,8 @@ pub struct Verdict {
     pub commands: Vec<String>,
     /// The logs of those commands.
     pub logs: Vec<PathBuf>,
+    /// Lines for the owner that don't fail the gate.
+    pub notes: Vec<String>,
 }
 
 impl Verdict {
@@ -71,6 +73,7 @@ impl Verdict {
             failures: Vec::new(),
             commands: Vec::new(),
             logs: Vec::new(),
+            notes: Vec::new(),
         }
     }
 
@@ -163,6 +166,7 @@ impl Tally {
             failures: self.failures,
             commands: self.commands,
             logs: self.logs,
+            notes: Vec::new(),
         }
     }
 }
@@ -256,13 +260,13 @@ impl<'w> Context<'w> {
     ///
     /// Returns the verdict a plan-reading gate gives without one: not applicable when the run has
     /// no plan, blocked when the plan is unreadable.
-    pub fn plan(&self) -> Result<&Plan, Verdict> {
+    pub fn plan(&self) -> Result<&Plan, Box<Verdict>> {
         match &self.plan {
             PlanState::Present(plan) => Ok(plan),
-            PlanState::Absent => Err(Verdict::not_applicable("this run has no plan")),
-            PlanState::Unreadable(reason) => Err(Verdict::blocked(format!(
+            PlanState::Absent => Err(Box::new(Verdict::not_applicable("this run has no plan"))),
+            PlanState::Unreadable(reason) => Err(Box::new(Verdict::blocked(format!(
                 "the plan is unreadable: {reason}"
-            ))),
+            )))),
         }
     }
 

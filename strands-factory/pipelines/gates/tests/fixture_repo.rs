@@ -296,12 +296,9 @@ fn assert_repo_ci(repo_ci: &GateResult) {
             .message
             .contains("1 failing test: pkg/tests/test_calc.py::test_new_broken")
     );
-    assert!(
-        repo_ci
-            .summary
-            .contains("1 failing on the base too, not caused by the change: pkg / Broken upstream"),
-        "{}",
-        repo_ci.summary
+    assert_eq!(
+        repo_ci.notes,
+        ["pkg / Broken upstream fails on the base too (not caused by this change)"]
     );
     assert!(
         repo_ci

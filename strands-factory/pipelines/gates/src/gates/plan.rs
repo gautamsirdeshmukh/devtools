@@ -41,7 +41,7 @@ pub fn off_map(plan: &Plan, changed: &[String]) -> Vec<String> {
 pub(super) fn change_map(ctx: &Context<'_>) -> Verdict {
     let plan = match ctx.plan() {
         Ok(plan) => plan,
-        Err(verdict) => return verdict,
+        Err(verdict) => return *verdict,
     };
     let mut tally = Tally::default();
     let outside = off_map(plan, &ctx.ws.changed);
@@ -146,7 +146,7 @@ pub fn unplanned(
 pub(super) fn dependencies(ctx: &Context<'_>) -> Verdict {
     let plan = match ctx.plan() {
         Ok(plan) => plan,
-        Err(verdict) => return verdict,
+        Err(verdict) => return *verdict,
     };
     let ws = ctx.ws;
     let files: Vec<_> = ws
@@ -489,7 +489,7 @@ fn crate_of(root: &Path, file: &str) -> Option<Crate> {
 pub(super) fn tests_pass(ctx: &Context<'_>) -> Verdict {
     let plan = match ctx.plan() {
         Ok(plan) => plan,
-        Err(verdict) => return verdict,
+        Err(verdict) => return *verdict,
     };
     if plan.tests.is_empty() {
         return Verdict::not_applicable("the plan lists no tests");
@@ -520,7 +520,7 @@ pub(super) fn tests_pass(ctx: &Context<'_>) -> Verdict {
 pub(super) fn tests_fail_first(ctx: &Context<'_>) -> Verdict {
     let plan = match ctx.plan() {
         Ok(plan) => plan,
-        Err(verdict) => return verdict,
+        Err(verdict) => return *verdict,
     };
     if plan.tests.is_empty() {
         return Verdict::not_applicable("the plan lists no tests");
@@ -596,7 +596,7 @@ pub(super) fn tests_fail_first(ctx: &Context<'_>) -> Verdict {
 pub(super) fn property_tests(ctx: &Context<'_>) -> Verdict {
     let plan = match ctx.plan() {
         Ok(plan) => plan,
-        Err(verdict) => return verdict,
+        Err(verdict) => return *verdict,
     };
     if !plan.needs_property_tests {
         return Verdict::not_applicable("the plan doesn't call for property-based tests");
@@ -750,7 +750,7 @@ fn contains_word(text: &str, word: &str) -> bool {
 pub(super) fn proofs(ctx: &Context<'_>) -> Verdict {
     let plan = match ctx.plan() {
         Ok(plan) => plan,
-        Err(verdict) => return verdict,
+        Err(verdict) => return *verdict,
     };
     if plan.critical_rust.is_empty() {
         return Verdict::not_applicable("the plan declares no critical Rust");

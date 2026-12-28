@@ -534,6 +534,7 @@ pub fn gate_failure(gate: Gate, id: &str) -> GateResult {
         }],
         commands: Vec::new(),
         log_uri: None,
+        notes: Vec::new(),
     }
 }
 
@@ -550,6 +551,7 @@ pub fn final_pass() -> GatesReport {
         failures: Vec::new(),
         commands: Vec::new(),
         log_uri: None,
+        notes: Vec::new(),
     };
     GatesReport {
         head: "head".into(),
@@ -567,6 +569,7 @@ pub fn gates(failures: Vec<GateResult>) -> GatesReport {
         failures: Vec::new(),
         commands: Vec::new(),
         log_uri: None,
+        notes: Vec::new(),
     }];
     results.extend(failures);
     GatesReport {
