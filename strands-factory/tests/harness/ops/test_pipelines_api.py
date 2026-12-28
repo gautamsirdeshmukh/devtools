@@ -29,7 +29,7 @@ from strandly.ops.pipelines.tokens import TTL_SECONDS, InvalidToken, Tokens
 NOW = 1_800_000_000
 OWNER_SLACK = "U0OWNER1"
 RUN = "r-" + "a" * 32
-AGENT = Caller("agent", "iam:HeadRuntimeRole", "slack:jarvis")
+AGENT = Caller("agent", "iam:HeadRuntimeRole", "slack:head")
 RELAY = Caller("relay", "iam:HeadRelayRole", "")
 OWNER = Caller("owner", "iam:OwnerDesktop", "desktop")
 
@@ -220,7 +220,7 @@ def test_a_start_invokes_the_orchestrator_once_per_dedup_key(h: Harness) -> None
     status, body = h.call("POST", "runs", AGENT, START)
     assert status == 202 and body["created"] is True
     run_id = body["run_id"]
-    assert run_id == model.run_id_for("slack:jarvis:turn-1")
+    assert run_id == model.run_id_for("slack:head:turn-1")
     (invoke,) = h.lambda_.invokes
     assert invoke["InvocationType"] == "Event"
     assert invoke["DurableExecutionName"] == run_id
@@ -229,8 +229,8 @@ def test_a_start_invokes_the_orchestrator_once_per_dedup_key(h: Harness) -> None
         "pipeline": "port",
         "subject": {"repo": "acme/widgets", "number": 456, "pull_request": True},
         "notes": "to Rust",
-        "trigger": "slack:jarvis",
-        "dedup_key": "slack:jarvis:turn-1",
+        "trigger": "slack:head",
+        "dedup_key": "slack:head:turn-1",
         "port_target": "rust",
     }
     again = h.call("POST", "runs", AGENT, {**START, "notes": "different notes"})

@@ -60,7 +60,7 @@ Bodies and responses are JSON. Errors are `{"error": "<message>"}` with 400, 403
 ```
 
 - `pipeline` is `implement` (an issue), `port`, `review-own` or `review-others` (pull requests).
-- `request_id` is 1-128 of `[A-Za-z0-9._:-]`. The trigger comes from the caller (`desktop` for the owner, `slack:jarvis` for the agent), and the dedup key is `<trigger>:<request_id>`. The run id, and the durable execution name, derive from the dedup key, so repeating a request never starts a second run: the repeat returns the first run.
+- `request_id` is 1-128 of `[A-Za-z0-9._:-]`. The trigger comes from the caller (`desktop` for the owner, `slack:head` for the agent), and the dedup key is `<trigger>:<request_id>`. The run id, and the durable execution name, derive from the dedup key, so repeating a request never starts a second run: the repeat returns the first run.
 - The repository must be one of `pipelines_repos`.
 
 `202 {"run_id": "r-…", "created": true}`, or `200 {"run_id": "r-…", "created": false}` for a repeat.

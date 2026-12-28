@@ -387,7 +387,7 @@ def principal_roles(env: dict[str, str]) -> dict[tuple[str, str, str, str], str]
 
 
 #: What starts a run, by the role that started it. The relay never starts runs.
-_TRIGGERS = {"agent": "slack:jarvis", "owner": "desktop"}
+_TRIGGERS = {"agent": "slack:head", "owner": "desktop"}
 
 
 def iam_caller(event: dict[str, Any], roles: dict[tuple[str, str, str, str], str]) -> Caller:

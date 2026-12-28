@@ -1,4 +1,4 @@
-//! The run record: what each run did, readable by Jarvis, the portal and Desktop.
+//! The run record: what each run did, readable by the Slack head, the portal and Desktop.
 //!
 //! Every write happens inside a durable step, so a replay never writes an event twice and a
 //! retried write keeps its sequence number.

@@ -348,7 +348,7 @@ pub struct StartRun {
     pub subject: SubjectRef,
     /// The owner's notes.
     pub notes: Option<String>,
-    /// What started the run: `github:review_requested`, `slack:jarvis`, `desktop`, …
+    /// What started the run: `github:review_requested`, `slack:head`, `desktop`, …
     pub trigger: String,
     /// Identifies the trigger event.
     pub dedup_key: String,

@@ -86,7 +86,7 @@
       "description": "The issue or PR."
     },
     "trigger": {
-      "description": "What started the run: `github:review_requested`, `slack:jarvis`, `desktop`, …",
+      "description": "What started the run: `github:review_requested`, `slack:head`, `desktop`, …",
       "type": "string"
     }
   },
