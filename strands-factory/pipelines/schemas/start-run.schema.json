@@ -1,5 +1,94 @@
 {
   "$defs": {
+    "Artifact": {
+      "description": "A stored output of a job.",
+      "properties": {
+        "bytes": {
+          "description": "Its size in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "What the artifact is, such as `plan.md` or `gates.json`.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Its SHA-256, hex-encoded.",
+          "type": "string"
+        },
+        "uri": {
+          "description": "Where it is stored.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "uri",
+        "sha256",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "BranchRef": {
+      "description": "A branch on a repository.",
+      "properties": {
+        "branch": {
+          "description": "The branch.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "`owner/repo`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "ParentRef": {
+      "description": "A unit run's link to its epic.",
+      "properties": {
+        "plan": {
+          "$ref": "#/$defs/Artifact",
+          "description": "The unit's accepted plan (`plan-<unit>.json`)."
+        },
+        "plan_set": {
+          "$ref": "#/$defs/Artifact",
+          "description": "The epic's accepted plan set, which a re-plan of the unit revises."
+        },
+        "run_id": {
+          "description": "The epic's run.",
+          "type": "string"
+        },
+        "start_from": {
+          "default": [],
+          "description": "The published branches of the units this one depends on.",
+          "items": {
+            "$ref": "#/$defs/BranchRef"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "The unit's pull-request title.",
+          "type": "string"
+        },
+        "unit": {
+          "description": "The unit.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "unit",
+        "title",
+        "plan",
+        "plan_set"
+      ],
+      "type": "object"
+    },
     "Pipeline": {
       "description": "The pipelines.",
       "oneOf": [
@@ -64,6 +153,18 @@
         "string",
         "null"
       ]
+    },
+    "parent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ParentRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "For a unit of an epic: the epic run that started it and the unit's accepted plan. The\nrun skips planning and implements the unit."
     },
     "pipeline": {
       "$ref": "#/$defs/Pipeline",

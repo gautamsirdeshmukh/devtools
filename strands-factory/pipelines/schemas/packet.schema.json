@@ -555,6 +555,14 @@
       "$ref": "#/$defs/Subject",
       "description": "The pull request or issue the run is about."
     },
+    "thread": {
+      "default": null,
+      "description": "For a unit of an epic: the epic's run, whose digest thread the packet is posted in.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "verdict": {
       "$ref": "#/$defs/Verdict",
       "description": "The verdict."

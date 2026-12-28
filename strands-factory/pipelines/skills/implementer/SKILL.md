@@ -21,7 +21,7 @@ your own work.
 
 - **Input:** the `implementer` variant of `RoleInput` (`role-input.schema.json`): `workspace`
   (whose `head` is the tests commit), `plan` (a local path to JSON valid against
-  `plan.schema.json`), and `port` when this is a port.
+  `unit-plan.schema.json`), and `port` when this is a port.
 - **Output:** one commit on the checked-out branch, and JSON valid against
   `implementation.schema.json` at the output path the job gives. Free text is ignored. The worker
   records the commit and pushes it, so don't push.

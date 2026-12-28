@@ -169,8 +169,16 @@
           "description": "The evidence. A blocking objection without evidence is treated as a suggestion."
         },
         "section": {
-          "description": "The plan section it concerns: `contract`, `tests`, `change_map`, `reuse`, `risks` or `bug`.",
+          "description": "The plan section it concerns: `contract`, `tests`, `change_map`, `reuse`, `risks`, `bug`,\nor `breakdown` for the split itself (coverage, overlap, dependencies, grouping).",
           "type": "string"
+        },
+        "units": {
+          "default": [],
+          "description": "The units it concerns, when it is about specific units of a breakdown.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -301,6 +309,14 @@
         "type": "string"
       },
       "type": "array"
+    },
+    "unit": {
+      "default": null,
+      "description": "The unit this critique judges, as its input named it; `None` for a critique of the\nbreakdown as a whole.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "verdict": {
       "$ref": "#/$defs/CritiqueVerdict",

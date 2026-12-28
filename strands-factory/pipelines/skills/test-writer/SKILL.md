@@ -17,7 +17,7 @@ before the change is flagged, so it proves nothing.
 ## Contract
 
 - **Input:** the `test-writer` variant of `RoleInput` (`role-input.schema.json`): `workspace` and
-  `plan`. `plan` is a local file path to JSON valid against `plan.schema.json`.
+  `plan`. `plan` is a local file path to JSON valid against `unit-plan.schema.json`: your unit's plan.
 - **Output:** one commit on the checked-out branch, containing test files only, and JSON valid
   against `implementation.schema.json` at the output path the job gives. Free text is ignored. The
   worker records the commit and pushes it, so don't push.

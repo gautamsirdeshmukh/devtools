@@ -1,0 +1,239 @@
+{
+  "$defs": {
+    "DigestUnit": {
+      "description": "One unit of an epic, as the digest shows it.",
+      "properties": {
+        "depends_on": {
+          "description": "The units it waits for.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "The unit.",
+          "type": "string"
+        },
+        "run_id": {
+          "description": "Its run, once started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/UnitStatus",
+          "description": "Where it stands."
+        },
+        "title": {
+          "description": "Its pull-request title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "depends_on",
+        "status"
+      ],
+      "type": "object"
+    },
+    "Subject": {
+      "description": "The item a run is about.",
+      "properties": {
+        "number": {
+          "description": "The issue or PR number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "description": "`owner/repo`.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Its title.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its URL.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "title",
+        "url"
+      ],
+      "type": "object"
+    },
+    "UnitStatus": {
+      "description": "Where a unit of an epic stands.",
+      "oneOf": [
+        {
+          "description": "Waiting for the units it depends on.",
+          "properties": {
+            "state": {
+              "const": "waiting",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its run is in progress: planning its tests, implementing, reviewing, or waiting for the\nowner's decision on its packet.",
+          "properties": {
+            "state": {
+              "const": "running",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The owner approved it and it was published.",
+          "properties": {
+            "branch": {
+              "description": "The branch.",
+              "type": "string"
+            },
+            "repo": {
+              "description": "The branch its pull request was opened from, which dependent units start from.",
+              "type": "string"
+            },
+            "state": {
+              "const": "published",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "repo",
+            "branch"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The owner discarded it.",
+          "properties": {
+            "state": {
+              "const": "discarded",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The owner didn't decide in time.",
+          "properties": {
+            "state": {
+              "const": "expired",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its run failed.",
+          "properties": {
+            "reason": {
+              "description": "Why, as one line.",
+              "type": "string"
+            },
+            "state": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It can't start: a unit it depends on was not published, or the epic ran out of time.",
+          "properties": {
+            "reason": {
+              "description": "Why, as one line.",
+              "type": "string"
+            },
+            "state": {
+              "const": "blocked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The overview of an epic: its breakdown and where each unit stands. Delivery keeps one message\nper epic up to date with it, and posts each unit's packets in that message's thread.",
+  "properties": {
+    "headline": {
+      "description": "One line, such as \"6 units: 2 published, 3 running, 1 waiting\".",
+      "type": "string"
+    },
+    "out_of_scope": {
+      "description": "Requirements no unit covers, with the reason, one line each.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "run_id": {
+      "description": "The epic's run.",
+      "type": "string"
+    },
+    "subject": {
+      "$ref": "#/$defs/Subject",
+      "description": "The issue the epic is about."
+    },
+    "summary": {
+      "description": "Why the work is split this way.",
+      "type": "string"
+    },
+    "units": {
+      "description": "The units, in plan order.",
+      "items": {
+        "$ref": "#/$defs/DigestUnit"
+      },
+      "type": "array"
+    },
+    "version": {
+      "description": "Bumped on every update, so delivery can tell a stale update from a new one.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "run_id",
+    "subject",
+    "headline",
+    "summary",
+    "units",
+    "out_of_scope",
+    "version"
+  ],
+  "title": "Digest",
+  "type": "object"
+}

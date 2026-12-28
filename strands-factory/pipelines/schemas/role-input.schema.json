@@ -64,6 +64,24 @@
         }
       ]
     },
+    "BranchRef": {
+      "description": "A branch on a repository.",
+      "properties": {
+        "branch": {
+          "description": "The branch.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "`owner/repo`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "branch"
+      ],
+      "type": "object"
+    },
     "CriticFocus": {
       "description": "Which plan critique a critic gives.",
       "oneOf": [
@@ -304,6 +322,14 @@
         "plan": {
           "description": "The previous plan.",
           "type": "string"
+        },
+        "unit": {
+          "default": null,
+          "description": "When one unit of an epic is re-planned: that unit. The planner revises only it and\nreturns a plan set with that one unit.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -392,6 +418,14 @@
           "const": "intake",
           "type": "string"
         },
+        "start_from": {
+          "default": [],
+          "description": "For a unit of an epic: the published branches of the units it depends on, merged in\norder onto the base before the unit starts. Empty otherwise.",
+          "items": {
+            "$ref": "#/$defs/BranchRef"
+          },
+          "type": "array"
+        },
         "subject": {
           "$ref": "#/$defs/SubjectRef",
           "description": "The issue or PR."
@@ -405,7 +439,7 @@
       "type": "object"
     },
     {
-      "description": "Write or revise a plan. Output: [`Plan`](crate::roles::Plan).",
+      "description": "Write or revise a plan. Output: [`PlanSet`](crate::roles::PlanSet), the work split into\none or more units, each a full [`Plan`](crate::roles::Plan).",
       "properties": {
         "notes": {
           "description": "The owner's notes.",
@@ -482,6 +516,14 @@
         "subject": {
           "$ref": "#/$defs/SubjectRef",
           "description": "The issue."
+        },
+        "unit": {
+          "default": null,
+          "description": "The unit of the plan set to judge, or `None` to judge the breakdown as a whole. A\none-unit plan set has a single critique per critic, which judges both.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "workspace": {
           "$ref": "#/$defs/Workspace",

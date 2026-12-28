@@ -1,9 +1,10 @@
 ---
 name: plan-critic
 description: >
-  Pipelines plan critic. Judges a plan as written, independently of the planner, through one
+  Pipelines plan critic. Judges a plan set as written, independently of the planner, through one
   focus: correctness (does it solve the right problem the right way) or buildability (can it be
-  built and gated exactly as written). Writes critique.schema.json.
+  built and gated exactly as written). It judges either the breakdown into units or one unit's
+  plan. Writes critique.schema.json.
 input: plan-critic
 output: critique.schema.json
 focus: correctness, buildability
@@ -21,7 +22,14 @@ concrete, evidenced problem that the plan doesn't already handle. Precision over
 ## Contract
 
 - **Input:** the `plan-critic` variant of `RoleInput` (`role-input.schema.json`): `workspace`,
-  `subject`, `plan`, `focus`, `check_bug`, and `peer`. Artifact URIs in it are local file paths.
+  `subject`, `plan` (the plan set, `plan.schema.json`), `focus`, `check_bug`, `peer`, and `unit`.
+  Artifact URIs in it are local file paths.
+- **Your scope is `unit`.**
+  - `unit` names a unit: judge that unit's plan only, with the rest of the set as context. Set
+    `unit` in your critique to the same id.
+  - `unit` is `null` and the set has several units: judge the breakdown only (the section
+    below). The units' plans are judged by their own critiques.
+  - `unit` is `null` and the set has one unit: judge that unit's plan and its breakdown.
 - **`peer` set means the dialogue round.** You already gave an independent critique of this
   plan; `peer` is the other critic's. Question it, and the planner, with `ask`, then write your
   final critique. Concede an objection the evidence defeats, and keep one it doesn't.
@@ -52,10 +60,34 @@ concrete, evidenced problem that the plan doesn't already handle. Precision over
   treated as a suggestion, so either find the evidence or write it as a suggestion.
 - `section` is the plan field it concerns: `contract`, `tests`, `change_map`, `reuse`,
   `public_api_changes`, `new_dependencies`, `needs_property_tests`, `critical_rust`, `risks`,
-  `open_questions` or `bug`.
+  `open_questions` or `bug`, or `breakdown` for the split itself. A breakdown objection lists the
+  `units` it concerns.
 - `claim` says what is wrong and what the plan should say instead.
 - Taste, alternatives that aren't clearly better, and wording go in `suggestions`.
 - Don't repeat an objection the revision already answered. Re-check it, and drop it if it holds.
+
+## The breakdown
+
+Code already checked the structure: ids, known and acyclic dependencies, every requirement naming
+a real unit, and no file changed by two units that don't depend on each other. Judge what code
+can't, through your focus:
+
+- **Coverage (correctness).** Fetch the issue and thread yourself and list its requirements:
+  every checkbox, every ask, the owner's notes. Each must be a `breakdown.requirements` entry
+  covered by a unit that actually delivers it, or out of scope with a reason that holds. A missing
+  requirement, a unit that claims a requirement its plan doesn't deliver, or an out-of-scope
+  reason the code or thread contradicts is blocking, with the quoted requirement as `contract`
+  evidence.
+- **Grouping (correctness).** Items that share code or can't be tested apart belong in one unit;
+  independent items belong apart. A split that makes one PR undo or redo another's work, or that
+  bundles unrelated areas into one unreviewable PR, is blocking, with the shared or unrelated
+  files as evidence.
+- **Dependencies (buildability).** Every `depends_on` must be a real code dependency: the
+  dependent unit's change map builds on code the other unit adds. A missing dependency (a unit
+  needing another's code without waiting for it) is blocking; so is an unneeded one, which delays
+  the unit behind another's approval for nothing.
+- **Size (buildability).** Each unit is one reviewable PR. A unit too large to review, or mixing
+  areas, is blocking.
 
 ## Checking a bug (`check_bug: true`)
 

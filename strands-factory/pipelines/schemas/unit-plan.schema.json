@@ -1,0 +1,488 @@
+{
+  "$defs": {
+    "ApiChange": {
+      "description": "A public API change.",
+      "properties": {
+        "breaking": {
+          "description": "Whether existing callers break.",
+          "type": "boolean"
+        },
+        "change": {
+          "description": "Added, changed or removed.",
+          "type": "string"
+        },
+        "symbol": {
+          "description": "The symbol, such as `strands.Agent.__init__(retry_strategy=)`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "symbol",
+        "change",
+        "breaking"
+      ],
+      "type": "object"
+    },
+    "BugAssessment": {
+      "description": "The planner's assessment of a reported bug.",
+      "properties": {
+        "issue_comment": {
+          "default": null,
+          "description": "When the bug isn't legitimate: the comment to post on the issue, explaining what was\ntried and why it doesn't hold.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "legitimate": {
+          "description": "Whether the bug is worth fixing: reproduced and reachable with realistic input.",
+          "type": "boolean"
+        },
+        "reach": {
+          "$ref": "#/$defs/Reach",
+          "description": "How a real caller reaches the bug."
+        },
+        "reasoning": {
+          "description": "The reasoning behind `legitimate`.",
+          "type": "string"
+        },
+        "repro": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Probe"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The reproduction on the current code. `None` when it could not be reproduced."
+        }
+      },
+      "required": [
+        "reach",
+        "legitimate",
+        "reasoning"
+      ],
+      "type": "object"
+    },
+    "CodeRef": {
+      "description": "A place in the code.",
+      "properties": {
+        "line": {
+          "description": "1-based line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Repository-relative path.",
+          "type": "string"
+        },
+        "quote": {
+          "description": "The quoted code or text at that place.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "quote"
+      ],
+      "type": "object"
+    },
+    "Contract": {
+      "description": "What the change must do, built from verified claims.",
+      "properties": {
+        "acceptance_criteria": {
+          "description": "Each criterion the change must meet.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "out_of_scope": {
+          "description": "What the change must not do.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rejected_claims": {
+          "description": "Claims from the issue that did not hold against the code or a probe.",
+          "items": {
+            "$ref": "#/$defs/RejectedClaim"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "description": "One-paragraph statement of the change.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "summary",
+        "acceptance_criteria",
+        "out_of_scope",
+        "rejected_claims"
+      ],
+      "type": "object"
+    },
+    "OpenQuestion": {
+      "description": "A question the planner could not settle.",
+      "properties": {
+        "blocks_design": {
+          "description": "Whether the answer changes the design. A design-changing question blocks implementation.",
+          "type": "boolean"
+        },
+        "question": {
+          "description": "The question.",
+          "type": "string"
+        },
+        "recommendation": {
+          "description": "The planner's recommended answer.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "blocks_design",
+        "recommendation"
+      ],
+      "type": "object"
+    },
+    "PlannedChange": {
+      "description": "One file the change will touch.",
+      "properties": {
+        "behavior": {
+          "description": "The behavior change in this file.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Repository-relative path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "behavior"
+      ],
+      "type": "object"
+    },
+    "PlannedTest": {
+      "description": "One planned test.",
+      "properties": {
+        "criterion": {
+          "description": "The acceptance criterion it proves (index into `acceptance_criteria`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expected": {
+          "description": "The expected output or behavior.",
+          "type": "string"
+        },
+        "input": {
+          "description": "The explicit input.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TestKind",
+          "description": "The kind of case."
+        },
+        "name": {
+          "description": "The test's canonical id, `<repository-relative file>::<name within the file>`, which the\ngates select and match results by. pytest: `pkg/tests/test_a.py::TestA::test_b[p]`.\nVitest: `pkg/src/__tests__/a.test.ts::Agent > streams`. Rust:\n`crates/x/src/models/tests.rs::maps`.",
+          "type": "string"
+        },
+        "source_test": {
+          "default": null,
+          "description": "For a port: the source test this test reproduces.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "criterion",
+        "name",
+        "kind",
+        "input",
+        "expected"
+      ],
+      "type": "object"
+    },
+    "PortMapping": {
+      "description": "Where one source file of a port lands.",
+      "properties": {
+        "notes": {
+          "description": "The construct mappings and language gaps that apply to it.",
+          "type": "string"
+        },
+        "source": {
+          "description": "The source path.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The target path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "target",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "Probe": {
+      "description": "A command that was run, and what it did.",
+      "properties": {
+        "command": {
+          "description": "The exact command.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "The commit it ran against.",
+          "type": "string"
+        },
+        "exit_code": {
+          "description": "The process exit code.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "expected": {
+          "description": "What should happen.",
+          "type": "string"
+        },
+        "observed": {
+          "description": "What did happen.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "commit",
+        "expected",
+        "observed",
+        "exit_code"
+      ],
+      "type": "object"
+    },
+    "Reach": {
+      "description": "How a real caller reaches a behavior through the public surface.",
+      "oneOf": [
+        {
+          "description": "A public caller with realistic input reaches it.",
+          "properties": {
+            "caller": {
+              "description": "The public entry point, such as `Agent(...)` or an exported function.",
+              "type": "string"
+            },
+            "input": {
+              "description": "The input a real caller would produce.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "reachable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "caller",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Only an internal call, impossible input, or input the upstream API rejects reaches it.",
+          "properties": {
+            "kind": {
+              "const": "unreachable",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why no user gets there.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not established.",
+          "properties": {
+            "kind": {
+              "const": "unclear",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "RejectedClaim": {
+      "description": "An issue claim the planner checked and rejected.",
+      "properties": {
+        "claim": {
+          "description": "The claim, quoted.",
+          "type": "string"
+        },
+        "evidence": {
+          "description": "Why it doesn't hold, with evidence.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "claim",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "TestKind": {
+      "description": "The kind of a planned test case.",
+      "oneOf": [
+        {
+          "const": "normal",
+          "description": "Normal operation.",
+          "type": "string"
+        },
+        {
+          "const": "edge",
+          "description": "A boundary or unusual-but-valid input.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "An error path.",
+          "type": "string"
+        },
+        {
+          "const": "property",
+          "description": "A property-based test.",
+          "type": "string"
+        },
+        {
+          "const": "integration",
+          "description": "An integration test against real services.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The planner's output: the contract every later step is held to.",
+  "properties": {
+    "bug": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BugAssessment"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "For a bug fix: the reproduction and the legitimacy judgment."
+    },
+    "change_map": {
+      "description": "Every file the change will touch.",
+      "items": {
+        "$ref": "#/$defs/PlannedChange"
+      },
+      "type": "array"
+    },
+    "contract": {
+      "$ref": "#/$defs/Contract",
+      "description": "What the change must do."
+    },
+    "critical_rust": {
+      "description": "Rust code the plan declares critical (unsafe, or a correctness core), which requires Kani\nproofs: a repository-relative file (`crates/x/src/parse.rs`), for which every harness in\nit counts, or a file and an item (`crates/x/src/parse.rs::Parser::next`), for which a\nharness that names the item counts. Empty when none.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "needs_property_tests": {
+      "description": "Whether the change touches a pure function, parser or state machine, which requires\nproperty-based tests.",
+      "type": "boolean"
+    },
+    "new_dependencies": {
+      "description": "Dependencies the change adds, one package each, as its manifest names it: `httpx`,\n`@scope/name`, `serde`. A version or extras after the name (`httpx>=0.27`) and an\necosystem prefix (`pypi:`, `npm:`, `cargo:`) are allowed and ignored. Any dependency not\nlisted here fails the gates.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "open_questions": {
+      "description": "Questions the planner could not settle from the code, the thread or a probe.",
+      "items": {
+        "$ref": "#/$defs/OpenQuestion"
+      },
+      "type": "array"
+    },
+    "parity_out_of_scope": {
+      "description": "Languages the feature also exists in that this change deliberately leaves untouched.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "port_map": {
+      "default": [],
+      "description": "For a port: where each source file lands in the target. Empty for other changes.",
+      "items": {
+        "$ref": "#/$defs/PortMapping"
+      },
+      "type": "array"
+    },
+    "public_api_changes": {
+      "description": "Public API the change adds, changes or removes. Breaking entries must be listed here.",
+      "items": {
+        "$ref": "#/$defs/ApiChange"
+      },
+      "type": "array"
+    },
+    "reuse": {
+      "description": "Existing helpers and sibling APIs the change must reuse.",
+      "items": {
+        "$ref": "#/$defs/CodeRef"
+      },
+      "type": "array"
+    },
+    "risks": {
+      "description": "What could go wrong.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "tests": {
+      "description": "The tests that prove the contract, written to fail before the change.",
+      "items": {
+        "$ref": "#/$defs/PlannedTest"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "contract",
+    "tests",
+    "change_map",
+    "reuse",
+    "public_api_changes",
+    "new_dependencies",
+    "needs_property_tests",
+    "critical_rust",
+    "parity_out_of_scope",
+    "risks",
+    "open_questions"
+  ],
+  "title": "Plan",
+  "type": "object"
+}

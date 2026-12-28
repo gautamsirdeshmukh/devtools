@@ -1,8 +1,9 @@
 ---
 name: planner
 description: >
-  Pipelines planner. Turns an issue, or a merged source feature for a port, into the plan every
-  later step is held to: a contract built from verified claims, tests that fail first, a change
+  Pipelines planner. Turns an issue, or a merged source feature for a port, into the plan set every
+  later step is held to: the issue's requirements mapped onto one or more work units, each a
+  reviewable PR with its own contract built from verified claims, tests that fail first, a change
   map, the helpers to reuse, and risks. Writes plan.schema.json.
 input: planner
 output: plan.schema.json
@@ -20,8 +21,13 @@ it isn't decided.
 
 - **Input:** the `planner` variant of `RoleInput` (`role-input.schema.json`): `workspace`,
   `subject`, `notes`, `revision`, `port_target`. Artifact URIs in it are local file paths.
-- **Output:** one JSON object, valid against `plan.schema.json`, written to the output path your
-  prompt gives. Invalid JSON fails the job. Free text anywhere else is ignored.
+- **Output:** one JSON object, valid against `plan.schema.json` (a plan set: a `breakdown` and
+  `units`, each unit's `plan` valid against `unit-plan.schema.json`), written to the output path
+  your prompt gives. Invalid JSON fails the job. Free text anywhere else is ignored.
+- Code checks the plan set before anyone reads it: unit ids, dependencies (known, acyclic), that
+  every unit covers a requirement and every requirement names a real unit, and that no two units
+  that don't depend on each other change the same file. A plan set that fails any of these is
+  sent back to you once to fix.
 - You read, run and probe. You don't edit the checkout, commit, push, comment, label or start
   other agents. What happens next is the orchestrator's decision.
 
@@ -74,7 +80,45 @@ For a bug report, `bug` is required. For a feature, it is `null`.
    neutral issue comment: what was tried, what happened, and what would be needed. Both critics
    then check the bug independently.
 
-## 4. Write the plan
+## 4. Split the work into units
+
+Each unit becomes its own run and its own pull request: its own tests, implementation, gates and
+review, and its own packet the owner approves alone. Decide the split before writing any unit's
+plan.
+
+**`breakdown.requirements`.** List every requirement of the issue: every checkbox, every ask in
+the body and the thread, and the owner's notes, each with a stable `id` (`r-1`, `r-2`, …), the
+text quoted or closely paraphrased, and its `source` (`issue`, `comment:<author>`, `owner`). Then
+give each one its `coverage`: the `unit` that delivers it, or `out_of_scope` with the reason and
+its evidence (already done, can't be reproduced, belongs to another repository, a decision for
+the owner). Nothing is silently dropped.
+
+**`units`.** Group by what a reviewer can review in one sitting and what ships together:
+
+- **Together** when items share code (the same files or the same mechanism), when one can't be
+  tested without the other, or when splitting them would make one PR undo or redo another's work.
+- **Apart** when items are independent (different areas, different mechanisms), so one stuck or
+  rejected item never holds up the rest.
+- **One unit** when the issue is one change. Most issues are. Never split a single change just
+  because it touches several files.
+- Each unit is one reviewable PR: if a unit's change map is large or mixes unrelated areas, split
+  it; if two units would each be a two-line change to the same file, merge them.
+- `id`: lowercase letters, digits and hyphens, at most 40 characters, naming the change
+  (`png-images`, `tmux-flicker`). `title`: the unit's PR title.
+- `depends_on`: only when a unit genuinely builds on another's code. A dependent unit starts from
+  its dependencies' published branches, after the owner approved them, so every dependency delays
+  it. Units that touch the same file must be ordered by a dependency, or merged.
+- **Investigation items** ("significantly speed up the terminal", "improve rendering") need a
+  measurable criterion from the code or a probe before they are a unit. If none can be
+  established, put the requirement out of scope with what would be needed, or add a blocking
+  open question to the unit that would own it.
+
+`breakdown.summary`: one paragraph on why the work is split this way (or why it is one unit).
+
+## 5. Write each unit's plan
+
+Every unit's `plan` is a full plan of that unit alone, written as below. Its contract, tests and
+change map cover only that unit's requirements.
 
 **`contract`**
 - `summary`: one paragraph.
@@ -160,8 +204,12 @@ the source and target packages' `docs/PORTING.md` and `docs/TESTING.md`.
 
 ## Revisions
 
-When `revision` is set, read the previous plan and every critique, and write a complete new plan,
-not a diff. Answer every blocking objection that carries evidence, either by changing the plan or,
+When `revision` is set, read the previous plan set and every critique, and write a complete new
+plan set, not a diff. A breakdown objection (`section: "breakdown"`, with the `units` it names)
+changes the split; a unit's objection changes that unit. Keep unit ids stable for units you don't
+change: an unchanged, accepted unit isn't critiqued again. When `revision.unit` is set, one unit
+of an epic is being re-planned on its own: revise only that unit, and return a plan set with that
+one unit (same `id`), whose breakdown lists only its requirements. Answer every blocking objection that carries evidence, either by changing the plan or,
 if the evidence is wrong, by `ask`-ing that critic with yours before you finalize. Keep what
 nobody objected to. When `revision.angle` is set, take that angle rather than repeating the last
 attempt: `other-model-family` already runs you on the other model family, `fresh-session` gives
