@@ -53,6 +53,8 @@ PORTAL_PREFIX = ("api", "pipelines")
 LIST_DEFAULT = 20
 LIST_MAX = 50
 ARTIFACT_URL_SECONDS = 300
+#: The artifact bucket's top-level areas: the desktop worker's and the checks runtime's outputs.
+ARTIFACT_AREAS = ("runs", "gates")
 _SEQ_RE = re.compile(r"^[0-9]{1,10}$")
 _CHANNEL_RE = re.compile(r"^[CDG][A-Z0-9]{2,}$")
 _TS_RE = re.compile(r"^[0-9]{6,12}\.[0-9]{6}$")
@@ -319,11 +321,14 @@ class Api:
 
     def _artifact(self, run_id: str, uri: str | None) -> dict[str, Any]:
         bucket = self._settings.artifacts_bucket
-        prefix = f"s3://{bucket}/{run_id}/"
         if not bucket or self._s3 is None:
             raise HttpError(503, "artifacts are not configured")
-        if not isinstance(uri, str) or not uri.startswith(prefix) or len(uri) > 1024:
-            raise model.InvalidRequest(f"uri must be an artifact of this run ({prefix}…)")
+        # The desktop worker writes under runs/<run_id>/, the checks runtime under gates/<run_id>/.
+        prefixes = tuple(f"s3://{bucket}/{area}/{run_id}/" for area in ARTIFACT_AREAS)
+        if not isinstance(uri, str) or not uri.startswith(prefixes) or len(uri) > 1024:
+            raise model.InvalidRequest(
+                f"uri must be an artifact of this run ({' or '.join(p + '…' for p in prefixes)})"
+            )
         key = uri[len("s3://") + len(bucket) + 1 :]
         if any(part in ("", ".", "..") for part in key.split("/")):
             raise model.InvalidRequest("invalid artifact key")

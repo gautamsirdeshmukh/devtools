@@ -347,23 +347,29 @@ def test_only_the_relay_gets_a_decision_token_with_the_packet(h: Harness) -> Non
         assert "token" not in h.call("GET", f"runs/{RUN}/packets/3", caller)[1]
 
 
-def test_artifacts_are_presigned_only_under_the_runs_prefix(h: Harness) -> None:
-    status, body = h.call(
-        "GET", f"runs/{RUN}/artifacts", AGENT, query={"uri": f"s3://artifacts/{RUN}/plan.md"}
-    )
-    assert status == 200 and body["url"].startswith(
-        f"https://s3.example.com/artifacts/{RUN}/plan.md"
-    )
+def test_artifacts_are_presigned_only_under_this_runs_worker_and_checks_prefixes(
+    h: Harness,
+) -> None:
+    for key in (f"runs/{RUN}/plan/planner/plan.json", f"gates/{RUN}/round-1/gates/gates.json"):
+        status, body = h.call(
+            "GET", f"runs/{RUN}/artifacts", AGENT, query={"uri": f"s3://artifacts/{key}"}
+        )
+        assert status == 200 and body["url"].startswith(f"https://s3.example.com/artifacts/{key}")
+    other = "r-" + "b" * 32
     for uri in (
-        f"s3://artifacts/{'r-' + 'b' * 32}/plan.md",
-        f"s3://other/{RUN}/plan.md",
-        f"s3://artifacts/{RUN}/../x",
+        f"s3://artifacts/{RUN}/plan.md",
+        f"s3://artifacts/runs/{other}/plan/planner/plan.json",
+        f"s3://artifacts/gates/{other}/round-1/gates/gates.json",
+        "s3://artifacts/workers/desktop/heartbeat.json",
+        f"s3://other/runs/{RUN}/plan.md",
+        f"s3://artifacts/runs/{RUN}/../x",
+        f"s3://artifacts/gates/{RUN}//x",
         None,
     ):
         assert (
             h.call("GET", f"runs/{RUN}/artifacts", AGENT, query={"uri": uri} if uri else {})[0]
             == 400
-        )
+        ), uri
 
 
 def test_unknown_routes_and_run_ids_are_not_found(h: Harness) -> None:

@@ -118,9 +118,9 @@ Outcomes:
 
 `{"channel": "D…", "ts": "1700000000.000100"}`. The first delivery is recorded; a later one answers `{"recorded": false, "delivery": …}`.
 
-### `GET /runs/{run_id}/artifacts?uri=s3://<bucket>/<run_id>/…`
+### `GET /runs/{run_id}/artifacts?uri=s3://<bucket>/(runs|gates)/<run_id>/…`
 
-`{"url": "<presigned GET>", "expires_in": 300}`, only for keys under the run's prefix in the artifacts bucket (`ArtifactsBucketName` output).
+`{"url": "<presigned GET>", "expires_in": 300}`, only for keys under the run's `runs/<run_id>/` (desktop worker) or `gates/<run_id>/` (checks runtime) prefix in the artifacts bucket (`ArtifactsBucketName` output).
 
 ## Decisions
 
