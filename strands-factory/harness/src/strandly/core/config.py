@@ -89,6 +89,17 @@ AWS_REGION = "AWS_REGION"
 # runtime ARN to dispatch to are both present.
 NOTIFICATIONS_TOKEN = "STRANDLY_NOTIFICATIONS_TOKEN"  # PAT that can read cross-repo notifications
 MENTION_HANDLE = "STRANDLY_MENTION_HANDLE"  # the @handle the poller searches for, e.g. your-bot-handle
+# Read-only mention repositories (``owner/repo``, comma-separated): the owner's @mentions there are
+# read and handed to the pipelines, but nothing is ever written back to GitHub (no reply, no
+# reaction). Separate from the managed repositories, so write scope never widens.
+MENTION_REPOSITORIES = "STRANDLY_GITHUB_MENTION_REPOSITORIES"
+# The owner: the only person whose read-only mentions are read, and who may start pipeline runs.
+PIPELINES_OWNER_GITHUB = "STRANDLY_PIPELINES_OWNER_GITHUB"
+PIPELINES_OWNER_SLACK_USER = "STRANDLY_PIPELINES_OWNER_SLACK_USER"
+PIPELINES_API_URL = "STRANDLY_PIPELINES_API_URL"
+# The deployment's persona: who the agent is and how it speaks (private text; set in the config
+# secret, never in code).
+PERSONA = "STRANDLY_PERSONA"
 MENTION_ALLOWED_ORGS = "STRANDLY_MENTION_ALLOWED_ORGS"  # comma-separated orgs whose members may invoke
 MENTION_SKIP_REPO = "STRANDLY_MENTION_SKIP_REPO"  # own repo to skip (handled by direct events)
 DEDUP_TABLE = "STRANDLY_DEDUP_TABLE"  # DynamoDB table name for the durable dispatch backstop
@@ -181,6 +192,10 @@ class MentionPollerSettings:
     # The owners (or ``owner/repo`` globs) the deployment manages, the same list ``use_github``
     # enforces; the poller dispatches only for mentions in these repositories. Empty manages none.
     managed_owners: tuple[str, ...] = ()
+    # Read-only mention repositories (exact ``owner/repo``, lowercased) and the one login whose
+    # mentions there are read. Both empty: no read-only mentions.
+    mention_repositories: tuple[str, ...] = ()
+    mention_owner: str = ""
 
 
 @dataclass(frozen=True)
@@ -494,6 +509,10 @@ class Config:
             mention_log_table=self.get(MENTION_LOG_TABLE),
             people_table=self.get(PEOPLE_TABLE),
             managed_owners=self.github.allowed_owners,
+            mention_repositories=tuple(
+                r.strip().lower() for r in (self.get(MENTION_REPOSITORIES) or "").split(",") if r.strip().count("/") == 1
+            ),
+            mention_owner=(self.get(PIPELINES_OWNER_GITHUB) or "").strip().lstrip("@").lower(),
         )
 
     # ---- run ledger --------------------------------------------------

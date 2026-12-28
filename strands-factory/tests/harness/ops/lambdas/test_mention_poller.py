@@ -2386,3 +2386,67 @@ def test_selected_mention_preserves_its_immutable_author_id(location):
         is_pull_request=True,
     )
     assert mention and mention.author == "renameable" and mention.author_id == "98765"
+
+
+# --- read-only mention repositories -----------------------------------------------------------
+
+
+def _read_only_notification(repo: str = "Upstream/SDK") -> dict[str, Any]:
+    notif = _pr_notification(last_read_at="2026-06-26T10:00:00Z")
+    notif["repository"]["full_name"] = repo
+    return notif
+
+
+def _read_only_settings(**kw: Any) -> MentionPollerSettings:
+    return _settings(mention_repositories=("upstream/sdk",), mention_owner="the-owner", **kw)
+
+
+def test_the_owners_read_only_mention_dispatches_without_any_github_write(monkeypatch, wired):
+    captured: dict[str, Any] = {}
+
+    def fake_dispatch(settings, session_id, prompt, ack_url="", **kw):
+        captured.update(kw, ack_url=ack_url, prompt=prompt)
+        return {"status": "accepted", "taskId": "t"}
+
+    monkeypatch.setattr(mentions, "dispatch", fake_dispatch)
+    monkeypatch.setattr(mentions, "gather_subject", lambda *a, **k: _gather(author="The-Owner"))
+    outcome = mentions.process_notification(
+        _read_only_notification(), settings=_read_only_settings(), token="tok", ddb_client=_PeopleDdb(), now=NOW
+    )
+    assert outcome == "dispatched"
+    assert captured["read_only"] is True and captured["ack_url"] == ""
+    assert captured["prompt"].startswith("READ-ONLY REPOSITORY.") and "factory_pipeline" in captured["prompt"]
+    assert wired.reactions == []  # no 👀: a reaction is a public write
+
+
+def test_anyone_elses_read_only_mention_is_ignored(monkeypatch, wired):
+    monkeypatch.setattr(mentions, "gather_subject", lambda *a, **k: _gather(author="someone-else"))
+    outcome = mentions.process_notification(
+        _read_only_notification(), settings=_read_only_settings(), token="tok", ddb_client=_PeopleDdb(), now=NOW
+    )
+    assert outcome == "unauthorized" and wired.dispatched == []
+
+
+def test_a_read_only_repository_needs_an_owner(monkeypatch, wired):
+    monkeypatch.setattr(mentions, "gather_subject", lambda *a, **k: _gather(author="the-owner"))
+    settings = _settings(mention_repositories=("upstream/sdk",), mention_owner="")
+    outcome = mentions.process_notification(
+        _read_only_notification(), settings=settings, token="tok", ddb_client=_PeopleDdb(), now=NOW
+    )
+    assert outcome == "skipped-unmanaged-repo"
+
+
+def test_the_dispatch_marks_read_only_runs_and_drops_the_notify_target(monkeypatch):
+    sent: dict[str, Any] = {}
+    monkeypatch.setattr(
+        "strandly.ops.runtime_client.launch_run",
+        lambda arn, region, session, prompt, extra: sent.update(extra) or {"status": "accepted"},
+    )
+    mentions.dispatch(_settings(), "s", "p", github_url="https://github.com/u/s/pull/1", read_only=True)
+    assert sent == {mentions.GITHUB_READ_ONLY_KEY: True}
+
+
+def test_config_reads_mention_repositories_and_the_owner():
+    cfg = Config(values={"STRANDLY_GITHUB_MENTION_REPOSITORIES": "Strands/SDK, bad", "STRANDLY_PIPELINES_OWNER_GITHUB": "@Me"})
+    assert cfg.mention_poller.mention_repositories == ("strands/sdk",)
+    assert cfg.mention_poller.mention_owner == "me"

@@ -3,13 +3,18 @@
 Slack posts signed events to ``POST /slack/events``; ``strandly.ops.lambdas.slack_ingress.handler``
 verifies the signature, authorizes the author, deduplicates and invokes the runtime fire-and-forget.
 A second Lambda forwards alarm notifications to Slack. See docs/deploy.md.
+
+With ``pipelines`` set, the ingress is also the pipelines' Slack head: the Pipelines stack invokes
+it to deliver packets, digests and worker notices, and Slack's interactivity (the packet buttons and
+modals) arrives on the same URL. It then calls the Pipelines API as its relay principal.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
-from aws_cdk import CfnOutput, Duration, RemovalPolicy, Stack
+from aws_cdk import ArnFormat, CfnOutput, Duration, RemovalPolicy, Stack
 from aws_cdk import aws_apigatewayv2 as apigw
 from aws_cdk import aws_apigatewayv2_integrations as integrations
 from aws_cdk import aws_dynamodb as dynamodb
@@ -32,6 +37,26 @@ _DEFAULT_ASSET = Path(__file__).resolve().parents[1] / "build" / "poller"
 EVENTS_PATH = "/slack/events"
 
 
+@dataclass(frozen=True)
+class SlackPipelines:
+    """Makes the Slack ingress the pipelines' Slack head."""
+
+    #: The Pipelines API Function URL (the Pipelines stack's ``PipelinesApiUrl`` output).
+    api_url: str
+    #: The Pipelines API function's ARN, which this Lambda may invoke through its URL.
+    api_function_arn: str
+    #: The owner's Slack user id: the only person who can decide packets.
+    owner_slack_user: str
+
+    def __post_init__(self) -> None:
+        if not self.api_url.startswith("https://") or ".lambda-url." not in self.api_url:
+            raise ValueError("slack_pipelines_api_url must be the Pipelines API Function URL")
+        if not self.api_function_arn.startswith("arn:") or ":function:" not in self.api_function_arn:
+            raise ValueError("slack_pipelines_api_function_arn must be a Lambda function ARN")
+        if not self.owner_slack_user or self.owner_slack_user[:1] not in ("U", "W"):
+            raise ValueError("slack_pipelines_owner_slack_user must be a Slack user id")
+
+
 class SlackStack(Stack):
     def __init__(
         self,
@@ -44,6 +69,7 @@ class SlackStack(Stack):
         poller_asset: str | None = None,
         alarm_topic: bool = False,
         home_channel: bool = False,
+        pipelines: SlackPipelines | None = None,
         **kwargs: object,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -138,6 +164,8 @@ class SlackStack(Stack):
         if self._ledger_arn:
             # Reads only the notification thread links, never a run row.
             self._grant_thread_links(fn, naming, "dynamodb:GetItem")
+        if pipelines is not None:
+            self._pipelines_head(fn, naming, pipelines)
 
         # HTTP API: one POST route, no authorizer — Slack signs the body; the handler verifies
         # (and 401s) inside. No CORS needed: Slack calls server-to-server, never from a browser.
@@ -151,9 +179,29 @@ class SlackStack(Stack):
         # Paste this into the Slack app's Event Subscriptions → Request URL.
         CfnOutput(self, "EventsUrl", value=f"{http_api.api_endpoint}{EVENTS_PATH}")
         CfnOutput(self, "SlackIngressFunctionArn", value=fn.function_arn)
+        # The relay principal the Pipelines stack must list (pipelines_relay_principals).
+        CfnOutput(self, "SlackIngressRoleArn", value=fn.role.role_arn if fn.role else "")
 
         if alarm_topic:
             self._alarm_notifier(naming, slack_secret_arn, asset_path)
+
+    def _pipelines_head(self, fn: lambda_.Function, naming: Naming, pipelines: SlackPipelines) -> None:
+        """Deliver packets and take decisions: call the Pipelines API, and queue decisions on itself."""
+        fn.add_environment("PIPELINES_API_URL", pipelines.api_url)
+        fn.add_environment("PIPELINES_OWNER_SLACK_USER", pipelines.owner_slack_user)
+        fn.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="PipelinesApi",
+                actions=["lambda:InvokeFunctionUrl"],
+                resources=[pipelines.api_function_arn],
+                conditions={"StringEquals": {"lambda:FunctionUrlAuthType": "AWS_IAM"}},
+            )
+        )
+        # A decision is recorded by an asynchronous re-invocation that re-verifies Slack's signature.
+        own_arn = self.format_arn(service="lambda", resource="function", resource_name=naming.slack_function, arn_format=ArnFormat.COLON_RESOURCE_NAME)
+        fn.add_to_role_policy(
+            iam.PolicyStatement(sid="QueueDecisions", actions=["lambda:InvokeFunction"], resources=[own_arn])
+        )
 
     def _grant_thread_links(self, fn: lambda_.Function, naming: Naming, action: str) -> None:
         """``action`` on the run ledger's thread-link rows only, and the table name in the env."""

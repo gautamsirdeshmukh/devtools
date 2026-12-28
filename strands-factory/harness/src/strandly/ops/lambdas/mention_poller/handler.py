@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from strandly.core.config import Config, MentionPollerSettings
-from strandly.core.context import GITHUB_URL_KEY
+from strandly.core.context import GITHUB_READ_ONLY_KEY, GITHUB_URL_KEY
 from strandly.core.session_ids import KIND_ISSUE, KIND_PR, canonical_session_id
 from strandly.ops import metrics, people
 from strandly.ops.github import open_github
@@ -491,6 +491,18 @@ def _html_url(repo: str, is_pull_request: bool, number: int | str) -> str:
     return f"https://github.com/{repo}/{kind}/{number}"
 
 
+
+READ_ONLY_PREFACE = (
+    "READ-ONLY REPOSITORY. {repo} is read-only for you: never write to GitHub here (no comment, "
+    "review, reaction, label, branch or PR), and never post an acknowledgement. @{owner} is the "
+    "owner. If they ask for a review, an implementation or a port, start it with "
+    "`factory_pipeline`: an issue to `implement` (or `port` with its target language), the owner's "
+    "own open PR to `review-own`, someone else's open PR to `review-others`. Their mention is the "
+    "confirmation, so start it without asking. The result reaches them in Slack. Anything else: "
+    "do nothing here."
+)
+
+
 def build_prompt(
     mention: Mention,
     repo: str,
@@ -539,6 +551,7 @@ def dispatch(
     trigger_hash: str = "",
     github_url: str = "",
     github_user_id: str = "",
+    read_only: bool = False,
 ) -> dict[str, Any]:
     """Invoke the deployed runtime fire-and-forget via strandly's own ``launch_run``.
 
@@ -580,9 +593,11 @@ def dispatch(
     if github_user_id:
         extra["githubUserId"] = github_user_id
         extra["githubIssuer"] = "https://github.com"
-    if github_url:
+    if github_url and not read_only:
         # The issue/PR the mention is on: where a job scheduled from this run reports back.
         extra[GITHUB_URL_KEY] = github_url
+    if read_only:
+        extra[GITHUB_READ_ONLY_KEY] = True
     return runtime_client.launch_run(arn, region, session_id, prompt, extra)
 
 
@@ -683,7 +698,12 @@ def process_notification(
 
     # Only repositories the deployment manages (the owners ``use_github`` may write to) reach a
     # session: a mention from anywhere else must not pick or seed a conversation, so skip it.
-    if not repo or not repo_allowed(repo, set(settings.managed_owners)):
+    # A read-only mention repository: only the owner's mentions are read, and nothing is ever
+    # written back (no reply, no reaction); the agent hands the request to the pipelines.
+    read_only = bool(repo) and not repo_allowed(repo, set(settings.managed_owners)) and (
+        repo.lower() in settings.mention_repositories and bool(settings.mention_owner)
+    )
+    if not repo or not (read_only or repo_allowed(repo, set(settings.managed_owners))):
         logger.info("mention in unmanaged repository %s (thread %s) - skipping", repo or "-", thread_id)
         mark_read(thread_id, token)
         return "skipped-unmanaged-repo"
@@ -725,11 +745,17 @@ def process_notification(
             now=now,
         )
 
+    if read_only and mention.author.lower() != settings.mention_owner:
+        logger.info("read-only repository %s: ignoring mention by @%s (not the owner)", repo, mention.author)
+        mark_read(thread_id, token)
+        return "unauthorized"
+
     # Authorized if the people directory (an enabled row; one DynamoDB query) or org membership
     # (network, checked only if the directory says no) says so. Each fails closed on any error.
     directory = people.PeopleDirectory(ddb_client, settings.people_table)
     person = directory.find_by_github(mention.author)
-    if not directory.authorizes(person) and not is_org_member(mention.author, settings.allowed_orgs, token):
+    # A read-only repository authorizes exactly its configured owner (checked above).
+    if not read_only and not directory.authorizes(person) and not is_org_member(mention.author, settings.allowed_orgs, token):
         logger.info(
             "unauthorized mention author @%s in %s#%s — skipping", mention.author, repo, number
         )
@@ -748,6 +774,8 @@ def process_notification(
     # Steps 6–7: build + dispatch fire-and-forget (fail-closed).
     session_id = build_session_id(repo, is_pr, number)
     prompt = build_prompt(mention, repo, is_pr, number, now, person=directory.introduces(person))
+    if read_only:
+        prompt = READ_ONLY_PREFACE.format(repo=repo, owner=mention.author) + "\n\n" + prompt
 
     # MEDIUM-4 (narrow the re-fire window): record the dispatch *intent* in the durable backstop
     # BEFORE invoking. If we then crash after a successful invoke but before mark_read, the next
@@ -776,7 +804,8 @@ def process_notification(
         if repo and number is not None
         else ""
     )
-    ack_url = mention.reactions_url or fallback_url
+    # A read-only repository gets no 👀/🚀 reactions: a reaction is a public write too.
+    ack_url = "" if read_only else (mention.reactions_url or fallback_url)
 
     # The trigger id is the mention's OWN item, never the thread-level fallback: ``ack_url`` falls
     # back to the issue/PR endpoint for every PR review body (no reactions API for reviews), and two
@@ -794,6 +823,7 @@ def process_notification(
             github_user_id=mention.author_id,
             trigger_hash=hashlib.sha256(mention.body.encode("utf-8", "replace")).hexdigest(),
             github_url=_html_url(repo, is_pr, number) if repo and number is not None else "",
+            **({"read_only": True} if read_only else {}),
         )
     except Exception as e:
         from strandly.ops import runtime_client
@@ -855,7 +885,8 @@ def process_notification(
     _log("dispatched", authorized=True, session_id=session_id)
     # 👀 "started working" ack on the mention itself (best-effort). The runtime posts the matching
     # terminal reaction (🚀 completed / 😕 failed) on the same item via the payload's ackReactionsUrl.
-    add_ack_reaction(ack_url, token)
+    if ack_url:
+        add_ack_reaction(ack_url, token)
     mark_read(thread_id, token)
     return "dispatched"
 

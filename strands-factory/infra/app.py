@@ -32,7 +32,7 @@ from stacks.runtime_access_stack import RuntimeAccessStack
 from stacks.runtime_iam_stack import RuntimeIamStack
 from stacks.sandbox_stack import SandboxStack
 from stacks.scheduler_stack import SchedulerStack
-from stacks.slack_stack import SlackStack
+from stacks.slack_stack import SlackPipelines, SlackStack
 from stacks.workflows_stack import WorkflowsStack
 
 from strandly.core.config import SLACK_HOME_CHANNEL_ENABLED, home_channel_enabled
@@ -258,6 +258,14 @@ if runtime_arn:
             alarm_topic=home_channel_enabled(ctx("slack_home_channel_enabled"))
             and ctx_bool("monitoring_enabled", True),
             home_channel=home_channel_enabled(ctx("slack_home_channel_enabled")),
+            # The pipelines' Slack head, opt-in: the Pipelines API's URL and function, and the owner.
+            pipelines=SlackPipelines(
+                api_url=ctx("slack_pipelines_api_url") or "",
+                api_function_arn=ctx("slack_pipelines_api_function_arn") or "",
+                owner_slack_user=ctx("pipelines_owner_slack_user") or "",
+            )
+            if ctx("slack_pipelines_api_url")
+            else None,
             env=env,
         )
 
@@ -282,6 +290,10 @@ if exec_role_names:
         session_bucket=naming.session_bucket(data.account),
         # The PR review memory's retrieve, which the agent reads through `search_memory`.
         with_pr_review_memory=ctx_bool("with_pr_review_memory", False),
+        pipelines_api_function_arn=ctx("pipelines_api_function_arn"),
+        image_model_arns=ctx_list("image_model_arns") or (),
+        redeploy_bucket=ctx("redeploy_bucket"),
+        meeting_join_function_arn=ctx("meeting_join_function_arn"),
         env=env,
     )
 

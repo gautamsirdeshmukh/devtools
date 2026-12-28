@@ -28,6 +28,8 @@ SLACK_THREAD_KEY = "slackThreadTs"
 # ``message:<sender session>``), set by every ingress. Read by the ledger and by the ``schedule``
 # tool's authorization (``tools/schedule.py``).
 TRIGGER_SOURCE_KEY = "triggerSource"
+# Set by the mention poller for a mention in a read-only repository: the run writes nothing to GitHub.
+GITHUB_READ_ONLY_KEY = "githubReadOnly"
 # The immutable Cognito subject and issuer verified by the dashboard API.
 PORTAL_USER_KEY = "portalUser"
 PORTAL_ISSUER_KEY = "portalIssuer"
