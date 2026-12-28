@@ -543,13 +543,20 @@ mod tests {
         );
     }
 
-    /// The environment `command` sets (`Some`) or removes (`None`) for `name`.
-    fn env(command: &Command, name: &str) -> Option<Option<String>> {
-        command
-            .as_std()
-            .get_envs()
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    /// What `command` does with the variable `name`.
+    #[derive(Debug, PartialEq)]
+    enum Env {
+        Untouched,
+        Removed,
+        Set(String),
+    }
+
+    fn env(command: &Command, name: &str) -> Env {
+        match command.as_std().get_envs().find(|(key, _)| *key == name) {
+            None => Env::Untouched,
+            Some((_, None)) => Env::Removed,
+            Some((_, Some(value))) => Env::Set(value.to_string_lossy().into_owned()),
+        }
     }
 
     #[test]
@@ -571,19 +578,19 @@ mod tests {
             for name in super::WORKER_AWS_ENV {
                 assert_eq!(
                     env(&shared, name),
-                    Some(None),
+                    Env::Removed,
                     "{harness:?} shared keeps {name}"
                 );
             }
             let byoa = run(harness, Account::Byoa);
-            assert_eq!(env(&byoa, "AWS_PROFILE"), Some(Some("owner".into())));
+            assert_eq!(env(&byoa, "AWS_PROFILE"), Env::Set("owner".into()));
             for name in super::WORKER_AWS_ENV
                 .iter()
                 .filter(|n| **n != "AWS_PROFILE")
             {
                 assert_eq!(
                     env(&byoa, name),
-                    Some(None),
+                    Env::Removed,
                     "{harness:?} byoa keeps {name}"
                 );
             }

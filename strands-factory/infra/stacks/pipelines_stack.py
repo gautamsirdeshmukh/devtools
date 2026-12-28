@@ -292,6 +292,7 @@ class PipelinesStack(Stack):
             control=self.control,
             runs=self.runs,
             artifacts=self.artifacts,
+            desktop_jobs=self.desktop_jobs,
         )
 
         self.agent_token = secretsmanager.Secret(
@@ -323,6 +324,11 @@ class PipelinesStack(Stack):
                     sid="Artifacts",
                     actions=["s3:GetObject", "s3:PutObject"],
                     resources=[self.artifacts.arn_for_objects("runs/*")],
+                ),
+                iam.PolicyStatement(
+                    sid="Heartbeat",
+                    actions=["s3:PutObject"],
+                    resources=[self.artifacts.arn_for_objects("workers/*")],
                 ),
                 iam.PolicyStatement(
                     sid="RunRecord",

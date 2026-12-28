@@ -187,7 +187,7 @@ async fn a_callback_closed_mid_job_stops_the_job_and_drops_the_message() -> Test
 }
 
 #[tokio::test]
-async fn failed_credentials_pause_polling_notify_once_and_resume() -> TestResult {
+async fn failed_credentials_pause_polling_and_resume() -> TestResult {
     let rig = rig(Duration::from_secs(300))?;
     rig.queue.expired.store(true, Ordering::SeqCst);
     rig.kit.identity.healthy.store(false, Ordering::SeqCst);
@@ -200,7 +200,7 @@ async fn failed_credentials_pause_polling_notify_once_and_resume() -> TestResult
         1,
         "polling paused after the first failure"
     );
-    assert_eq!(lock(&rig.kit.notifier.sent).len(), 1);
+    assert!(!rig.kit.worker.runner.gate.is_open());
 
     rig.queue.expired.store(false, Ordering::SeqCst);
     rig.kit.identity.healthy.store(true, Ordering::SeqCst);
@@ -219,7 +219,7 @@ async fn failed_credentials_pause_polling_notify_once_and_resume() -> TestResult
         ["r-1"],
         "polling resumed on its own"
     );
-    assert_eq!(lock(&rig.kit.notifier.sent).len(), 1);
+    assert!(rig.kit.worker.runner.gate.is_open());
     Ok(())
 }
 

@@ -312,6 +312,33 @@ class Store:
         )
         return str((_item(response.get("Attributes")) or {})["started_at"])
 
+    # ---- desktop worker ----------------------------------------------------------------------
+
+    def worker_status(self, worker: str) -> str | None:
+        """The worker's last recorded status (``online`` or ``offline``), if any."""
+        item = _item(
+            self._client.get_item(
+                TableName=self._table,
+                Key=_attrs({"pk": f"worker#{worker}", "sk": "state"}),
+                ConsistentRead=True,
+            ).get("Item")
+        )
+        return None if item is None else str(item["status"])
+
+    def set_worker_status(self, worker: str, status: str, at: str, reason: str) -> None:
+        self._client.put_item(
+            TableName=self._table,
+            Item=_attrs(
+                {
+                    "pk": f"worker#{worker}",
+                    "sk": "state",
+                    "status": status,
+                    "since": at,
+                    "reason": reason,
+                }
+            ),
+        )
+
     # ---- internals -------------------------------------------------------------------------
 
     def _update(self, key: dict[str, Any], values: dict[str, Any]) -> None:

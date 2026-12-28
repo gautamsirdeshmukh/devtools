@@ -2,6 +2,7 @@
 //! `pipelines-worker mcp --socket <path>` is the `ask` MCP server each agent CLI starts.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::signal::unix::{SignalKind, signal};
@@ -34,7 +35,7 @@ async fn run(config: PathBuf) -> Result<(), String> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .init();
-    let poller = pipelines_worker::config::Config::load(&config)?
+    let (poller, heartbeat) = pipelines_worker::config::Config::load(&config)?
         .build()
         .await?;
     let shutdown = CancellationToken::new();
@@ -49,7 +50,7 @@ async fn run(config: PathBuf) -> Result<(), String> {
         tracing::info!("stopping: running jobs are released for redelivery");
         stop.cancel();
     });
-    let worker = std::sync::Arc::clone(&poller.worker);
+    let worker = Arc::clone(&poller.worker);
     let sweeping = shutdown.clone();
     tokio::spawn(async move {
         loop {
@@ -63,6 +64,8 @@ async fn run(config: PathBuf) -> Result<(), String> {
             }
         }
     });
+    let beating = Arc::clone(&poller);
+    tokio::spawn(heartbeat.run(move || beating.running(), shutdown.clone()));
     tracing::info!("polling for desktop jobs");
     poller.run(shutdown).await;
     Ok(())

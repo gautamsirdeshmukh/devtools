@@ -27,8 +27,10 @@ access: it long-polls the Pipelines stack's desktop queue and calls AWS and GitH
   The worker uses `pipelines-worker` for its own calls. Agents inherit none of the worker's AWS
   environment; a `byoa` hop gets `AWS_PROFILE=pipelines-bedrock`, which can only call Bedrock.
 - `claude` and `codex` are installed and signed in, and a tiny headless prompt works with each.
-- A webhook URL (for example a Slack incoming webhook) for the one alert the worker sends when
-  credentials fail. A webhook needs no AWS credentials, so it still works in that state.
+- Nothing to configure for alerts. When the desktop's sign-in expires it can't reach AWS, so the
+  worker can't report that itself: it pauses, and the Pipelines stack's worker check notices its
+  heartbeat (`workers/<worker_id>/heartbeat.json`) going stale and tells the owner through the
+  Slack head.
 
 ## Build and install
 
@@ -44,8 +46,6 @@ install -m 0755 target/release/pipelines-worker ~/.local/bin/pipelines-worker
 ```sh
 mkdir -p ~/.config/pipelines-worker
 cp worker/deploy/worker.example.toml ~/.config/pipelines-worker/worker.toml
-printf '%s\n' 'https://hooks.example.com/…' > ~/.config/pipelines-worker/webhook-url
-chmod 600 ~/.config/pipelines-worker/webhook-url
 ```
 
 Edit `worker.toml`: the stack outputs, the AWS profiles, the CLI paths, and the agent

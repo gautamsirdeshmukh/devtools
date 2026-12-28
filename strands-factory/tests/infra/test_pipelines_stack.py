@@ -317,6 +317,7 @@ def test_worker_policy_grants_exactly_what_the_worker_uses(template: Template) -
         "Callbacks",
         "DesktopJobs",
         "Artifacts",
+        "Heartbeat",
         "RunRecord",
         "AgentToken",
     }
@@ -336,6 +337,10 @@ def test_worker_policy_grants_exactly_what_the_worker_uses(template: Template) -
     assert statements["Artifacts"]["Action"] == ["s3:GetObject", "s3:PutObject"]
     assert statements["Artifacts"]["Resource"] == {
         "Fn::Join": ["", [{"Fn::GetAtt": [bucket, "Arn"]}, "/runs/*"]]
+    }
+    assert statements["Heartbeat"]["Action"] == "s3:PutObject"
+    assert statements["Heartbeat"]["Resource"] == {
+        "Fn::Join": ["", [{"Fn::GetAtt": [bucket, "Arn"]}, "/workers/*"]]
     }
     table = _ref(template, "AWS::DynamoDB::Table", {"TableName": "example-agent-dev-pipeline-runs"})
     assert statements["RunRecord"]["Action"] == "dynamodb:PutItem"

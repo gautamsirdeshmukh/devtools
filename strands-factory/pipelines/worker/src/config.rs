@@ -10,9 +10,10 @@ use crate::agent::Runner;
 use crate::aws::{DynamoRunLog, LambdaCallbacks, S3Store, SqsQueue, StsIdentity};
 use crate::chain::Throttle;
 use crate::cli::Clis;
-use crate::gate::{Gate, Webhook};
+use crate::gate::Gate;
 use crate::git::GitCli;
 use crate::job::{BotToken, Services, Settings, Worker};
+use crate::liveness::Heartbeat;
 use crate::poller::Poller;
 
 /// The configuration file. Paths must be absolute.
@@ -68,8 +69,12 @@ pub struct Config {
     /// A file holding the bot token.
     #[serde(default)]
     pub bot_token_file: Option<PathBuf>,
-    /// A file holding the webhook URL that credential alerts are posted to.
-    pub notify_webhook_file: PathBuf,
+    /// The worker's id, which names its heartbeat object.
+    #[serde(default = "default_worker_id")]
+    pub worker_id: String,
+    /// How often the heartbeat object is rewritten.
+    #[serde(default = "default_heartbeat")]
+    pub heartbeat_secs: u64,
     /// More messages that mean the CLIs' credentials failed, such as the sign-in tool's own.
     #[serde(default)]
     pub credential_signs: Vec<String>,
@@ -84,6 +89,12 @@ pub struct Config {
     pub ask_timeout_secs: u64,
 }
 
+fn default_worker_id() -> String {
+    "desktop".into()
+}
+fn default_heartbeat() -> u64 {
+    60
+}
 fn default_visibility() -> u64 {
     300
 }
@@ -121,7 +132,6 @@ impl Config {
             ("work_root", &config.work_root),
             ("socket_dir", &config.socket_dir),
             ("claude_home", &config.claude_home),
-            ("notify_webhook_file", &config.notify_webhook_file),
         ] {
             if !dir.is_absolute() {
                 return Err(format!("{name} must be an absolute path"));
@@ -140,8 +150,8 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// Returns why the definitions, the webhook or the directories can't be used.
-    pub async fn build(self) -> Result<Arc<Poller>, String> {
+    /// Returns why the definitions or the directories can't be used.
+    pub async fn build(self) -> Result<(Arc<Poller>, Heartbeat), String> {
         let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest())
             .region(aws_config::Region::new(self.region.clone()));
         if let Some(profile) = &self.aws_profile {
@@ -150,18 +160,12 @@ impl Config {
         let aws = loader.load().await;
         let agents =
             crate::agents::load(&self.agents_dir, &self.skills_dir).map_err(|e| e.to_string())?;
-        let webhook = std::fs::read_to_string(&self.notify_webhook_file)
-            .map_err(|e| format!("{}: {e}", self.notify_webhook_file.display()))?;
         for dir in [&self.work_root, &self.socket_dir] {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         let gate = Gate::new(
             Arc::new(StsIdentity {
                 client: aws_sdk_sts::Client::new(&aws),
-            }),
-            Arc::new(Webhook {
-                client: reqwest::Client::new(),
-                url: webhook.trim().to_owned(),
             }),
             Duration::from_secs(self.credential_recheck_secs),
         );
@@ -185,16 +189,22 @@ impl Config {
             (None, Some(path)) => BotToken::File(path),
             (None, None) => return Err("no bot token configured".into()),
         };
+        let store: Arc<dyn crate::aws::Store> = Arc::new(S3Store {
+            client: aws_sdk_s3::Client::new(&aws),
+            bucket: self.artifact_bucket,
+        });
+        let heartbeat = Heartbeat {
+            store: Arc::clone(&store),
+            id: self.worker_id,
+            interval: Duration::from_secs(self.heartbeat_secs),
+        };
         let services = Services {
             git: Arc::new(GitCli {
                 remote: self.git_remote,
                 author_name: self.commit_name,
                 author_email: self.commit_email,
             }),
-            store: Arc::new(S3Store {
-                client: aws_sdk_s3::Client::new(&aws),
-                bucket: self.artifact_bucket,
-            }),
+            store: Arc::clone(&store),
             runlog: Arc::new(DynamoRunLog {
                 client: aws_sdk_dynamodb::Client::new(&aws),
                 table: self.run_table,
@@ -213,7 +223,7 @@ impl Config {
                 retain: Duration::from_secs(self.retain_days * 24 * 3600),
             },
         );
-        Ok(Poller::new(
+        let poller = Poller::new(
             Arc::new(worker),
             Arc::new(SqsQueue {
                 client: aws_sdk_sqs::Client::new(&aws),
@@ -224,7 +234,8 @@ impl Config {
             }),
             self.concurrency,
             Duration::from_secs(self.visibility_secs),
-        ))
+        );
+        Ok((poller, heartbeat))
     }
 }
 

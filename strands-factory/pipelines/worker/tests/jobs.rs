@@ -219,7 +219,7 @@ async fn output_still_invalid_after_the_repair_fails_the_job() -> TestResult {
 }
 
 /// Runs a planner whose first attempt fails as `failure`, with credentials failing until the
-/// job has paused, and checks it resumes on the same hop after one notification.
+/// job has paused, and checks it resumes on the same hop.
 async fn pauses_on(failure: &str) -> TestResult {
     let kit = Kit::new()?;
     kit.plan("claude", &[failure, "ok"])?;
@@ -229,12 +229,15 @@ async fn pauses_on(failure: &str) -> TestResult {
     let running =
         tokio::spawn(async move { worker.run_job(&job, &CancellationToken::new()).await });
     for _ in 0..500 {
-        if !lock(&kit.notifier.sent).is_empty() {
+        if !kit.worker.runner.gate.is_open() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert_eq!(lock(&kit.notifier.sent).len(), 1, "{failure}");
+    assert!(
+        !kit.worker.runner.gate.is_open(),
+        "{failure}: the gate never closed"
+    );
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
         kit.calls("claude").len(),
@@ -249,7 +252,7 @@ async fn pauses_on(failure: &str) -> TestResult {
         "claude-fable-5-2",
         "the same hop runs again"
     );
-    assert_eq!(lock(&kit.notifier.sent).len(), 1);
+    assert!(kit.worker.runner.gate.is_open());
     Ok(())
 }
 

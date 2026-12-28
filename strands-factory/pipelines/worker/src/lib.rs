@@ -16,6 +16,7 @@ pub mod config;
 pub mod gate;
 pub mod git;
 pub mod job;
+pub mod liveness;
 pub mod output;
 pub mod poller;
 pub mod process;

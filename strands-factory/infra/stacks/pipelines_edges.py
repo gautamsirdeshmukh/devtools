@@ -48,6 +48,9 @@ _SLACK_USER_RE = re.compile(r"^[UW][A-Z0-9]{2,}$")
 _GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 
 POLL_SCHEDULE = "rate(2 minutes)"
+#: How often the worker check runs, and its id for the desktop worker.
+WORKER_CHECK_SCHEDULE = "rate(5 minutes)"
+WORKER_ID = "desktop"
 #: The poll's Lambda timeout: well inside the schedule's interval.
 POLL_TIMEOUT = Duration.seconds(100)
 
@@ -115,6 +118,7 @@ class Edges(Construct):
         control: dynamodb.Table,
         runs: dynamodb.Table,
         artifacts: s3.Bucket,
+        desktop_jobs: sqs.Queue,
     ) -> None:
         super().__init__(scope, construct_id)
         stack = Stack.of(self)
@@ -344,6 +348,60 @@ class Edges(Construct):
             flexible_time_window=scheduler.CfnSchedule.FlexibleTimeWindowProperty(mode="OFF"),
             target=scheduler.CfnSchedule.TargetProperty(
                 arn=self.poller.function_arn,
+                role_arn=scheduler_role.role_arn,
+                retry_policy=scheduler.CfnSchedule.RetryPolicyProperty(maximum_retry_attempts=0),
+            ),
+        )
+
+        # ---- Worker check ----------------------------------------------------------------
+        # The desktop can't report its own outage (its credentials are what failed), so this
+        # notices the worker's heartbeat going stale, or jobs nobody claims, and tells the owner
+        # through the Slack head.
+        self.worker_check = self._function(
+            "WorkerCheck",
+            f"{naming.hyphen}-pipelines-worker-check",
+            "strandly.ops.pipelines.monitor.lambda_handler",
+            "Tells the owner when the desktop worker goes offline, and when it is back.",
+            timeout=Duration.seconds(30),
+            environment={
+                "PIPELINES_CONTROL_TABLE": control.table_name,
+                "PIPELINES_ARTIFACTS_BUCKET": artifacts.bucket_name,
+                "PIPELINES_DESKTOP_QUEUE_NAME": desktop_jobs.queue_name,
+                "PIPELINES_WORKER_ID": WORKER_ID,
+                "PIPELINES_RELAY_FUNCTION": edges.relay_function_arn,
+            },
+        )
+        control.grant(self.worker_check, "dynamodb:GetItem", "dynamodb:PutItem")
+        self.worker_check.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="ReadHeartbeat",
+                actions=["s3:GetObject"],
+                resources=[artifacts.arn_for_objects("workers/*")],
+            )
+        )
+        self.worker_check.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="ReadQueueAge",
+                actions=["cloudwatch:GetMetricData"],
+                resources=["*"],
+            )
+        )
+        self.worker_check.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="InvokeSlackHead",
+                actions=["lambda:InvokeFunction"],
+                resources=[edges.relay_function_arn],
+            )
+        )
+        self.worker_check.grant_invoke(scheduler_role)
+        scheduler.CfnSchedule(
+            self,
+            "WorkerCheckSchedule",
+            name=f"{naming.hyphen}-pipelines-worker-check",
+            schedule_expression=WORKER_CHECK_SCHEDULE,
+            flexible_time_window=scheduler.CfnSchedule.FlexibleTimeWindowProperty(mode="OFF"),
+            target=scheduler.CfnSchedule.TargetProperty(
+                arn=self.worker_check.function_arn,
                 role_arn=scheduler_role.role_arn,
                 retry_policy=scheduler.CfnSchedule.RetryPolicyProperty(maximum_retry_attempts=0),
             ),

@@ -81,6 +81,12 @@ impl Poller {
         })
     }
 
+    /// How many jobs are running now.
+    #[must_use]
+    pub fn running(&self) -> usize {
+        self.active.lock().map_or(0, |active| active.len())
+    }
+
     fn gate(&self) -> &Arc<Gate> {
         &self.worker.runner.gate
     }

@@ -248,6 +248,41 @@ def test_triggers_poll_every_two_minutes_with_the_read_token(template: Template)
     assert env["PIPELINES_OWNER_GITHUB"] == "owner1"
 
 
+def test_the_worker_check_runs_every_five_minutes_and_may_only_read_and_notify(
+    template: Template,
+) -> None:
+    check, props = _function(template, "example-agent-dev-pipelines-worker-check")
+    template.has_resource_properties(
+        "AWS::Scheduler::Schedule",
+        {
+            "ScheduleExpression": "rate(5 minutes)",
+            "Target": Match.object_like({"Arn": {"Fn::GetAtt": [check, "Arn"]}}),
+        },
+    )
+    env = props["Environment"]["Variables"]
+    assert env["PIPELINES_WORKER_ID"] == "desktop"
+    assert env["PIPELINES_RELAY_FUNCTION"] == RELAY_FN
+    assert set(env) == {
+        "PIPELINES_CONTROL_TABLE",
+        "PIPELINES_ARTIFACTS_BUCKET",
+        "PIPELINES_DESKTOP_QUEUE_NAME",
+        "PIPELINES_WORKER_ID",
+        "PIPELINES_RELAY_FUNCTION",
+    }
+    statements = _role_statements(template, "example-agent-dev-pipelines-worker-check")
+    assert _actions(statements) == {
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "s3:GetObject",
+        "cloudwatch:GetMetricData",
+        "lambda:InvokeFunction",
+    }
+    (read,) = [st for st in statements if st["Action"] == "s3:GetObject"]
+    assert read["Resource"]["Fn::Join"][1][1] == "/workers/*"
+    (invoke,) = [st for st in statements if st["Action"] == "lambda:InvokeFunction"]
+    assert invoke["Resource"] == RELAY_FN
+
+
 def test_the_control_table_is_kept_streams_new_images_and_lists_by_kind(
     template: Template,
 ) -> None:

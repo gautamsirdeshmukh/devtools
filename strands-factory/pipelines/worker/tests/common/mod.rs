@@ -15,7 +15,7 @@ use pipelines_worker::aws::{
 };
 use pipelines_worker::chain::Throttle;
 use pipelines_worker::cli::Clis;
-use pipelines_worker::gate::{Gate, Notifier};
+use pipelines_worker::gate::Gate;
 use pipelines_worker::git::GitCli;
 use pipelines_worker::job::{BotToken, Services, Settings, Worker};
 use serde_json::{Value, json};
@@ -85,20 +85,6 @@ impl Identity for FakeIdentity {
             } else {
                 Err(AwsError::Credentials("ExpiredToken".into()))
             }
-        })
-    }
-}
-
-#[derive(Default)]
-pub struct FakeNotifier {
-    pub sent: Mutex<Vec<String>>,
-}
-
-impl Notifier for FakeNotifier {
-    fn notify<'a>(&'a self, text: &'a str) -> BoxFut<'a, Result<(), String>> {
-        Box::pin(async move {
-            lock(&self.sent).push(text.to_owned());
-            Ok(())
         })
     }
 }
@@ -309,7 +295,6 @@ pub struct Kit {
     pub store: Arc<MemStore>,
     pub runlog: Arc<MemRunLog>,
     pub identity: Arc<FakeIdentity>,
-    pub notifier: Arc<FakeNotifier>,
     pub base: String,
     pub head: String,
 }
@@ -355,12 +340,7 @@ impl Kit {
         let identity = Arc::new(FakeIdentity {
             healthy: AtomicBool::new(true),
         });
-        let notifier = Arc::new(FakeNotifier::default());
-        let gate = Gate::new(
-            identity.clone(),
-            notifier.clone(),
-            Duration::from_millis(20),
-        );
+        let gate = Gate::new(identity.clone(), Duration::from_millis(20));
         let runner = Runner {
             clis,
             throttle,
@@ -396,7 +376,6 @@ impl Kit {
             store,
             runlog,
             identity,
-            notifier,
             base,
             head,
         };

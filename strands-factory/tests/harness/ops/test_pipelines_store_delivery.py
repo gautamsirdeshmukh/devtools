@@ -237,3 +237,33 @@ def test_a_failed_hand_over_is_reported_for_retry() -> None:
     assert deliver([_record("INSERT", "packet#0000000003", number="7")], fake, "relay-arn") == {
         "batchItemFailures": [{"itemIdentifier": "7"}]
     }
+
+
+def test_the_worker_status_round_trips(ddb: Any) -> None:
+    store = Store(ddb, "control")
+    key = {"pk": {"S": "worker#desktop"}, "sk": {"S": "state"}}
+    with Stubber(ddb) as stub:
+        stub.add_response(
+            "get_item", {}, {"TableName": "control", "Key": key, "ConsistentRead": True}
+        )
+        stub.add_response(
+            "put_item",
+            {},
+            {
+                "TableName": "control",
+                "Item": {
+                    **key,
+                    "status": {"S": "offline"},
+                    "since": {"S": "t"},
+                    "reason": {"S": "heartbeat"},
+                },
+            },
+        )
+        stub.add_response(
+            "get_item",
+            {"Item": {**key, "status": {"S": "offline"}}},
+            {"TableName": "control", "Key": key, "ConsistentRead": True},
+        )
+        assert store.worker_status("desktop") is None
+        store.set_worker_status("desktop", "offline", "t", "heartbeat")
+        assert store.worker_status("desktop") == "offline"
