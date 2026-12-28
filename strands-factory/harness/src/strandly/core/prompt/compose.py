@@ -71,6 +71,23 @@ _NOTIFY_BLOCK = (
 
 # One guidance block per optional capability, keyed by a tool name that signals its presence.
 # Emitted only when that tool is in the agent's actual tool set.
+_FACTORY_PIPELINE_BLOCK = (
+    "**Factory pipelines** (`factory_pipeline` tool, the owner only) — the pipelines take work on "
+    "the repositories they cover to a reviewed result the owner approves in Slack. `implement`: an "
+    "issue, including an epic or checklist, which a planner splits into one PR per unit, each built "
+    "test-first, reviewed and fixed until clean. `port`: a merged PR to another language "
+    "(`port_target` python, typescript or rust). `review-own`: the owner's own open PR to "
+    "merge-ready. `review-others`: someone else's open PR, as a drafted review. Coding, review, "
+    "implement or port requests, and anything that names the factory or a pipeline, go here. "
+    "Check on GitHub whether a number is an issue or a PR, and whose PR it is, before you answer. "
+    "When the request comes in chat, state your reading in one line (pipeline, repo#number, port "
+    "target, notes) and start only after the owner confirms it. Report progress from "
+    "`factory_pipeline(action=\"status\")`, never from memory; an epic's run has a digest of its "
+    "units. You cannot approve, send back or discard a packet: the owner does that in Slack or the "
+    "portal."
+)
+
+
 _CAPABILITY_BLOCKS: list[tuple[str, str]] = [
     # File/exec basics first, keyed per tool so a scoped subagent is never told about a tool it
     # does not have.
@@ -266,6 +283,7 @@ _CAPABILITY_BLOCKS: list[tuple[str, str]] = [
         "included: use it only when that work is now wrong.",
     ),
     (_MEMORY_SIGNAL, _MEMORY_SEARCH + _MEMORY_LEARNING),
+    ("factory_pipeline", _FACTORY_PIPELINE_BLOCK),
 ]
 
 
@@ -369,6 +387,7 @@ def compose(
     slack_home_channel: str | None = None,
     person: str | None = None,
     personality: str | None = None,
+    persona: str = "",
 ) -> str:
     """Compose the ``instructions`` block.
 
@@ -384,10 +403,17 @@ def compose(
         slack_home_channel: The team's Slack home channel id, when configured.
         person: The one-line introduction of the person a portal/CLI/ACP run is for, if any.
         personality: The preset personality id whose voice the agent uses with the person, if any.
+        persona: The deployment's persona (``STRANDLY_PERSONA``): who the agent is and how it
+            speaks. It shapes the voice only; every rule above it still applies.
     """
     parts = [global_prompt()]
     if display_name != "Strandly":
         parts.append(f"## Deployment identity\nYour display name is {display_name}.")
+    if persona.strip():
+        parts.append(
+            "## Persona\nThis shapes your voice and manner only; every rule in these instructions "
+            "still applies.\n\n" + persona.strip()
+        )
     if aws_test_scope:
         parts.append(f"## AWS test-resource scope\n{aws_test_scope}")
     if github_login:

@@ -807,12 +807,98 @@ def _response(status_code: int, body: dict[str, Any] | None = None) -> dict[str,
     }
 
 
+# ---------------------------------------------------------------------------
+# The pipelines' Slack head (opt-in: PIPELINES_API_URL and the owner's Slack user are set)
+# ---------------------------------------------------------------------------
+PIPELINES_API_URL_ENV = "PIPELINES_API_URL"
+PIPELINES_OWNER_ENV = "PIPELINES_OWNER_SLACK_USER"
+
+
+def pipelines_head(secrets: Mapping[str, str]) -> Any | None:
+    """The Slack head, when this deployment delivers pipeline packets; else ``None``."""
+    url, owner, token = os.environ.get(PIPELINES_API_URL_ENV), os.environ.get(PIPELINES_OWNER_ENV), secrets.get("bot_token")
+    if not (url and owner and token):
+        return None
+    from strandly.ops.pipelines.api_client import PipelinesClient
+    from strandly.ops.pipelines.slack_head import SlackApi, SlackHead
+
+    return SlackHead(owner=owner, slack=SlackApi(token, _slack_post), api=PipelinesClient(url))
+
+
+def _pipelines_job(event: Mapping[str, Any]) -> str | None:
+    from strandly.ops.pipelines.slack_head import DECISION_JOB, DIGEST_JOB, NOTICE_JOB, PACKET_JOB
+
+    return next((key for key in (PACKET_JOB, DIGEST_JOB, NOTICE_JOB, DECISION_JOB) if key in event), None)
+
+
+def _queue_decision(headers: Mapping[str, str], body_raw: str) -> None:
+    """Re-invoke this function asynchronously with Slack's original signed request."""
+    import boto3
+
+    from strandly.ops.pipelines.slack_head import DECISION_JOB
+
+    signed = {k: headers[k] for k in ("x-slack-request-timestamp", "x-slack-signature") if k in headers}
+    boto3.client("lambda").invoke(
+        FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"],
+        InvocationType="Event",
+        Payload=json.dumps({DECISION_JOB: {"headers": signed, "body": body_raw}}).encode(),
+    )
+
+
+def _interaction_payload(body_raw: str) -> dict[str, Any] | None:
+    """An interactivity request's JSON (``payload=…``, form-encoded), or ``None``."""
+    if not body_raw.startswith("payload="):
+        return None
+    from urllib.parse import parse_qs
+
+    try:
+        parsed = json.loads(parse_qs(body_raw, strict_parsing=True).get("payload", [""])[0])
+    except (ValueError, json.JSONDecodeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _handle_pipelines_job(event: Mapping[str, Any], job: str, secrets: Mapping[str, str]) -> dict[str, Any]:
+    """A delivery or queued decision. Failures raise, so the asynchronous invocation retries."""
+    from strandly.ops.pipelines.slack_head import DECISION_JOB, DIGEST_JOB, NOTICE_JOB
+
+    head = pipelines_head(secrets)
+    if head is None:
+        raise RuntimeError("this Slack ingress isn't configured as the pipelines' Slack head")
+    if job == DECISION_JOB:
+        signed = event[job] if isinstance(event[job], dict) else {}
+        headers = {str(k).lower(): str(v) for k, v in (signed.get("headers") or {}).items()}
+        body_raw = str(signed.get("body") or "")
+        if not verify_signature(
+            secrets.get("signing_secret") or "",
+            headers.get("x-slack-request-timestamp"),
+            body_raw,
+            headers.get("x-slack-signature"),
+        ):
+            logger.warning("slack ingress: queued pipelines decision failed signature re-verification")
+            return {"outcome": "rejected"}
+        payload = _interaction_payload(body_raw)
+        if payload is None:
+            return {"outcome": "ignored"}
+        return {"outcome": head.decide(payload)}
+    job_body = event[job] if isinstance(event[job], dict) else {}
+    if job == DIGEST_JOB:
+        return {"outcome": head.deliver_digest(job_body)}
+    if job == NOTICE_JOB:
+        return {"outcome": head.deliver_notice(job_body)}
+    return {"outcome": head.deliver_packet(job_body)}
+
+
 def lambda_handler(event: dict[str, Any], context: Any | None = None) -> dict[str, Any]:
-    """AWS Lambda entrypoint — API Gateway (HTTP API, payload v2.0) proxy handler."""
+    """AWS Lambda entrypoint — API Gateway (HTTP API, payload v2.0) proxy handler, plus the
+    pipelines' direct invocations (packet, digest and notice delivery, queued decisions)."""
     configure_logging()
+    secrets = load_secrets()
+    job = _pipelines_job(event) if isinstance(event, dict) and "requestContext" not in event else None
+    if job is not None:
+        return _handle_pipelines_job(event, job, secrets)
     body_raw = _raw_body(event)
     headers = _headers(event)
-    secrets = load_secrets()
 
     # Step 1: signature — before ANY parsing/echoing (Slack signs every delivery, the
     # url_verification challenge included). Fail-closed → 401.
@@ -824,6 +910,17 @@ def lambda_handler(event: dict[str, Any], context: Any | None = None) -> dict[st
     ):
         logger.warning("slack ingress: signature verification failed — rejecting")
         return _response(401, {"error": "invalid signature"})
+
+    # Interactivity (buttons and modals) arrives form-encoded on the same URL.
+    interaction = _interaction_payload(body_raw)
+    if interaction is not None:
+        from strandly.ops.pipelines.slack_head import is_factory_interaction
+
+        head = pipelines_head(secrets)
+        if head is None or not is_factory_interaction(interaction):
+            return _response(200, {})
+        status, answer = head.interact(interaction, lambda: _queue_decision(headers, body_raw))
+        return _response(status, answer)
 
     try:
         payload = json.loads(body_raw)

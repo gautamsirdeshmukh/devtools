@@ -39,6 +39,9 @@ _METHOD_SCOPES = {
     "conversations.replies": "im:history",
     "users.info": "users:read",
 }
+# Opt-in calls whose scope the default app deliberately does not grant: ``send_file`` runs only with
+# STRANDLY_SLACK_FILES_ENABLED, on a deployment that added ``files:write`` to its own app.
+_OPT_IN_METHODS = frozenset({"files.getUploadURLExternal", "files.completeUploadExternal"})
 
 # The event that delivers each ``channel_type`` the ingress accepts, and the scope it needs.
 _CHANNEL_EVENTS = {"im": "message.im", "group": "message.groups", "channel": "message.channels"}
@@ -92,7 +95,7 @@ def _called_methods() -> set[str]:
             assert (relative, variable) in _VARIABLE_METHOD_CALLS, (
                 f"{relative}:{node.lineno}: {name} needs a literal method name"
             )
-    return methods | ALLOWED_METHODS | _HOME_METHODS
+    return (methods - _OPT_IN_METHODS) | ALLOWED_METHODS | _HOME_METHODS
 
 
 def _required_scopes(channels: bool) -> set[str]:
@@ -132,6 +135,11 @@ def test_every_slack_request_goes_through_a_known_helper() -> None:
 
 def test_every_called_method_has_a_scope_mapping() -> None:
     assert _called_methods() == set(_METHOD_SCOPES)
+
+
+def test_the_opt_in_file_upload_is_gated_off_by_default() -> None:
+    toolset = (_ROOT / "harness/src/strandly/tools/toolset.py").read_text(encoding="utf-8")
+    assert "STRANDLY_SLACK_FILES_ENABLED" in toolset
 
 
 def test_every_accepted_channel_type_has_an_event() -> None:

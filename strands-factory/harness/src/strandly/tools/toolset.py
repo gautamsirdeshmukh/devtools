@@ -62,9 +62,17 @@ def build_tools(
     # auto-injected by the GitHubContextInjector plugin at the turn boundary (see build_agent), so
     # there is no dedicated context-fetch tool — it would just duplicate `use_github`.
     if config.github_enabled and allowed("use_github"):
+        from dataclasses import replace as _replace
+
+        from strandly.core.context import GITHUB_READ_ONLY_KEY
         from strandly.tools.github import make_use_github
 
-        tools.append(make_use_github(config.github))
+        github = config.github
+        # A mention from a read-only repository may read GitHub but write nowhere: no owner is
+        # writable, so every mutation is refused whatever the model attempts.
+        if (ctx.event or {}).get(GITHUB_READ_ONLY_KEY) is True:
+            github = _replace(github, allowed_owners=())
+        tools.append(make_use_github(github))
 
     # Slack replies keep their existing DM gate. The explicit operator switch additionally
     # allows shared home notifications; neither a token nor a destination alone enables them.
@@ -93,6 +101,33 @@ def build_tools(
                 allowed_channels=allowed_channels,
             )
         )
+
+    # A Slack file goes only into the run's own DM thread, the one use_slack may post in. Opt-in:
+    # the default Slack app grants no ``files:write``; a deployment that adds it sets the switch.
+    if (
+        config.get("STRANDLY_SLACK_FILES_ENABLED") == "true"
+        and config.slack_enabled
+        and ctx.is_slack_dm
+        and ctx.slack_channel_id
+        and allowed("send_file")
+    ):
+        from strandly.tools.media import make_send_file
+
+        tools.append(make_send_file(sandbox, config.slack.bot_token, ctx.slack_channel_id, ctx.slack_thread_ts))
+
+    # Image generation, once an image model is configured.
+    if config.get("STRANDLY_IMAGE_MODEL") and allowed("generate_image"):
+        from strandly.tools.media import IMAGE_MODEL, IMAGE_REGION, make_generate_image
+
+        session = config.boto_session()
+        region = config.get(IMAGE_REGION) or config.aws_region
+        if session is not None:
+            bedrock = session.client("bedrock-runtime", region_name=region)
+        else:
+            import boto3
+
+            bedrock = boto3.client("bedrock-runtime", region_name=region)
+        tools.append(make_generate_image(sandbox, config.get(IMAGE_MODEL) or "", bedrock))
 
     # MCP tool sources (the strands-agents docs MCP).
     #
@@ -162,6 +197,26 @@ def build_tools(
                     ledger_table=ledger_table_factory(config) if config.run_ledger_enabled else None,
                 )
             )
+
+        # Factory pipelines: only in the owner's own runs, where the Pipelines API is configured.
+        from strandly.core.config import PIPELINES_API_URL
+        from strandly.tools.pipelines import make_factory_pipeline, pipelines_owner
+
+        owner_run = pipelines_owner(config, ctx)
+        if config.get(PIPELINES_API_URL) and owner_run:
+            tools.append(make_factory_pipeline(config, ctx))
+
+        # Self-redeploy: queue a redeploy for the deploy host; only the owner, only where configured.
+        from strandly.tools.redeploy import REDEPLOY_BUCKET, make_redeploy
+
+        if config.get(REDEPLOY_BUCKET) and owner_run:
+            tools.append(make_redeploy(config, ctx))
+
+        # Zoom: the meetings service's participant, joined on the owner's request.
+        from strandly.tools.meetings import MEETING_FUNCTION, make_zoom_meeting
+
+        if config.get(MEETING_FUNCTION) and owner_run:
+            tools.append(make_zoom_meeting(config, ctx))
 
         # Session titles: the top agent of a session, where the run ledger (the title store) exists.
         if config.run_ledger_enabled and ctx.session_id:

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from strands_harness import BuiltinToolsConfig, Effort
 
-from strandly.core.config import Config
+from strandly.core.config import PERSONA, Config
 from strandly.core.constants import (
     BACKGROUND_MAX_CONCURRENCY,
     BACKGROUND_TASK_TIMEOUT_SECONDS,
@@ -227,6 +227,7 @@ def assemble_agent(
         slack_home_channel=None if ctx.is_slack_dm else config.slack_home_channel,
         person=person.introduction() if person is not None else None,
         personality=personality,
+        persona=(config.get(PERSONA) or "") if spawn_depth == 0 else "",
     )
 
     # A mapping, so web_fetch can carry its summarizer model.

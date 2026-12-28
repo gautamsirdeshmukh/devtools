@@ -46,6 +46,10 @@ class RuntimeIamStack(Stack):
         config_secret_arn: str | None = None,
         session_bucket: str | None = None,
         with_pr_review_memory: bool = False,
+        pipelines_api_function_arn: str | None = None,
+        image_model_arns: Sequence[str] = (),
+        redeploy_bucket: str | None = None,
+        meeting_join_function_arn: str | None = None,
         **kwargs: object,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -181,6 +185,29 @@ class RuntimeIamStack(Stack):
                 )
             )
 
+        # The owner's assistant (all opt-in): start and read factory pipeline runs through the
+        # Pipelines API's IAM Function URL (the API maps this role to its agent role: never decide),
+        # generate images with the configured model, and queue self-redeploys.
+        if pipelines_api_function_arn:
+            statements.append(
+                iam.PolicyStatement(
+                    sid="PipelinesApi",
+                    actions=["lambda:InvokeFunctionUrl"],
+                    resources=[pipelines_api_function_arn],
+                    conditions={"StringEquals": {"lambda:FunctionUrlAuthType": "AWS_IAM"}},
+                )
+            )
+        if image_model_arns:
+            statements.append(
+                iam.PolicyStatement(sid="ImageModel", actions=["bedrock:InvokeModel"], resources=sorted(set(image_model_arns)))
+            )
+        if redeploy_bucket:
+            statements.extend(redeploy_statements(redeploy_bucket))
+        if meeting_join_function_arn:
+            statements.append(
+                iam.PolicyStatement(sid="MeetingJoin", actions=["lambda:InvokeFunction"], resources=[meeting_join_function_arn])
+            )
+
         # The harness's custom metrics (Invocations, Completed, ToolErrors, SessionWriteFailed, …),
         # put DIRECTLY with cloudwatch:PutMetricData: EMF extraction from a runtime's stdout is not
         # a platform contract (strandly.ops.metrics, docs/operations.md).
@@ -214,3 +241,19 @@ class RuntimeIamStack(Stack):
         )
 
         CfnOutput(self, "PolicyAttachedTo", value=",".join(roles))
+
+
+def redeploy_statements(bucket: str) -> list[iam.PolicyStatement]:
+    """Queue a self-redeploy request and read its result: two prefixes of one bucket, nothing else."""
+    return [
+        iam.PolicyStatement(
+            sid="RedeployRequest",
+            actions=["s3:PutObject"],
+            resources=[f"arn:aws:s3:::{bucket}/redeploys/requests/*"],
+        ),
+        iam.PolicyStatement(
+            sid="RedeployResult",
+            actions=["s3:GetObject"],
+            resources=[f"arn:aws:s3:::{bucket}/redeploys/results/*"],
+        ),
+    ]
