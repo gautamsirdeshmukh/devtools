@@ -107,7 +107,9 @@ class DashboardStack(Stack):
         self._schedules_cap = schedules_cap_environment(schedules_max_active)
         self._actions = actions
         # Chat attachments go from the browser straight to this bucket (presigned POST).
-        self._upload_origin = f"https://{naming.session_bucket(self.account)}.s3.{self.region}.amazonaws.com"
+        self._upload_origin = (
+            f"https://{naming.session_bucket(self.account)}.s3.{self.region}.amazonaws.com"
+        )
         # The Vite dev server origins (web-next uses 5174; 5173 is Vite's default). They are Cognito
         # callback/logout URLs and CORS origins only in a development deployment: any local process
         # on those ports could otherwise receive a production sign-in redirect.
@@ -149,8 +151,15 @@ class DashboardStack(Stack):
         )
 
         api = self._api(
-            table, user_pool, user_pool_client, cognito_hosted_ui, portal_url, naming, runtime_arn,
-            memory_id, work_products=work_products,
+            table,
+            user_pool,
+            user_pool_client,
+            cognito_hosted_ui,
+            portal_url,
+            naming,
+            runtime_arn,
+            memory_id,
+            work_products=work_products,
         )
         # The portal's runtime config.json: dataSource=live, the API + Cognito, and its OWN URL as
         # the PKCE redirectUri (see web-next's src/api/config.ts for the fields it reads).
@@ -165,8 +174,13 @@ class DashboardStack(Stack):
         }
         self._deploy_portal(portal_bucket, portal_distribution, portal_config)
         self._outputs(
-            table, api, user_pool, user_pool_client, cognito_hosted_ui,
-            portal_distribution, portal_bucket,
+            table,
+            api,
+            user_pool,
+            user_pool_client,
+            cognito_hosted_ui,
+            portal_distribution,
+            portal_bucket,
         )
 
     # ---- static site (S3 + CloudFront) ----------------------------------------------
@@ -443,7 +457,9 @@ class DashboardStack(Stack):
         # its person (by_github). Query on those indexes only, never the base table or a write;
         # the agent runtime still has no grant on it.
         fn.add_environment("STRANDLY_PEOPLE_TABLE", naming.people_table)
-        people_arn = dynamodb_table_arn(naming.people_table, region=self.region, account=self.account)
+        people_arn = dynamodb_table_arn(
+            naming.people_table, region=self.region, account=self.account
+        )
         fn.add_to_role_policy(
             iam.PolicyStatement(
                 actions=["dynamodb:Query"],
@@ -467,7 +483,8 @@ class DashboardStack(Stack):
         # Chat attachments (POST /api/chat/uploads): presign PutObject under uploads/ only, encrypted
         # with the session CMK, which the presigned POST names by its alias ARN.
         fn.add_environment(
-            "STRANDLY_UPLOAD_KMS_KEY", f"arn:aws:kms:{self.region}:{self.account}:{naming.session_key_alias}"
+            "STRANDLY_UPLOAD_KMS_KEY",
+            f"arn:aws:kms:{self.region}:{self.account}:{naming.session_key_alias}",
         )
         for statement in session_upload_statements(
             session_bucket, naming, self.region, self.account, write=True
@@ -493,7 +510,9 @@ class DashboardStack(Stack):
         # transcript.
         if memory_id:
             fn.add_environment("AGENTCORE_MEMORY_ID", memory_id)
-            memory_arn = f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:memory/{memory_id}"
+            memory_arn = (
+                f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:memory/{memory_id}"
+            )
             fn.add_to_role_policy(
                 iam.PolicyStatement(
                     actions=[*MEMORY_READER_ACTIONS, "bedrock-agentcore:RetrieveMemoryRecords"],
@@ -558,7 +577,13 @@ class DashboardStack(Stack):
             self._actions_api(http_api, runtime_arn, sdk_layer, self._actions)
         if self._pipelines_owner:
             self._pipelines_api(
-                http_api, authorizer, naming, user_pool, sdk_layer, portal_url, self._pipelines_owner
+                http_api,
+                authorizer,
+                naming,
+                user_pool,
+                sdk_layer,
+                portal_url,
+                self._pipelines_owner,
             )
         return http_api
 
@@ -572,33 +597,43 @@ class DashboardStack(Stack):
         bucket already gone (``NoSuchBucket``) does not fail the delete. The bucket stays private: CORS
         lets the browser read the POST's response, while the presigned policy authorizes the write.
         """
-        cors = {"CORSRules": [{
-            "AllowedOrigins": origins,
-            "AllowedMethods": ["POST"],
-            "AllowedHeaders": ["content-type"],
-            "MaxAgeSeconds": 3600,
-        }]}
+        cors = {
+            "CORSRules": [
+                {
+                    "AllowedOrigins": origins,
+                    "AllowedMethods": ["POST"],
+                    "AllowedHeaders": ["content-type"],
+                    "MaxAgeSeconds": 3600,
+                }
+            ]
+        }
         bucket_arn = f"arn:aws:s3:::{bucket}"
         cr.AwsCustomResource(
             self,
             "SessionBucketUploadCors",
             on_create=cr.AwsSdkCall(
-                service="S3", action="putBucketCors",
+                service="S3",
+                action="putBucketCors",
                 parameters={"Bucket": bucket, "CORSConfiguration": cors},
                 physical_resource_id=cr.PhysicalResourceId.of(f"{bucket}-upload-cors"),
             ),
             on_update=cr.AwsSdkCall(
-                service="S3", action="putBucketCors",
+                service="S3",
+                action="putBucketCors",
                 parameters={"Bucket": bucket, "CORSConfiguration": cors},
                 physical_resource_id=cr.PhysicalResourceId.of(f"{bucket}-upload-cors"),
             ),
             on_delete=cr.AwsSdkCall(
-                service="S3", action="deleteBucketCors", parameters={"Bucket": bucket},
+                service="S3",
+                action="deleteBucketCors",
+                parameters={"Bucket": bucket},
                 ignore_error_codes_matching="NoSuchBucket",
             ),
-            policy=cr.AwsCustomResourcePolicy.from_statements([
-                iam.PolicyStatement(actions=["s3:PutBucketCORS"], resources=[bucket_arn]),
-            ]),
+            policy=cr.AwsCustomResourcePolicy.from_statements(
+                [
+                    iam.PolicyStatement(actions=["s3:PutBucketCORS"], resources=[bucket_arn]),
+                ]
+            ),
             install_latest_aws_sdk=False,
             log_group=bounded_log_group(self, "UploadCorsLogGroup"),
         )
@@ -739,7 +774,9 @@ class DashboardStack(Stack):
                 resources=[f"arn:{self.partition}:s3:::{artifacts}/*"],
             )
         )
-        people_arn = dynamodb_table_arn(naming.people_table, region=self.region, account=self.account)
+        people_arn = dynamodb_table_arn(
+            naming.people_table, region=self.region, account=self.account
+        )
         fn.add_to_role_policy(
             iam.PolicyStatement(
                 sid="PeopleByCognito",
@@ -788,7 +825,9 @@ class DashboardStack(Stack):
             extra=TZDATA_REQUIREMENT,
             description="boto3/botocore pinned from uv.lock + tzdata (scheduled-job timezones)",
         )
-        jobs_role_arn = f"arn:{self.partition}:iam::{self.account}:role/{naming.jobs_scheduler_role}"
+        jobs_role_arn = (
+            f"arn:{self.partition}:iam::{self.account}:role/{naming.jobs_scheduler_role}"
+        )
         invoker_arn = (
             f"arn:{self.partition}:lambda:{self.region}:{self.account}"
             f":function:{naming.scheduler_function}"
@@ -832,7 +871,9 @@ class DashboardStack(Stack):
         # A direct invoke acts as the person its X-Strandly-Person login names: Query on the
         # people directory's by_github index only.
         fn.add_environment("STRANDLY_PEOPLE_TABLE", naming.people_table)
-        people_arn = dynamodb_table_arn(naming.people_table, region=self.region, account=self.account)
+        people_arn = dynamodb_table_arn(
+            naming.people_table, region=self.region, account=self.account
+        )
         fn.add_to_role_policy(
             iam.PolicyStatement(
                 sid="PeopleByGithub",
@@ -886,7 +927,10 @@ class DashboardStack(Stack):
         )
         for path, methods in routes:
             http_api.add_routes(
-                path=path, methods=list(methods), integration=integration, authorizer=authorizer,
+                path=path,
+                methods=list(methods),
+                integration=integration,
+                authorizer=authorizer,
                 authorization_scopes=["openid"],
             )
         return fn
@@ -934,8 +978,12 @@ _ROOT = Path(__file__).resolve().parents[2]
 # session titles (ops/session_titles.py), session search (ops/session_search.py), the constants it
 # reads and the chat upload contract (core/uploads.py).
 _SHARED_MODULES = (
-    "strandly/core/constants.py", "strandly/core/uploads.py", "strandly/ops/__init__.py",
-    "strandly/ops/people.py", "strandly/ops/session_search.py", "strandly/ops/session_titles.py",
+    "strandly/core/constants.py",
+    "strandly/core/uploads.py",
+    "strandly/ops/__init__.py",
+    "strandly/ops/people.py",
+    "strandly/ops/session_search.py",
+    "strandly/ops/session_titles.py",
 )
 
 

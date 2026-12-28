@@ -277,11 +277,15 @@ def test_the_worker_check_runs_every_five_minutes_and_may_only_read_and_notify(
         "dynamodb:GetItem",
         "dynamodb:PutItem",
         "s3:GetObject",
+        "s3:ListBucket",
         "cloudwatch:GetMetricData",
         "lambda:InvokeFunction",
     }
     (read,) = [st for st in statements if st["Action"] == "s3:GetObject"]
     assert read["Resource"]["Fn::Join"][1][1] == "/workers/*"
+    # Listing only the heartbeat prefix, so a missing heartbeat is a 404 rather than a 403.
+    (listing,) = [st for st in statements if st["Action"] == "s3:ListBucket"]
+    assert listing["Condition"] == {"StringLike": {"s3:prefix": ["workers/*"]}}
     (invoke,) = [st for st in statements if st["Action"] == "lambda:InvokeFunction"]
     assert invoke["Resource"] == RELAY_FN
 

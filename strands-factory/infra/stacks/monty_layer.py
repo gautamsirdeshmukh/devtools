@@ -29,9 +29,14 @@ _LAYOUT_VERSION = "1"
 
 #: The Lambda's interpreter, for the lock's fork and dependency markers.
 _MARKER_ENV = {
-    "python_version": "3.12", "python_full_version": "3.12.0", "implementation_name": "cpython",
-    "platform_python_implementation": "CPython", "sys_platform": "linux",
-    "platform_system": "Linux", "platform_machine": "aarch64", "os_name": "posix",
+    "python_version": "3.12",
+    "python_full_version": "3.12.0",
+    "implementation_name": "cpython",
+    "platform_python_implementation": "CPython",
+    "sys_platform": "linux",
+    "platform_system": "Linux",
+    "platform_machine": "aarch64",
+    "os_name": "posix",
 }
 #: Accepted wheel tags (python, abi, platform): the Lambda's own, or pure Python.
 _WHEEL_TAGS = ({"py3", "cp312"}, {"none", "cp312"}, {"any", "manylinux_2_28_aarch64"})
@@ -84,15 +89,35 @@ def _install_cmd(requirements: Path, target: Path) -> list[str]:
     common = ["--no-deps", "--require-hashes", "--target", str(target), "-r", str(requirements)]
     if shutil.which("uv"):
         return [
-            "uv", "pip", "install", "--only-binary", ":all:", "--python-version", "3.12",
-            "--python-platform", "aarch64-manylinux_2_28", *common,
+            "uv",
+            "pip",
+            "install",
+            "--only-binary",
+            ":all:",
+            "--python-version",
+            "3.12",
+            "--python-platform",
+            "aarch64-manylinux_2_28",
+            *common,
         ]
     if importlib.util.find_spec("pip") is None:
         raise RuntimeError("cannot build the Monty layer: no `uv` on PATH and no importable `pip`")
     return [
-        sys.executable, "-m", "pip", "install", "--no-compile", "--only-binary=:all:",
-        "--python-version", "3.12", "--implementation", "cp", "--platform", "manylinux_2_28_aarch64",
-        "--disable-pip-version-check", "--no-input", *common,
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--no-compile",
+        "--only-binary=:all:",
+        "--python-version",
+        "3.12",
+        "--implementation",
+        "cp",
+        "--platform",
+        "manylinux_2_28_aarch64",
+        "--disable-pip-version-check",
+        "--no-input",
+        *common,
     ]
 
 
@@ -111,7 +136,9 @@ def monty_layer_dir(lock_path: Path = UV_LOCK, build_root: Path = BUILD_ROOT) ->
         req_file.write_text(requirements, encoding="utf-8")
         target = staging / "layer" / "python"
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PIP_TARGET")}
-        subprocess.run(_install_cmd(req_file, target), check=True, env=env, stdout=subprocess.DEVNULL)
+        subprocess.run(
+            _install_cmd(req_file, target), check=True, env=env, stdout=subprocess.DEVNULL
+        )
         # Keep only the runtime wheel's binary from <target>/bin (the console scripts' shebangs name
         # the build's Python); the layer serves it at /opt/bin.
         (staging / "layer" / "bin").mkdir()

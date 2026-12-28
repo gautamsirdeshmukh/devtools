@@ -144,8 +144,8 @@ CODE_INTERPRETER_NETWORK_MODE = "PUBLIC"
 # DIFFERENT value), so the agent's grants can never reach them. The e2e-test skill must tag every
 # resource it creates with {AGENT}, and name S3 buckets with the MANAGED_NAME_PREFIX.
 MANAGED_BY_TAG_KEY = "ManagedBy"
-AGENT_TAG_VALUE = "strandly"          # agent-created, ephemeral test resources
-INFRA_TAG_VALUE = "strandly-infra"    # provisioner-created prod backends (off-limits to the agent)
+AGENT_TAG_VALUE = "strandly"  # agent-created, ephemeral test resources
+INFRA_TAG_VALUE = "strandly-infra"  # provisioner-created prod backends (off-limits to the agent)
 MANAGED_NAME_PREFIX = "strandly-managed"  # S3 bucket name prefix the agent must use (name-scoped)
 
 # Session store (DataStack sessions bucket). Top-level key prefixes the runtime writes — mirrors
@@ -166,7 +166,13 @@ TRANSCRIBE_WRITE_CHECK_NAME = ".write_access_check_file.temp"
 # builders by tests/test_infra_constants_sync. Slack DMs keep 30 days.
 # Every value outlives AGENT_MAX_LIFETIME_SECONDS: a stash written at a run's start must still exist
 # at its end.
-SESSION_RETENTION_DAYS: dict[str, int] = {"*": 90, "slack": 30, "portal": 30, "mcp": 30, "sched": 15}
+SESSION_RETENTION_DAYS: dict[str, int] = {
+    "*": 90,
+    "slack": 30,
+    "portal": 30,
+    "mcp": 30,
+    "sched": 15,
+}
 # The prefixes that carry those rules: the snapshot (rewritten on every message, so its age is the
 # session's idle time) and the context-manager stash (one object per offloaded tool result, keyed by
 # session id the same way). A stash object expires by its own age, so a session active for longer
@@ -213,6 +219,7 @@ class Naming:
 
     def __post_init__(self) -> None:
         from strandly.profiles import validate_deployment_coordinates
+
         validate_deployment_coordinates(self.name, self.env)
 
     @property
@@ -682,13 +689,17 @@ def transcription_statements(
             conditions={
                 "StringEquals": {"transcribe:OutputBucketName": bucket},
                 "StringLike": {"transcribe:OutputKey": transcripts},
-                "ArnLike": {"transcribe:OutputEncryptionKMSKeyId": f"arn:aws:kms:{region}:{account}:key/*"},
+                "ArnLike": {
+                    "transcribe:OutputEncryptionKMSKeyId": f"arn:aws:kms:{region}:{account}:key/*"
+                },
             },
         ),
         iam.PolicyStatement(
             sid="TranscribeJobs",
             actions=["transcribe:GetTranscriptionJob", "transcribe:DeleteTranscriptionJob"],
-            resources=[f"arn:aws:transcribe:{region}:{account}:transcription-job/{naming.transcribe_job_prefix}-*"],
+            resources=[
+                f"arn:aws:transcribe:{region}:{account}:transcription-job/{naming.transcribe_job_prefix}-*"
+            ],
         ),
         iam.PolicyStatement(
             sid="TranscribeKey",
@@ -847,4 +858,3 @@ def schedules_statements(naming: Naming, region: str, account: str) -> list[iam.
             resources=[f"arn:aws:lambda:{region}:{account}:function:{naming.scheduler_function}"],
         ),
     ]
-

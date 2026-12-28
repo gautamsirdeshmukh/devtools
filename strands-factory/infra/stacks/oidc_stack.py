@@ -234,13 +234,17 @@ class OidcStack(Stack):
         if runtime_arn:
             runtime_id = runtime_arn.rsplit(":runtime/", 1)[-1]
             if runtime_id.startswith(naming.sandbox_ec2()):
-                raise ValueError("runtime_arn names the sandbox runtime; the invoke role never targets it")
+                raise ValueError(
+                    "runtime_arn names the sandbox runtime; the invoke role never targets it"
+                )
             invoke_resources = [runtime_arn, f"{runtime_arn}/*"]
         else:
-            agent_prefix = (
-                f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:runtime/{naming.agent_runtime}"
-            )
-            invoke_resources = [f"{agent_prefix}-*", f"{agent_prefix}_g?-*", f"{agent_prefix}_g??-*"]
+            agent_prefix = f"arn:aws:bedrock-agentcore:{self.region}:{self.account}:runtime/{naming.agent_runtime}"
+            invoke_resources = [
+                f"{agent_prefix}-*",
+                f"{agent_prefix}_g?-*",
+                f"{agent_prefix}_g??-*",
+            ]
         invoke_role.add_to_policy(
             iam.PolicyStatement(
                 sid="InvokeRuntime",

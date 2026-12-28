@@ -82,7 +82,7 @@ def _notices(lam: FakeLambda) -> list[dict[str, Any]]:
         (timedelta(minutes=1), UNCLAIMED, None),
         (HEARTBEAT_STALE, None, None),
         (HEARTBEAT_STALE + timedelta(seconds=1), None, "heartbeat"),
-        (None, None, "heartbeat"),
+        (None, None, "never_seen"),
         (timedelta(minutes=1), UNCLAIMED + timedelta(seconds=1), "unclaimed_jobs"),
     ],
 )
@@ -91,6 +91,18 @@ def test_offline_reason(
 ) -> None:
     heartbeat_at = None if heartbeat_age is None else NOW - heartbeat_age
     assert offline_reason(NOW, heartbeat_at, oldest) == reason
+
+
+def test_a_worker_that_never_wrote_a_heartbeat_is_reported_never_seen() -> None:
+    store, lam, s3 = StatusStore(), FakeLambda(), FakeS3(None)
+
+    assert _check(store, s3, FakeCloudWatch([]), lam) == {"status": "offline", "notified": True}
+    (invoke,) = lam.invokes
+    notice = json.loads(invoke["Payload"])[NOTICE_JOB]
+    assert notice["kind"] == "worker_offline"
+    assert notice["reason"] == "never_seen"
+    assert store.writes[-1][3] == "never_seen"
+    assert s3.heads == [{"Bucket": "artifacts", "Key": "workers/desktop/heartbeat.json"}]
 
 
 def test_a_stale_heartbeat_notifies_once_then_recovery_notifies_once() -> None:

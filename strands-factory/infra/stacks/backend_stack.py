@@ -304,7 +304,9 @@ class BackendStack(Stack):
                 effect=iam.Effect.DENY,
                 actions=["bedrock:TagResource", "bedrock:UntagResource"],
                 resources=["*"],
-                conditions={"StringEquals": {f"aws:ResourceTag/{MANAGED_BY_TAG_KEY}": naming.infra_tag}},
+                conditions={
+                    "StringEquals": {f"aws:ResourceTag/{MANAGED_BY_TAG_KEY}": naming.infra_tag}
+                },
             )
         )
 

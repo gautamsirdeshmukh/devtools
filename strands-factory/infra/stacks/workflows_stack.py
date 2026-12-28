@@ -76,7 +76,11 @@ def target_input(entry: WorkflowSchedule, runtime_arn: str) -> str:
         "trigger": "schedule",
     }
     return json.dumps(
-        {"AgentRuntimeArn": runtime_arn, "RuntimeSessionId": session_id(entry), "Payload": json.dumps(payload)}
+        {
+            "AgentRuntimeArn": runtime_arn,
+            "RuntimeSessionId": session_id(entry),
+            "Payload": json.dumps(payload),
+        }
     )
 
 
@@ -154,8 +158,12 @@ class WorkflowsStack(Stack):
         )
         self._grant_framework(role, runs, metrics_namespace)
         self._grant_pr_review_refresh(
-            role, naming=naming, secret_arn=secret_arn, memory_id=pr_review_memory_id,
-            decider_endpoint=pr_review_decider_endpoint, decider_region=decider_region,
+            role,
+            naming=naming,
+            secret_arn=secret_arn,
+            memory_id=pr_review_memory_id,
+            decider_endpoint=pr_review_decider_endpoint,
+            decider_region=decider_region,
         )
 
         runtime = agentcore.Runtime(
@@ -191,7 +199,9 @@ class WorkflowsStack(Stack):
             },
         )
 
-        group = scheduler.CfnScheduleGroup(self, "ScheduleGroup", name=naming.workflows_schedule_group)
+        group = scheduler.CfnScheduleGroup(
+            self, "ScheduleGroup", name=naming.workflows_schedule_group
+        )
         group_arn = f"arn:{partition}:scheduler:{region}:{account}:schedule-group/{naming.workflows_schedule_group}"
         scheduler_role = iam.Role(
             self,
@@ -199,7 +209,9 @@ class WorkflowsStack(Stack):
             role_name=naming.workflows_scheduler_role,
             assumed_by=iam.ServicePrincipal(
                 "scheduler.amazonaws.com",
-                conditions={"StringEquals": {"aws:SourceAccount": account, "aws:SourceArn": group_arn}},
+                conditions={
+                    "StringEquals": {"aws:SourceAccount": account, "aws:SourceArn": group_arn}
+                },
             ),
             description="EventBridge Scheduler starts Strandly workflow runs on the workflows runtime.",
         )
@@ -234,7 +246,9 @@ class WorkflowsStack(Stack):
                     arn=INVOKE_RUNTIME_TARGET,
                     role_arn=scheduler_role.role_arn,
                     input=target_input(entry, runtime.agent_runtime_arn),
-                    dead_letter_config=scheduler.CfnSchedule.DeadLetterConfigProperty(arn=dlq.queue_arn),
+                    dead_letter_config=scheduler.CfnSchedule.DeadLetterConfigProperty(
+                        arn=dlq.queue_arn
+                    ),
                     # A retried fire that did start is rejected by the run lock; past an hour the
                     # next day's run covers the span anyway.
                     retry_policy=scheduler.CfnSchedule.RetryPolicyProperty(
@@ -268,7 +282,9 @@ class WorkflowsStack(Stack):
             "DeadLetterAlarm",
             alarm_name=f"{naming.hyphen}-workflows-undelivered",
             alarm_description="A workflow schedule could not start its run (message in the workflows DLQ). No actions.",
-            metric=dlq.metric_approximate_number_of_messages_visible(period=Duration.minutes(5), statistic="Maximum"),
+            metric=dlq.metric_approximate_number_of_messages_visible(
+                period=Duration.minutes(5), statistic="Maximum"
+            ),
             threshold=1,
             evaluation_periods=1,
             comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
@@ -281,12 +297,19 @@ class WorkflowsStack(Stack):
         CfnOutput(self, "WorkflowRunsTableName", value=runs.table_name)
         CfnOutput(self, "WorkflowsDeadLetterQueueUrl", value=dlq.queue_url)
 
-    def _grant_framework(self, role: iam.Role, runs: dynamodb.Table, metrics_namespace: str) -> None:
+    def _grant_framework(
+        self, role: iam.Role, runs: dynamodb.Table, metrics_namespace: str
+    ) -> None:
         """What every run needs: its rows and lock in the run table, and its outcome metric."""
         role.add_to_policy(
             iam.PolicyStatement(
                 sid="WorkflowRunTable",
-                actions=["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query"],
+                actions=[
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:DeleteItem",
+                    "dynamodb:Query",
+                ],
                 resources=[runs.table_arn],
             )
         )
@@ -294,21 +317,31 @@ class WorkflowsStack(Stack):
             iam.PolicyStatement(
                 sid="WorkflowMetrics",
                 actions=["cloudwatch:PutMetricData"],
-                resources=["*"],  # PutMetricData takes no resource; the namespace condition scopes it
+                resources=[
+                    "*"
+                ],  # PutMetricData takes no resource; the namespace condition scopes it
                 conditions={"StringEquals": {"cloudwatch:namespace": metrics_namespace}},
             )
         )
 
     def _grant_pr_review_refresh(
-        self, role: iam.Role, *, naming: Naming, secret_arn: str, memory_id: str,
-        decider_endpoint: str, decider_region: str,
+        self,
+        role: iam.Role,
+        *,
+        naming: Naming,
+        secret_arn: str,
+        memory_id: str,
+        decider_endpoint: str,
+        decider_region: str,
     ) -> None:
         region, account, partition = self.region, self.account, self.partition
         role.add_to_policy(
             iam.PolicyStatement(
                 sid="PrReviewDecider",
                 actions=["sagemaker:InvokeEndpoint"],
-                resources=[f"arn:{partition}:sagemaker:{decider_region}:{account}:endpoint/{decider_endpoint.lower()}"],
+                resources=[
+                    f"arn:{partition}:sagemaker:{decider_region}:{account}:endpoint/{decider_endpoint.lower()}"
+                ],
             )
         )
         role.add_to_policy(
@@ -316,18 +349,24 @@ class WorkflowsStack(Stack):
                 sid="PrReviewMemoryWrite",
                 # Ingest only: send events, and list records to watch extraction settle. No delete.
                 actions=["bedrock-agentcore:CreateEvent", "bedrock-agentcore:ListMemoryRecords"],
-                resources=[f"arn:{partition}:bedrock-agentcore:{region}:{account}:memory/{memory_id}"],
+                resources=[
+                    f"arn:{partition}:bedrock-agentcore:{region}:{account}:memory/{memory_id}"
+                ],
             )
         )
         role.add_to_policy(
             iam.PolicyStatement(
-                sid="ConfigSecretGitHubToken", actions=["secretsmanager:GetSecretValue"], resources=[secret_arn]
+                sid="ConfigSecretGitHubToken",
+                actions=["secretsmanager:GetSecretValue"],
+                resources=[secret_arn],
             )
         )
         role.add_to_policy(
             iam.PolicyStatement(
                 sid="PeopleDirectoryRead",
-                actions=["dynamodb:Scan"],  # team = enabled rows with a GitHub login; seniors = rows flagged senior_plus
+                actions=[
+                    "dynamodb:Scan"
+                ],  # team = enabled rows with a GitHub login; seniors = rows flagged senior_plus
                 resources=[dynamodb_table_arn(naming.people_table, region=region, account=account)],
             )
         )

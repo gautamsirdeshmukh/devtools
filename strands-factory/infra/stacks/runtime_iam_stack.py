@@ -111,7 +111,9 @@ class RuntimeIamStack(Stack):
         if run_ledger_table:
             ledger_arn = f"arn:aws:dynamodb:{self.region}:{self.account}:table/{run_ledger_table}"
             statements.append(
-                iam.PolicyStatement(sid="RunLedger", actions=["dynamodb:PutItem"], resources=[ledger_arn])
+                iam.PolicyStatement(
+                    sid="RunLedger", actions=["dynamodb:PutItem"], resources=[ledger_arn]
+                )
             )
             # The `sessions` tool: list runs newest-first on the recent GSI, and read session titles
             # (only the session-title rows of the base table).
@@ -150,16 +152,22 @@ class RuntimeIamStack(Stack):
                 )
             )
         if session_bucket:
-            statements.extend(session_store_statements(
+            statements.extend(
+                session_store_statements(
                     session_bucket, naming, self.region, self.account, write=True
-                ))
+                )
+            )
             # Chat attachments: read-only. The runtime presigns each file's download for the sandbox
             # (signed by this role, so SessionStoreKey's decrypt covers SSE-KMS).
-            statements.extend(session_upload_statements(
+            statements.extend(
+                session_upload_statements(
                     session_bucket, naming, self.region, self.account, write=False
-                ))
+                )
+            )
             # Audio attachments the model cannot hear: Amazon Transcribe jobs over those uploads.
-            statements.extend(transcription_statements(session_bucket, naming, self.region, self.account))
+            statements.extend(
+                transcription_statements(session_bucket, naming, self.region, self.account)
+            )
         if config_secret_arn:
             # Let the runtime read the config secret at startup (Config.load with STRANDLY_SECRETS_ARN)
             # so rotating the GitHub token / backend ids is a secret update — no runtime redeploy. The

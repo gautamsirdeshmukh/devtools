@@ -45,9 +45,15 @@ class RuntimeAccessStack(Stack):
             raise ValueError("RuntimeAccessStack needs at least one invoker role ARN")
         endpoint_arn = endpoint_arn_of(runtime_arn)
         agentcore.CfnResourcePolicy(
-            self, "RuntimeInvokePolicy", resource_arn=runtime_arn, policy=invoke_policy(runtime_arn, invoker_arns)
+            self,
+            "RuntimeInvokePolicy",
+            resource_arn=runtime_arn,
+            policy=invoke_policy(runtime_arn, invoker_arns),
         )
         agentcore.CfnResourcePolicy(
-            self, "EndpointInvokePolicy", resource_arn=endpoint_arn, policy=invoke_policy(endpoint_arn, invoker_arns)
+            self,
+            "EndpointInvokePolicy",
+            resource_arn=endpoint_arn,
+            policy=invoke_policy(endpoint_arn, invoker_arns),
         )
         CfnOutput(self, "RuntimeInvokers", value=",".join(invoker_arns))

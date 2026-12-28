@@ -195,7 +195,9 @@ def build_plan(vectors: Iterable[dict[str, Any]]) -> Plan:
         except (TypeError, ValueError):
             plan.rejects["unreadable AMAZON_BEDROCK_METADATA"] += 1
             continue
-        source = (bedrock.get("source") or {}).get("sourceLocation") or bedrock.get("sourceDocumentId")
+        source = (bedrock.get("source") or {}).get("sourceLocation") or bedrock.get(
+            "sourceDocumentId"
+        )
         if not isinstance(source, str) or not source:
             plan.rejects["no source document id"] += 1
             continue
@@ -239,11 +241,15 @@ def _mask(namespace: str, show: bool) -> str:
     return f"/facts/{PERSONAL_PREFIX}…{uid[-3:]}/"
 
 
-def report(plan: Plan, *, show_namespaces: bool = False, out: Callable[[str], None] = print) -> None:
+def report(
+    plan: Plan, *, show_namespaces: bool = False, out: Callable[[str], None] = print
+) -> None:
     per = plan.per_namespace()
     personal = {ns: n for ns, n in per.items() if ns != TEAM_NAMESPACE}
     out(f"vectors read:          {plan.vectors}")
-    out(f"source documents:      {plan.documents} ({plan.multi_chunk_documents} with more than one chunk)")
+    out(
+        f"source documents:      {plan.documents} ({plan.multi_chunk_documents} with more than one chunk)"
+    )
     out(f"records to write:      {len(plan.records)}")
     out(f"  team ({TEAM_NAMESPACE}): {per.get(TEAM_NAMESPACE, 0)}")
     out(f"  personal:            {sum(personal.values())} across {len(personal)} namespaces")
@@ -254,7 +260,9 @@ def report(plan: Plan, *, show_namespaces: bool = False, out: Callable[[str], No
     out(f"rejects:               {sum(plan.rejects.values())}")
     for reason, n in sorted(plan.rejects.items()):
         out(f"    {reason}: {n}")
-    out(f"BatchCreateMemoryRecords calls: {(len(plan.records) + BATCH_SIZE - 1) // BATCH_SIZE} (≤{BATCH_SIZE} each)")
+    out(
+        f"BatchCreateMemoryRecords calls: {(len(plan.records) + BATCH_SIZE - 1) // BATCH_SIZE} (≤{BATCH_SIZE} each)"
+    )
 
 
 # --- writing and verifying ---------------------------------------------------------------------
@@ -268,7 +276,11 @@ def _code(error: BaseException) -> str:
 
 
 def call_with_backoff(
-    fn: Callable[..., Any], *, attempts: int = 8, base: float = 0.5, sleep: Callable[[float], None] = time.sleep,
+    fn: Callable[..., Any],
+    *,
+    attempts: int = 8,
+    base: float = 0.5,
+    sleep: Callable[[float], None] = time.sleep,
     **params: Any,
 ) -> Any:
     for attempt in range(attempts):
@@ -288,7 +300,11 @@ def existing_migration_ids(
     found: set[str] = set()
     token: str | None = None
     while True:
-        params: dict[str, Any] = {"memoryId": memory_id, "namespace": namespace, "maxResults": LIST_PAGE}
+        params: dict[str, Any] = {
+            "memoryId": memory_id,
+            "namespace": namespace,
+            "maxResults": LIST_PAGE,
+        }
         if token:
             params["nextToken"] = token
         page = call_with_backoff(client.list_memory_records, sleep=sleep, **params)
@@ -340,12 +356,17 @@ def apply(
             result.written += len(response.get("successfulRecords") or [])
             for failure in response.get("failedRecords") or []:
                 result.failed.append(
-                    (str(failure.get("requestIdentifier")), str(failure.get("errorMessage") or failure.get("errorCode")))
+                    (
+                        str(failure.get("requestIdentifier")),
+                        str(failure.get("errorMessage") or failure.get("errorCode")),
+                    )
                 )
             if pause:
                 sleep(pause)
-        out(f"applied {namespace if namespace == TEAM_NAMESPACE else 'a personal namespace'}: "
-            f"{len(todo)} sent, {len(records) - len(todo)} already present")
+        out(
+            f"applied {namespace if namespace == TEAM_NAMESPACE else 'a personal namespace'}: "
+            f"{len(todo)} sent, {len(records) - len(todo)} already present"
+        )
     return result
 
 
@@ -364,8 +385,10 @@ def verify(
         wanted = {r.request_id for r in plan.records if r.namespace == namespace}
         missing = len(wanted - present)
         ok = ok and missing == 0
-        out(f"verify {_mask(namespace, show_namespaces)}: expected {expected}, present {len(present & wanted)}, "
-            f"missing {missing}")
+        out(
+            f"verify {_mask(namespace, show_namespaces)}: expected {expected}, present {len(present & wanted)}, "
+            f"missing {missing}"
+        )
     return ok
 
 
@@ -375,18 +398,24 @@ def verify(
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     src = p.add_mutually_exclusive_group(required=True)
-    src.add_argument("--from-file", type=Path, help="a dump of list-vectors --return-metadata output")
+    src.add_argument(
+        "--from-file", type=Path, help="a dump of list-vectors --return-metadata output"
+    )
     src.add_argument("--vector-bucket", help="the S3 Vectors bucket behind the knowledge base")
     p.add_argument("--index", help="the S3 Vectors index (with --vector-bucket)")
     p.add_argument("--region")
     p.add_argument("--profile")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="read only and report (the default)")
-    mode.add_argument("--apply", action="store_true", help="write the records (needs --memory-id and --yes)")
+    mode.add_argument(
+        "--apply", action="store_true", help="write the records (needs --memory-id and --yes)"
+    )
     mode.add_argument("--verify", action="store_true", help="count migrated records per namespace")
     p.add_argument("--memory-id")
     p.add_argument("--yes", action="store_true", help="confirm --apply")
-    p.add_argument("--show-namespaces", action="store_true", help="print personal namespaces unmasked")
+    p.add_argument(
+        "--show-namespaces", action="store_true", help="print personal namespaces unmasked"
+    )
     return p
 
 
@@ -419,7 +448,9 @@ def main(argv: list[str] | None = None, *, session: Any | None = None) -> int:
     memory = session.client("bedrock-agentcore")
     if args.apply:
         result = apply(plan, memory, args.memory_id)
-        print(f"written {result.written}, already present {result.skipped}, failed {len(result.failed)}")
+        print(
+            f"written {result.written}, already present {result.skipped}, failed {len(result.failed)}"
+        )
         for request_id, reason in result.failed[:20]:
             print(f"  failed {request_id}: {reason}")
     ok = verify(plan, memory, args.memory_id, show_namespaces=args.show_namespaces)

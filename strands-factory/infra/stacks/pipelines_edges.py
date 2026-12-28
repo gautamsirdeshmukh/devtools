@@ -388,6 +388,16 @@ class Edges(Construct):
                 resources=[artifacts.arn_for_objects("workers/*")],
             )
         )
+        # Without list permission S3 answers a missing heartbeat with 403, which the check must
+        # not read as "missing"; listing the heartbeat prefix makes a missing one a 404.
+        self.worker_check.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="ListHeartbeats",
+                actions=["s3:ListBucket"],
+                resources=[artifacts.bucket_arn],
+                conditions={"StringLike": {"s3:prefix": ["workers/*"]}},
+            )
+        )
         self.worker_check.add_to_role_policy(
             iam.PolicyStatement(
                 sid="ReadQueueAge",

@@ -367,7 +367,9 @@ class AgentRuntimeStack(Stack):
                 conditions={"StringEquals": {"aws:CalledViaLast": "bedrock.amazonaws.com"}},
             )
         )
-        directory = f"arn:aws:bedrock-agentcore:{region}:{account}:workload-identity-directory/default"
+        directory = (
+            f"arn:aws:bedrock-agentcore:{region}:{account}:workload-identity-directory/default"
+        )
         vault = f"arn:aws:bedrock-agentcore:{region}:{account}:token-vault/default"
         own_identities = [f"{directory}/workload-identity/{name}-*" for name in runtime_names]
         role.add_to_policy(

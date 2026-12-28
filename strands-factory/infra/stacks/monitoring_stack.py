@@ -587,7 +587,9 @@ class MonitoringStack(Stack):
 
         if runtime_arn:
             agent_id = runtime_id_from_arn(runtime_arn)
-            agent_retention = bound_runtime_log_retention(self, "AgentRuntimeLogRetention", agent_id)
+            agent_retention = bound_runtime_log_retention(
+                self, "AgentRuntimeLogRetention", agent_id
+            )
             agent_logs = logs.LogGroup.from_log_group_name(
                 self, "AgentRuntimeLogs", runtime_log_group_name(agent_id)
             )
@@ -656,7 +658,6 @@ class MonitoringStack(Stack):
                 )
             )
         return alarms
-
 
     def _sandbox_ttl_alarms(self, naming: Naming) -> list[cw.Alarm]:
         """Alarms for the sandbox sessions' sliding TTL (SandboxStack's Scheduler group + harness).

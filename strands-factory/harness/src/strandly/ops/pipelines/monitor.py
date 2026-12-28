@@ -35,8 +35,11 @@ def heartbeat_key(worker: str) -> str:
 def offline_reason(
     now: datetime, heartbeat_at: datetime | None, oldest_unclaimed: timedelta | None
 ) -> str | None:
-    """Why the worker is offline (``heartbeat`` or ``unclaimed_jobs``), or ``None`` when online."""
-    if heartbeat_at is None or now - heartbeat_at > HEARTBEAT_STALE:
+    """Why the worker is offline (``never_seen``, ``heartbeat`` or ``unclaimed_jobs``), or ``None``
+    when online. ``never_seen``: no heartbeat was ever written, so the worker never started."""
+    if heartbeat_at is None:
+        return "never_seen"
+    if now - heartbeat_at > HEARTBEAT_STALE:
         return "heartbeat"
     if oldest_unclaimed is not None and oldest_unclaimed > UNCLAIMED:
         return "unclaimed_jobs"

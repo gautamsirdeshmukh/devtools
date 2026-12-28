@@ -56,10 +56,16 @@ def export_requirements(dest: Path) -> None:
         cmd += ["--no-emit-package", package]
     subprocess.run(cmd, check=True, cwd=REPO_ROOT / "workflows")
     lines = dest.read_text().splitlines()
-    pinned = {line.split("==", 1)[0].strip().lower() for line in lines if "==" in line and not line.startswith(" ")}
+    pinned = {
+        line.split("==", 1)[0].strip().lower()
+        for line in lines
+        if "==" in line and not line.startswith(" ")
+    }
     missing = [pkg for pkg in REQUIRED_PINS if pkg not in pinned]
     if missing:
-        raise RuntimeError(f"uv export produced no pin for {missing} (is workflows/uv.lock complete?)")
+        raise RuntimeError(
+            f"uv export produced no pin for {missing} (is workflows/uv.lock complete?)"
+        )
     if any(line.startswith(("-e ", "./", "../", "file:")) for line in lines):
         raise RuntimeError(f"a local requirement survived in {dest}")
 
@@ -91,9 +97,14 @@ def build(out: Path) -> int:
     for cache in out.rglob("__pycache__"):
         shutil.rmtree(cache, ignore_errors=True)
     size = bundle_size(out)
-    print(f">> workflows bundle {out}: {size / 1024 / 1024:.1f} MiB uncompressed, {fixed} shebang(s) fixed")
+    print(
+        f">> workflows bundle {out}: {size / 1024 / 1024:.1f} MiB uncompressed, {fixed} shebang(s) fixed"
+    )
     if size > MAX_UNCOMPRESSED_BYTES:
-        print(f"!! bundle exceeds AgentCore's {MAX_UNCOMPRESSED_BYTES // 1024 // 1024} MB code limit", file=sys.stderr)
+        print(
+            f"!! bundle exceeds AgentCore's {MAX_UNCOMPRESSED_BYTES // 1024 // 1024} MB code limit",
+            file=sys.stderr,
+        )
         return 1
     return 0
 
