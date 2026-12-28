@@ -152,8 +152,14 @@ impl Config {
     ///
     /// Returns why the definitions or the directories can't be used.
     pub async fn build(self) -> Result<(Arc<Poller>, Heartbeat), String> {
+        // A fresh credentials chain per resolution, so expired source credentials recover after
+        // the desktop signs in again, without a restart (see `credentials`).
         let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest())
-            .region(aws_config::Region::new(self.region.clone()));
+            .region(aws_config::Region::new(self.region.clone()))
+            .credentials_provider(crate::credentials::Fresh::default_chain(
+                self.region.clone(),
+                self.aws_profile.clone(),
+            ));
         if let Some(profile) = &self.aws_profile {
             loader = loader.profile_name(profile);
         }

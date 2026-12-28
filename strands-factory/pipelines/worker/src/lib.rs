@@ -13,6 +13,7 @@ pub mod aws;
 pub mod chain;
 pub mod cli;
 pub mod config;
+pub mod credentials;
 pub mod gate;
 pub mod git;
 pub mod job;
