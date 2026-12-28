@@ -510,11 +510,24 @@ fn start_from(
                 .args(["merge-tree", "--write-tree", &head, &tip])
                 .output()
                 .map_err(|e| format!("git merge-tree: {e}"))?;
-            if !merged.status.success() {
-                return Err(format!(
-                    "{}:{} conflicts with the units merged before it",
-                    branch.repo, branch.branch
-                ));
+            match merged.status.code() {
+                Some(0) => {}
+                // merge-tree exits 1 for a clean "these conflict" answer; anything else is git
+                // failing to merge at all (unrelated histories, missing objects).
+                Some(1) => {
+                    return Err(format!(
+                        "{}:{} conflicts with the units merged before it",
+                        branch.repo, branch.branch
+                    ));
+                }
+                _ => {
+                    return Err(format!(
+                        "merging {}:{}: {}",
+                        branch.repo,
+                        branch.branch,
+                        String::from_utf8_lossy(&merged.stderr).trim()
+                    ));
+                }
             }
             let tree = String::from_utf8_lossy(&merged.stdout)
                 .lines()

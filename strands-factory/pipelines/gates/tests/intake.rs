@@ -54,7 +54,7 @@ fn repos(root: &Path) -> Result<(String, String), Error> {
     for repo in ["up/sdk", "agent/sdk"] {
         let bare = root.join("git").join(format!("{repo}.git"));
         std::fs::create_dir_all(&bare)?;
-        git(&bare, &["init", "-q", "--bare"])?;
+        git(&bare, &["init", "-q", "--bare", "-b", "main"])?;
     }
     let up = root.join("git/up/sdk.git").display().to_string();
     git(
@@ -287,6 +287,27 @@ fn conflicting_dependencies_fail_intake_naming_the_branch() -> Result<(), Error>
         .err()
         .unwrap_or_default();
     assert!(error.contains("agent/sdk:unit-y conflicts"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn a_dependency_git_cannot_merge_fails_with_gits_reason_not_as_a_conflict() -> Result<(), Error> {
+    let f = fixture()?;
+    // A root commit shares no history with upstream: git refuses the merge outright.
+    let work = f.root.join("unit-orphan");
+    std::fs::create_dir_all(&work)?;
+    git(&work, &["init", "-q", "-b", "main"])?;
+    std::fs::write(work.join("b.py"), "y = 1\n")?;
+    git(&work, &["add", "-A"])?;
+    git(&work, &["commit", "-qm", "orphan"])?;
+    let fork = f.root.join("git/agent/sdk.git").display().to_string();
+    git(&work, &["push", "-q", &fork, "HEAD:refs/heads/unit-z"])?;
+    let error = run_from(&f, "run-u4", &["unit-z"])
+        .err()
+        .unwrap_or_default();
+    assert!(error.contains("merging agent/sdk:unit-z"), "{error}");
+    assert!(error.contains("unrelated histories"), "{error}");
+    assert!(!error.contains("conflicts"), "{error}");
     Ok(())
 }
 
