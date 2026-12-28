@@ -3,9 +3,17 @@
 
 Reads facts and preferences from the source namespaces, then writes them into the deployment's
 personal namespaces for that person (``/facts/<actor>/`` and ``/preferences/<actor>/``, where
-``<actor>`` is ``slack-user-<Slack user id>``). It is idempotent: a record whose text already
-exists in the target namespace is skipped, and each write's request identifier and client token
-derive from the source record. ``--dry-run`` reads only and reports what it would copy.
+``<actor>`` is ``slack-user-<Slack user id>``). It is idempotent, including a rerun right after a
+run, while the target's listing still lags its writes:
+
+- each record is written on its own, with a client token derived from its source record, so the
+  service treats a repeated write of the same record as the same request;
+- each record carries its content hash (``migrated_content_sha256``) and source
+  (``migrated_from``) as metadata, and a record whose hash or text is already in the target
+  namespace is skipped;
+- after writing, the run waits until every written record is listed, so the next run sees them.
+
+``--dry-run`` reads only and reports what it would copy.
 
 Usage::
 
@@ -24,11 +32,14 @@ import hashlib
 import json
 import re
 import sys
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from typing import Any
 
 _SLACK_USER = re.compile(r"^[UW][A-Z0-9]{2,20}$")
-BATCH = 25
+HASH_KEY = "migrated_content_sha256"
+SOURCE_KEY = "migrated_from"
+VISIBLE_TIMEOUT_SECONDS = 300
 
 
 def records(client: Any, memory_id: str, namespace: str) -> Iterator[dict[str, Any]]:
@@ -52,6 +63,19 @@ def _key(text: str) -> str:
     return hashlib.sha256(" ".join(text.split()).casefold().encode()).hexdigest()
 
 
+def _keys(record: dict[str, Any]) -> set[str]:
+    """The content keys a target record answers to: its stored hash and its text's hash."""
+    keys = {_key(_text(record))}
+    stored = ((record.get("metadata") or {}).get(HASH_KEY) or {}).get("stringValue")
+    if stored:
+        keys.add(stored)
+    return keys
+
+
+def _existing(target: Any, memory_id: str, namespace: str) -> set[str]:
+    return {key for r in records(target, memory_id, namespace) for key in _keys(r)}
+
+
 def strategy_ids(control: Any, memory_id: str) -> dict[str, str]:
     """The target's strategy id by kind (``SEMANTIC`` for facts, ``USER_PREFERENCE``)."""
     strategies = control.get_memory(memoryId=memory_id)["memory"].get("strategies") or []
@@ -62,7 +86,7 @@ def plan(source: Any, target: Any, args: argparse.Namespace) -> list[dict[str, A
     actor = f"slack-user-{args.slack_user}"
     destinations = {"facts": f"/facts/{actor}/", "preferences": f"/preferences/{actor}/"}
     existing = {
-        kind: {_key(_text(r)) for r in records(target, args.target_memory, namespace)}
+        kind: _existing(target, args.target_memory, namespace)
         for kind, namespace in destinations.items()
     }
     planned: list[dict[str, Any]] = []
@@ -79,6 +103,8 @@ def plan(source: Any, target: Any, args: argparse.Namespace) -> list[dict[str, A
                     "kind": kind,
                     "namespace": destinations[kind],
                     "text": text,
+                    "key": key,
+                    "source": f"{args.source_memory}:{record.get('memoryRecordId')}",
                     "timestamp": record.get("createdAt"),
                     "request_id": hashlib.sha256(
                         f"{args.source_memory}:{record.get('memoryRecordId')}".encode()
@@ -91,33 +117,57 @@ def plan(source: Any, target: Any, args: argparse.Namespace) -> list[dict[str, A
 def write(
     target: Any, memory_id: str, planned: list[dict[str, Any]], strategies: dict[str, str]
 ) -> int:
+    """Writes each planned record on its own, with a client token from its source record."""
     kinds = {"facts": "SEMANTIC", "preferences": "USER_PREFERENCE"}
-    written = 0
-    for start in range(0, len(planned), BATCH):
-        batch = planned[start : start + BATCH]
-        entries = []
-        for item in batch:
-            entry: dict[str, Any] = {
-                "requestIdentifier": item["request_id"],
-                "namespaces": [item["namespace"]],
-                "content": {"text": item["text"]},
-                "timestamp": item["timestamp"],
-            }
-            strategy = strategies.get(kinds[item["kind"]])
-            if strategy:
-                entry["memoryStrategyId"] = strategy
-            entries.append(entry)
-        token = hashlib.sha256("".join(i["request_id"] for i in batch).encode()).hexdigest()[:64]
+    for item in planned:
+        entry: dict[str, Any] = {
+            "requestIdentifier": item["request_id"],
+            "namespaces": [item["namespace"]],
+            "content": {"text": item["text"]},
+            "timestamp": item["timestamp"],
+            "metadata": {
+                HASH_KEY: {"stringValue": item["key"]},
+                SOURCE_KEY: {"stringValue": item["source"][:1024]},
+            },
+        }
+        strategy = strategies.get(kinds[item["kind"]])
+        if strategy:
+            entry["memoryStrategyId"] = strategy
         response = target.batch_create_memory_records(
-            memoryId=memory_id, records=entries, clientToken=token
+            memoryId=memory_id,
+            records=[entry],
+            clientToken=hashlib.sha256(item["request_id"].encode()).hexdigest()[:64],
         )
         failed = response.get("failedRecords") or []
         if failed:
-            raise RuntimeError(
-                f"{len(failed)} records failed: {json.dumps(failed, default=str)[:1000]}"
-            )
-        written += len(batch)
-    return written
+            raise RuntimeError(f"record failed: {json.dumps(failed, default=str)[:1000]}")
+    return len(planned)
+
+
+def wait_visible(
+    target: Any,
+    memory_id: str,
+    planned: list[dict[str, Any]],
+    *,
+    timeout: float = VISIBLE_TIMEOUT_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> bool:
+    """Waits until every written record is listed in its namespace, or ``timeout`` passes."""
+    wanted: dict[str, set[str]] = {}
+    for item in planned:
+        wanted.setdefault(item["namespace"], set()).add(item["key"])
+    deadline = clock() + timeout
+    while True:
+        missing = {
+            namespace: keys - _existing(target, memory_id, namespace)
+            for namespace, keys in wanted.items()
+        }
+        if not any(missing.values()):
+            return True
+        if clock() >= deadline:
+            return False
+        sleep(5)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -150,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         summary["written"] = write(
             target, args.target_memory, planned, strategy_ids(control, args.target_memory)
         )
+        summary["visible"] = wait_visible(target, args.target_memory, planned)
     print(json.dumps(summary))
     return 0
 
