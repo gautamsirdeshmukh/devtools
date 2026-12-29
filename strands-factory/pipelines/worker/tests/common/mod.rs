@@ -152,6 +152,8 @@ impl Queue for MemQueue {
 #[derive(Default)]
 pub struct MemCallbacks {
     pub heartbeats: Mutex<u32>,
+    /// Heartbeats per callback.
+    pub beats: Mutex<std::collections::HashMap<String, u32>>,
     pub succeeded: Mutex<Vec<(String, Value)>>,
     pub failed: Mutex<Vec<(String, String)>>,
     /// Callbacks that are closed.
@@ -177,6 +179,7 @@ impl Callbacks for MemCallbacks {
                 *beats += 1;
                 *beats
             };
+            *lock(&self.beats).entry(callback.to_owned()).or_default() += 1;
             if lock(&self.close_after).is_some_and(|n| beats > n) {
                 lock(&self.closed).push(callback.to_owned());
             }

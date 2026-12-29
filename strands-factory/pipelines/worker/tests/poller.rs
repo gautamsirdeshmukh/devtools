@@ -19,6 +19,10 @@ struct Rig {
 }
 
 fn rig(visibility: Duration) -> Result<Rig, String> {
+    rig_with(visibility, 8)
+}
+
+fn rig_with(visibility: Duration, concurrency: usize) -> Result<Rig, String> {
     let kit = Kit::new()?;
     let queue = Arc::new(MemQueue::default());
     let callbacks = Arc::new(MemCallbacks::default());
@@ -26,7 +30,7 @@ fn rig(visibility: Duration) -> Result<Rig, String> {
         kit.worker.clone(),
         queue.clone(),
         callbacks.clone(),
-        8,
+        concurrency,
         visibility,
     );
     Ok(Rig {
@@ -254,5 +258,42 @@ async fn a_duplicate_delivery_of_a_running_job_is_ignored() -> TestResult {
     assert!(poll_until(&rig, |r| !lock(&r.queue.deleted).is_empty()).await);
     assert_eq!(rig.kit.calls("claude").len(), 1);
     assert_eq!(*lock(&rig.queue.deleted), ["r-1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_waiting_for_a_slot_is_heartbeated_and_hidden_so_it_never_times_out() -> TestResult {
+    // One slot, two jobs: the second waits the whole first job for its slot. The orchestrator's
+    // heartbeat timeout runs from the moment it sent the job, so the wait must be heartbeated.
+    let rig = rig_with(Duration::from_secs(3), 1)?;
+    rig.kit.plan("claude", &["hang", "ok"])?;
+    let limits = Limits {
+        timeout_secs: 4,
+        heartbeat_secs: 3,
+    };
+    let first = Kit::job("planner", "plan", rig.kit.planner_input(), limits);
+    let second = Kit::job(
+        "planner",
+        "plan",
+        rig.kit.planner_input(),
+        Limits {
+            timeout_secs: 60,
+            heartbeat_secs: 3,
+        },
+    );
+    rig.queue.push(Kit::envelope(first, "cb-1"), "r-1");
+    rig.queue.push(Kit::envelope(second, "cb-2"), "r-2");
+    assert!(poll_until(&rig, |r| lock(&r.callbacks.succeeded).len() == 2).await);
+    let succeeded = lock(&rig.callbacks.succeeded).clone();
+    assert_eq!(succeeded[0].0, "cb-1", "the first job ran first");
+    let beats = lock(&rig.callbacks.beats).get("cb-2").copied().unwrap_or(0);
+    assert!(
+        beats >= 3,
+        "the waiting job was heartbeated while it waited: {beats}"
+    );
+    assert!(
+        lock(&rig.queue.visibility).iter().any(|(r, _)| r == "r-2"),
+        "the waiting job was kept hidden"
+    );
     Ok(())
 }
