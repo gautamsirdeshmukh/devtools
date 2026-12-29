@@ -167,11 +167,12 @@ def _dynamo_actions_by_table(t: Template) -> dict[str, set[str]]:
     return out
 
 
-def test_orchestrator_writes_run_events_and_packets_but_cannot_read_run_events(
+def test_orchestrator_writes_run_events_and_finds_its_last_one_and_packets(
     template: Template,
 ) -> None:
     assert _dynamo_actions_by_table(template) == {
-        "example-agent-dev-pipeline-runs": {"dynamodb:PutItem"},
+        # Events, and the query for a redriven run's last event (its new attempt appends).
+        "example-agent-dev-pipeline-runs": {"dynamodb:PutItem", "dynamodb:Query"},
         # A packet's conditional put, the read that tells its own retried write apart, and an
         # epic's query of its unit reports.
         "example-agent-dev-pipelines-control": {
