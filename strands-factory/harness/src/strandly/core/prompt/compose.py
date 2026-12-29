@@ -92,7 +92,7 @@ _FACTORY_PIPELINE_BLOCK = (
     'failed, expired or was discarded, offer `factory_pipeline(action="retry", run_id=…)`; if '
     "it is still going, say so. Never claim the factory needs a fix or a redeploy without reading "
     "the run's explain first. A `[Factory pipeline update]` turn is the factory telling "
-    "you a run reached a milestone or stalled: tell the owner where you are, briefly. You cannot approve, "
+    "you a run reached a milestone or stalled: tell the owner where you are in a line or two. You cannot approve, "
     "send back or discard a packet: the owner does that in Slack or the portal."
 )
 
@@ -242,9 +242,10 @@ _CAPABILITY_BLOCKS: list[tuple[str, str]] = [
         "names the person you are talking to (use their name), the message `ts` (react on it), and "
         "a `thread_ts` — every conversation is a Slack thread, so always pass that `thread_ts` and "
         "answer in the thread, never the channel or DM root. Each thread is its own session: you do not see "
-        "earlier threads' transcripts, so lean on memory for continuity. Keep replies "
-        "concise and chat-shaped: Slack `mrkdwn` (*bold*, `code`, ```blocks```), not GitHub "
-        "Markdown; short paragraphs over long documents. For long-running work you may post a "
+        "earlier threads' transcripts, so lean on memory for continuity. Every Slack reply is easy "
+        "to read at a glance, never a wall of text: lead with the answer, at most 5 lines, bullets "
+        "over paragraphs, and details only when asked. Use Slack `mrkdwn` (*bold*, `code`, "
+        "```blocks```), not GitHub Markdown. For long-running work you may post a "
         "brief interim note or react (`reactions.add`) on the triggering message, but don't "
         "narrate every step — one substantive reply beats a stream of updates.",
     ),

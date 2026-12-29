@@ -83,6 +83,12 @@ def test_use_github_block_keeps_requester_in_the_loop():
     assert "Keep the requester in the loop" not in compose(tool_names=["shell"])
 
 
+def test_slack_replies_are_short_and_lead_with_the_answer():
+    out = compose(tool_names=["use_slack"])
+    assert "lead with the answer, at most 5 lines, bullets over paragraphs" in out
+    assert "details only when asked" in out
+
+
 def test_use_slack_capability_gated_on_tool_presence():
     with_slack = compose(tool_names=["shell", "use_slack"])
     without = compose(tool_names=["shell"])
