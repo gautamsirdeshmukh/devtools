@@ -96,6 +96,9 @@ class PipelinesClient:
     def get_run(self, run_id: str) -> dict[str, Any]:
         return self._request("GET", f"/runs/{_run(run_id)}")[1]
 
+    def explain_run(self, run_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/runs/{_run(run_id)}/explain")[1]
+
     def retry_run(self, run_id: str) -> dict[str, Any]:
         return self._request("POST", f"/runs/{_run(run_id)}/retry", accept=(200, 202))[1]
 

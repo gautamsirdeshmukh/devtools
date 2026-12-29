@@ -252,6 +252,9 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
 
     relay = os.environ["PIPELINES_RELAY_FUNCTION"]
     region = relay.split(":")[3] if relay.startswith("arn:") else None
+    now = datetime.now(UTC)
+    if os.environ.get("PIPELINES_RUN_TABLE"):
+        _check_stalls(boto3, now)
     return check(
         store=Store(boto3.client("dynamodb"), os.environ["PIPELINES_CONTROL_TABLE"]),
         s3=boto3.client("s3"),
@@ -261,5 +264,31 @@ def lambda_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]
         queue_name=os.environ["PIPELINES_DESKTOP_QUEUE_NAME"],
         worker=os.environ["PIPELINES_WORKER_ID"],
         relay=relay,
-        now=datetime.now(UTC),
+        now=now,
     )
+
+
+def _check_stalls(boto3: Any, now: datetime) -> None:
+    """Alert the runs that stopped moving; a failure here never stops the worker check."""
+    from strandly.ops.pipelines import stalls
+    from strandly.ops.pipelines.explain import Explainer
+    from strandly.ops.pipelines.runs import Runs
+
+    try:
+        store = Store(
+            boto3.client("dynamodb"),
+            os.environ["PIPELINES_CONTROL_TABLE"],
+            os.environ["PIPELINES_RUN_TABLE"],
+        )
+        explainer = Explainer(
+            store,
+            Runs(store, boto3.client("lambda"), os.environ["PIPELINES_ORCHESTRATOR"]),
+            s3=boto3.client("s3"),
+            sqs=boto3.client("sqs"),
+            bucket=os.environ["PIPELINES_ARTIFACTS_BUCKET"],
+            queue_url=os.environ.get("PIPELINES_DESKTOP_QUEUE_URL"),
+            worker=os.environ["PIPELINES_WORKER_ID"],
+        )
+        stalls.check(store, explainer, now)
+    except Exception:  # noqa: BLE001 — logged; the next check tries again
+        logger.exception("pipelines: the stall check failed")

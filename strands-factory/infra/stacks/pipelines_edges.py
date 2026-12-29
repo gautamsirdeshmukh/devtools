@@ -177,6 +177,9 @@ class Edges(Construct):
                 "PIPELINES_RELAY_PRINCIPALS": _csv(edges.relay_principals),
                 "PIPELINES_OWNER_PRINCIPALS": _csv(edges.owner_principals),
                 **({"PIPELINES_PORTAL_URL": edges.portal_url} if edges.portal_url else {}),
+                # Explain reads the worker's heartbeat and the desktop queue's depth.
+                "PIPELINES_DESKTOP_QUEUE_URL": desktop_jobs.queue_url,
+                "PIPELINES_WORKER_ID": WORKER_ID,
             },
         )
         control.grant(
@@ -188,6 +191,7 @@ class Edges(Construct):
         )
         runs.grant(self.api, "dynamodb:Query")
         artifacts.grant_read(self.api)
+        desktop_jobs.grant(self.api, "sqs:GetQueueAttributes")
         self.token_key.grant(self.api, "kms:GenerateMac", "kms:VerifyMac")
         self.api.add_to_role_policy(
             iam.PolicyStatement(
@@ -389,11 +393,30 @@ class Edges(Construct):
                 "PIPELINES_DESKTOP_QUEUE_NAME": desktop_jobs.queue_name,
                 "PIPELINES_WORKER_ID": WORKER_ID,
                 "PIPELINES_RELAY_FUNCTION": edges.relay_function_arn,
+                # The stall check explains every run still going.
+                "PIPELINES_RUN_TABLE": runs.table_name,
+                "PIPELINES_ORCHESTRATOR": orchestrator_live_arn,
+                "PIPELINES_DESKTOP_QUEUE_URL": desktop_jobs.queue_url,
                 # A backlog on a live worker is a metric, not a notice.
                 "STRANDLY_METRICS_NAMESPACE": f"{naming.metrics_namespace}/Pipelines",
             },
         )
-        control.grant(self.worker_check, "dynamodb:GetItem", "dynamodb:PutItem")
+        control.grant(
+            self.worker_check,
+            "dynamodb:GetItem",
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem",
+            "dynamodb:Query",
+        )
+        runs.grant(self.worker_check, "dynamodb:Query")
+        desktop_jobs.grant(self.worker_check, "sqs:GetQueueAttributes")
+        self.worker_check.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="ReadRunStatus",
+                actions=["lambda:ListDurableExecutionsByFunction"],
+                resources=[orchestrator_arn, orchestrator_live_arn],
+            )
+        )
         self.worker_check.add_to_role_policy(
             iam.PolicyStatement(
                 sid="ReadHeartbeat",

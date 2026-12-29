@@ -6,11 +6,13 @@
 //! object (or desktop jobs nobody claims) as the worker being offline and tells the owner.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio_util::sync::CancellationToken;
 
 use crate::aws::Store;
+use crate::poller::{THROTTLES, pace};
 
 /// The heartbeat object's key for the worker `id`.
 #[must_use]
@@ -41,6 +43,18 @@ impl Heartbeat {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let mut body = serde_json::json!({ "worker": self.id, "at": at, "running": running });
+        // How fast it runs, once the poller has started.
+        let max = pace::MAX.load(Ordering::Relaxed);
+        if max > 0 {
+            body["concurrency"] = pace::LIMIT.load(Ordering::Relaxed).into();
+            body["max_concurrency"] = max.into();
+            body["throttles"] = THROTTLES.load(Ordering::Relaxed).into();
+            body["backoffs"] = pace::BACKOFFS.load(Ordering::Relaxed).into();
+            let last = pace::LAST_BACKOFF.load(Ordering::Relaxed);
+            if last > 0 {
+                body["last_backoff_at"] = last.into();
+            }
+        }
         if stopping {
             body["stopping"] = serde_json::Value::Bool(true);
         }

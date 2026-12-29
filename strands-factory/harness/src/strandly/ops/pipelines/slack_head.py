@@ -671,6 +671,7 @@ NOTICE_HEADLINES = {
     "plan_ready": "plan ready",
     "needs_you": "needs you",
     "finished": "finished",
+    "stalled": "stalled: no progress for 2 hours",
 }
 FACTS_LIMIT = 2000
 
@@ -687,7 +688,7 @@ def wake_prompt(notice: Mapping[str, Any]) -> str:
         f"Facts: {facts}\n"
         "Tell the owner in this conversation, in a few lines and your own voice: what happened and "
         "what, if anything, they need to do. Approvals happen on the packet's buttons, not here. "
-        "Use factory_pipeline status for details before claiming anything beyond these facts."
+        "Use factory_pipeline explain for details before claiming anything beyond these facts."
     )
 
 
@@ -811,7 +812,10 @@ class SlackHead:
     def _claim(self, notice: Mapping[str, Any]) -> dict[str, Any]:
         origin = notice.get("origin") or {}
         if origin.get("kind") == "slack":
-            wake = {"kind": "slack", **{k: origin.get(k) for k in ("team", "channel", "thread_ts", "session_id")}}
+            wake = {
+                "kind": "slack",
+                **{k: origin.get(k) for k in ("team", "channel", "thread_ts", "session_id")},
+            }
         elif origin.get("kind") == "portal":
             wake = {"kind": "portal", "session_id": origin.get("session_id")}
         else:

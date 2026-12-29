@@ -63,6 +63,9 @@ class FakeApi:
     def get_run(self, run_id: str) -> dict[str, Any]:
         return {"run": {"run_id": run_id}}
 
+    def explain_run(self, run_id: str) -> dict[str, Any]:
+        return {"run_id": run_id, "summary": "Run r-1: running, plan critique."}
+
 
 # --- owner ---------------------------------------------------------------------------------------
 
@@ -271,19 +274,29 @@ class FakeLambda:
         return {"Payload": io.BytesIO(json.dumps(self.answer).encode())}
 
 
-def _meeting(user: str = OWNER_SLACK, answer: dict[str, Any] | None = None) -> tuple[Any, FakeLambda]:
+def _meeting(
+    user: str = OWNER_SLACK, answer: dict[str, Any] | None = None
+) -> tuple[Any, FakeLambda]:
     from strandly.tools.meetings import make_zoom_meeting
 
     fake = FakeLambda(answer or {"ok": True, "instance": "i-0123456789abcdef0"})
-    config = _config(STRANDLY_MEETING_JOIN_FUNCTION="arn:aws:lambda:us-east-1:1:function:join", STRANDLY_DISPLAY_NAME="Assistant")
+    config = _config(
+        STRANDLY_MEETING_JOIN_FUNCTION="arn:aws:lambda:us-east-1:1:function:join",
+        STRANDLY_DISPLAY_NAME="Assistant",
+    )
     return make_zoom_meeting(config, _dm(user), lambda_client=fake), fake
 
 
 def test_join_sends_only_a_valid_zoom_invitation() -> None:
     tool, fake = _meeting()
     assert tool(action="join", invitation="https://evil.example/j/123456789")["status"] == "error"
-    assert tool(action="join", invitation="https://example.zoom.us/j/123456789?pwd=x")["status"] == "success"
-    assert fake.payloads == [{"action": "join", "url": "https://example.zoom.us/j/123456789?pwd=x", "name": "Assistant"}]
+    assert (
+        tool(action="join", invitation="https://example.zoom.us/j/123456789?pwd=x")["status"]
+        == "success"
+    )
+    assert fake.payloads == [
+        {"action": "join", "url": "https://example.zoom.us/j/123456789?pwd=x", "name": "Assistant"}
+    ]
 
 
 def test_leave_needs_an_instance_id_and_only_the_owner_may_act() -> None:
@@ -296,3 +309,11 @@ def test_leave_needs_an_instance_id_and_only_the_owner_may_act() -> None:
 def test_a_refused_join_is_reported_as_an_error() -> None:
     tool, _ = _meeting(answer={"ok": False, "error": "3 meetings already running"})
     assert tool(action="list")["status"] == "error"
+
+
+def test_explain_reports_a_run_from_the_factory_and_needs_a_run() -> None:
+    tool = make_factory_pipeline(_config(), _dm(), client=FakeApi())
+    result = tool(action="explain", run_id="r-1")
+    assert result["status"] == "success"
+    assert json.loads(result["content"][0]["text"])["summary"] == "Run r-1: running, plan critique."
+    assert tool(action="explain")["status"] == "error"

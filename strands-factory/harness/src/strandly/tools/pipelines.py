@@ -97,7 +97,7 @@ def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | Non
         """Start a factory pipeline run, retry one that ended without a result, or report on runs.
 
         Args:
-            action: "start", "retry" or "status".
+            action: "start", "retry", "status" or "explain".
             pipeline: start: implement, port, review-own or review-others.
             repo: start: the repository, owner/name.
             number: start: the issue or pull request number.
@@ -105,6 +105,9 @@ def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | Non
             notes: start: the owner's notes for the run, optional.
             port_target: start, port only: python, typescript or rust.
             run_id: status: one run (with its packets, and an epic's digest); empty lists recent runs.
+                explain: the run to explain: its phase and step, what it waits on (jobs, the
+                owner, dependencies), attempts and reuse, the worker's health, the last errors,
+                and a plain-language summary.
                 retry: the run to try again (failed, expired or discarded).
         """
         if not pipelines_owner(config, ctx):
@@ -114,12 +117,16 @@ def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | Non
                 return _result(
                     "success", api.get_run(run_id) if run_id else {"runs": api.list_runs(20)}
                 )
+            if action == "explain":
+                if not run_id:
+                    return _result("error", "explain needs the run_id of the run to explain.")
+                return _result("success", api.explain_run(run_id))
             if action == "retry":
                 if not run_id:
                     return _result("error", "retry needs the run_id of the run to try again.")
                 return _result("success", api.retry_run(run_id))
             if action != "start":
-                return _result("error", 'action must be "start", "retry" or "status".')
+                return _result("error", 'action must be "start", "retry", "status" or "explain".')
             if pipeline not in PIPELINES:
                 return _result("error", f"pipeline must be one of {', '.join(PIPELINES)}.")
             if not repo or repo.count("/") != 1 or number <= 0:
