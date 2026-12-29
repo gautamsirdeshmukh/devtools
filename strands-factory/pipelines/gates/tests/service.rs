@@ -165,3 +165,25 @@ async fn invocations_are_answered_at_once_and_complete_their_callbacks()
     assert_eq!(ping["status"], "Healthy");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_runtime_that_cannot_isolate_its_commands_refuses_every_job()
+-> Result<(), Box<dyn std::error::Error>> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let app = service::refusing("repository commands can reach the runner: environ".into());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let ping: serde_json::Value = serde_json::from_str(&request(addr, "GET", "/ping", "").await)?;
+    assert_eq!(ping["status"], "Healthy");
+    let refused: serde_json::Value = serde_json::from_str(
+        &request(addr, "POST", "/invocations", &envelope("gates", "cb-1")).await,
+    )?;
+    assert_eq!(refused["status"], "invalid");
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("can reach the runner: environ")),
+        "{refused}"
+    );
+    Ok(())
+}

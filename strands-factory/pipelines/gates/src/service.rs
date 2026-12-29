@@ -176,6 +176,33 @@ pub fn app<B: Backend>(backend: B, settings: Settings) -> Router {
         .with_state(shared)
 }
 
+/// The app of a runtime that must not run jobs (its commands can't be isolated from it): it
+/// stays up, so the reason is visible, and answers every job as invalid with that reason, which
+/// the dispatcher turns into the job's failure.
+pub fn refusing(reason: String) -> Router {
+    let reason = Arc::new(reason);
+    let invalid = reason.clone();
+    Router::new()
+        .route(
+            "/ping",
+            get(|| async {
+                Json(serde_json::json!({"status": "Healthy", "time_of_last_update": now_secs()}))
+            }),
+        )
+        .route(
+            "/invocations",
+            post(move || {
+                let reason = invalid.clone();
+                async move {
+                    Json(serde_json::json!({
+                        "status": "invalid",
+                        "error": format!("this runtime refuses jobs: {reason}"),
+                    }))
+                }
+            }),
+        )
+}
+
 async fn ping<B: Backend>(State(shared): State<Arc<Shared<B>>>) -> Json<serde_json::Value> {
     let status = if shared.busy.load(Ordering::SeqCst) > 0 {
         "HealthyBusy"
