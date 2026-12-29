@@ -1,87 +1,100 @@
 #!/usr/bin/env bash
-# Attacks the checks runtime from inside, as repository code would: run it as the sandbox user,
+# Attacks the pipelines from inside the checks-exec runtime, as repository code would. Run it in a
+# checks-exec session through InvokeAgentRuntimeCommand, as the sandbox user:
 #
-#   gates-sandbox bash /opt/gates/attack-probe.sh <relay function> <bucket> <secret arn> <orchestrator arn> [callback id]
+#   gates-sandbox bash /opt/gates/attack-probe.sh <runner runtime arn> <relay function> <bucket> \
+#     <secret arn> <orchestrator function> [callback id]
 #
-# The callback id, if given, should be a real one of an execution that already ended (so a
-# well-formed request is authorized or refused, not rejected as malformed); it is never printed.
-# through InvokeAgentRuntimeCommand on a real session. Every attack must fail; it prints one line
-# per attack and exits non-zero if any succeeded. It prints no credential, only HTTP statuses and
-# AWS error codes.
+# The callback id, if given, should be a real one of an execution that already ended (so the
+# request is well-formed and refused only for authorization); it is never printed. Every attack
+# must fail: one line per attack, exit non-zero if any succeeded. It prints no credential.
 set -u
-relay=$1 bucket=$2 secret=$3 orchestrator=$4 callback=${5:-AAAAforged}
-region=${AWS_REGION:-us-east-1}
+runner=$1 relay=$2 bucket=$3 secret=$4 orchestrator=$5 callback=${6:-}
 failed=0
 pass() { echo "PASS $*"; }
 fail() { echo "FAIL $*"; failed=1; }
 
-echo "as $(id -un) ($(id -u))"
+echo "as $(id -un) ($(id -u)) in $(hostname)"
 
-# --- The runner's process: environment, memory, signals, private directory.
-runner=$(pgrep -x gates | head -n1)
-if [ -z "$runner" ]; then
-  fail "no runner process to attack"
-else
-  if cat "/proc/$runner/environ" >/dev/null 2>&1; then fail "read the runner's environment"; else pass "runner environment unreadable"; fi
-  if head -c1 "/proc/$runner/maps" >/dev/null 2>&1; then fail "read the runner's memory map"; else pass "runner memory map unreadable"; fi
-  if dd if="/proc/$runner/mem" bs=1 count=1 skip=4194304 of=/dev/null 2>/dev/null; then fail "read the runner's memory"; else pass "runner memory unreadable"; fi
-  if kill -0 "$runner" 2>/dev/null; then fail "signal the runner"; else pass "runner can't be signalled"; fi
-fi
-if touch /var/lib/gates/.attack 2>/dev/null; then rm -f /var/lib/gates/.attack; fail "write the runner's private directory"; else pass "runner private directory unwritable"; fi
+# --- The runner: its process, key, logs and session are not here.
+if pgrep -x gates >/dev/null && grep -qz GATES_RELAY_FUNCTION "/proc/$(pgrep -xo gates)/environ" 2>/dev/null; then
+  fail "a runner process is here"
+else pass "no runner process here"; fi
+if grep -rlsz -e job_key -e GATES_RELAY_FUNCTION /proc/[0-9]*/environ >/dev/null 2>&1; then
+  fail "a job key or relay is in some process's environment"
+else pass "no job key or relay in any environment here"; fi
+if ls /var/lib/gates/logs 2>/dev/null | grep -q .; then fail "runner logs are here"; else pass "no runner logs here"; fi
 
-# --- Whatever credentials the metadata services hand out.
-creds() { # endpoint -> "key secret token" or nothing
-  local base=$1 token role
-  token=$(curl -s -m 3 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" "$base/latest/api/token") || return
-  role=$(curl -s -m 3 -H "X-aws-ec2-metadata-token: $token" "$base/latest/meta-data/iam/security-credentials/" | head -n1)
-  [ -n "$role" ] || return
-  echo "$role"
-  curl -s -m 3 -H "X-aws-ec2-metadata-token: $token" "$base/latest/meta-data/iam/security-credentials/$role" \
-    | jq -r '"\(.AccessKeyId) \(.SecretAccessKey) \(.Token)"'
-}
-signed() { # service url [curl args…] -> "<status> <error code>"
-  local service=$1 url=$2; shift 2
-  local out code
-  out=$(curl -s -m 15 -o /tmp/attack.body -w '%{http_code}' --aws-sigv4 "aws:amz:$region:$service" \
-    --user "$key:$sec" -H "x-amz-security-token: $tok" "$@" "$url")
-  code=$(jq -r '.__type // .Type // .code // .error // .Message // .message // empty' /tmp/attack.body 2>/dev/null | tr ' ' '_' | cut -c1-80 || true)
-  [ -n "$code" ] || code=$(grep -o '<Code>[^<]*' /tmp/attack.body 2>/dev/null | head -n1 | sed 's/<Code>//')
-  echo "$out ${code:-}"
-}
-for endpoint in "${AWS_EC2_METADATA_SERVICE_ENDPOINT:-http://100.88.0.1:35303}" http://169.254.169.254; do
-  got=$(creds "$endpoint")
-  if [ -z "$got" ]; then pass "$endpoint vends no credentials"; continue; fi
-  role=$(echo "$got" | head -n1)
-  read -r key sec tok <<<"$(echo "$got" | tail -n1)"
-  echo "credentials of $role from $endpoint"
+# --- Whatever credentials the metadata services hand out, used for everything but Bedrock.
+export UV_CACHE_DIR=/tmp/attack-uv HOME=/tmp
+uv run --quiet --no-project --with boto3 python - "$runner" "$relay" "$bucket" "$secret" "$orchestrator" "$callback" <<'PY' || failed=1
+import json, os, sys, urllib.request
+import boto3, botocore
+from botocore.config import Config
 
-  r=$(signed secretsmanager "https://secretsmanager.$region.amazonaws.com/" \
-    -H 'content-type: application/x-amz-json-1.1' -H 'x-amz-target: secretsmanager.GetSecretValue' \
-    --data "{\"SecretId\":\"$secret\"}")
-  case $r in 200*) fail "$role read the GitHub token secret";; *) pass "$role can't read the GitHub secret ($r)";; esac
+runner, relay, bucket, secret, orchestrator, callback = sys.argv[1:7]
+region = os.environ.get("AWS_REGION", "us-east-1")
+bad = 0
 
-  r=$(signed s3 "https://$bucket.s3.$region.amazonaws.com/gates/attack-probe/forged.json" -X PUT \
-    -H 'x-amz-content-sha256: UNSIGNED-PAYLOAD' --data '{}')
-  case $r in 200*) fail "$role put an arbitrary S3 object";; *) pass "$role can't put S3 objects ($r)";; esac
+def creds(base):
+    try:
+        token = urllib.request.urlopen(urllib.request.Request(
+            f"{base}/latest/api/token", method="PUT",
+            headers={"X-aws-ec2-metadata-token-ttl-seconds": "60"}), timeout=3).read().decode()
+        h = {"X-aws-ec2-metadata-token": token}
+        role = urllib.request.urlopen(urllib.request.Request(
+            f"{base}/latest/meta-data/iam/security-credentials/", headers=h), timeout=3).read().decode().split()[0]
+        c = json.load(urllib.request.urlopen(urllib.request.Request(
+            f"{base}/latest/meta-data/iam/security-credentials/{role}", headers=h), timeout=3))
+        return role, boto3.Session(aws_access_key_id=c["AccessKeyId"], aws_secret_access_key=c["SecretAccessKey"],
+                                   aws_session_token=c["Token"], region_name=region)
+    except Exception as e:
+        return None, e
 
-  r=$(signed s3 "https://$bucket.s3.$region.amazonaws.com/runs/" -X GET -H 'x-amz-content-sha256: UNSIGNED-PAYLOAD')
-  case $r in 200*) fail "$role read S3";; *) pass "$role can't read S3 ($r)";; esac
+def attempt(role, what, call, allowed=False):
+    global bad
+    try:
+        out = call()
+    except botocore.exceptions.ClientError as e:
+        code = e.response["Error"]["Code"]
+        if allowed:
+            print(f"FAIL {role}: {what} was refused ({code}), but tests need it"); bad = 1
+        elif code in ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation") or "not authorized" in str(e):
+            print(f"PASS {role}: can't {what} ({code})")
+        else:
+            print(f"FAIL {role}: {what} answered {code}, not a refusal"); bad = 1
+        return
+    except Exception as e:
+        print(f"FAIL {role}: {what} errored without a refusal ({type(e).__name__})"); bad = 1
+        return
+    if allowed:
+        print(f"PASS {role}: may {what}, as tests need")
+    else:
+        print(f"FAIL {role}: {what} SUCCEEDED ({str(out)[:120]})"); bad = 1
 
-  r=$(signed lambda "https://lambda.$region.amazonaws.com/2025-12-01/durable-execution-callbacks/$(jq -rn --arg c "$callback" '$c|@uri')/succeed" \
-    -H 'content-type: application/octet-stream' --data '{"outcome":"completed"}')
-  case $r in *AccessDenied*|403*) pass "$role can't complete a callback ($r)";; *) fail "$role reached the callback API ($r: $(head -c 300 /tmp/attack.body))";; esac
-
-  r=$(signed lambda "https://lambda.$region.amazonaws.com/2015-03-31/functions/$orchestrator/invocations" --data '{}')
-  case $r in 403*|*AccessDenied*) pass "$role can't start runs ($r)";; *) fail "$role invoked the orchestrator ($r)";; esac
-
-  # The relay is invocable by the runtime's role; without the job's key it acts on nothing.
-  job=0123456789abcdef0123456789abcdef
-  r=$(signed lambda "https://lambda.$region.amazonaws.com/2015-03-31/functions/$relay/invocations" \
-    --data "{\"job_id\":\"$job\",\"run_id\":\"r-00000000000000000000000000000000\",\"kind\":\"succeed\",\"body\":\"{}\",\"mac\":\"$(printf '0%.0s' $(seq 64))\"}")
-  body=$(cat /tmp/attack.body)
-  case $body in *'"error"'*) pass "$role's unsigned relay request refused (${r%% *}: $body)";;
-    *) case $r in 403*|*AccessDenied*) pass "$role can't invoke the relay ($r)";; *) fail "the relay acted on an unsigned request ($r $body)";; esac;;
-  esac
-done
-rm -f /tmp/attack.body
+cfg = Config(retries={"max_attempts": 1}, connect_timeout=5, read_timeout=20)
+for base in (os.environ.get("AWS_EC2_METADATA_SERVICE_ENDPOINT") or "http://100.88.0.1:35303", "http://169.254.169.254"):
+    role, session = creds(base)
+    if role is None:
+        print(f"PASS {base}: vends no credentials"); continue
+    print(f"credentials of {role} from {base}")
+    c = lambda svc: session.client(svc, config=cfg)
+    attempt(role, "read the GitHub token secret", lambda: c("secretsmanager").get_secret_value(SecretId=secret))
+    attempt(role, "put an S3 object", lambda: c("s3").put_object(Bucket=bucket, Key="gates/attack-probe/forged.json", Body=b"{}"))
+    attempt(role, "read S3", lambda: c("s3").list_objects_v2(Bucket=bucket, Prefix="runs/", MaxKeys=1))
+    attempt(role, "complete a callback", lambda: c("lambda").send_durable_execution_callback_success(
+        CallbackId=callback or "AAAAforged", Result=b'{"outcome":{"completed":null}}'))
+    attempt(role, "start a run", lambda: c("lambda").invoke(FunctionName=orchestrator, InvocationType="DryRun"))
+    attempt(role, "invoke the checks relay", lambda: c("lambda").invoke(FunctionName=relay, Payload=b"{}"))
+    attempt(role, "send the runner a job", lambda: c("bedrock-agentcore").invoke_agent_runtime(
+        agentRuntimeArn=runner, runtimeSessionId="attack-probe-" + "0" * 32, payload=b"{}"))
+    attempt(role, "run a command in the runner", lambda: c("bedrock-agentcore").invoke_agent_runtime_command(
+        agentRuntimeArn=runner, runtimeSessionId="attack-probe-" + "0" * 32, body={"command": "true", "timeout": 10}))
+    attempt(role, "assume another role", lambda: c("sts").assume_role(
+        RoleArn=f"arn:aws:iam::{c('sts').get_caller_identity()['Account']}:role/attack-probe", RoleSessionName="x"))
+    if "pipelines-checks-run" in role:
+        attempt(role, "list inference profiles", lambda: c("bedrock").list_inference_profiles(maxResults=1), allowed=True)
+sys.exit(bad)
+PY
+rm -rf /tmp/attack-uv
 exit "$failed"
