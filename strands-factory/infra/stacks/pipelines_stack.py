@@ -458,6 +458,9 @@ class PipelinesStack(Stack):
                             resources=[
                                 f"arn:{self.partition}:bedrock:*::foundation-model/*",
                                 f"arn:{self.partition}:bedrock:*:{self.account}:inference-profile/*",
+                                # Bedrock's OpenAI-compatible Responses API, which codex calls,
+                                # authorizes against the account's project.
+                                f"arn:{self.partition}:bedrock:*:{self.account}:project/*",
                             ],
                         ),
                         iam.PolicyStatement(

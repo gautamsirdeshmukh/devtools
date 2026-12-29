@@ -26,7 +26,7 @@
 //!   the message.
 //! - codex `exec --json` reports `thread.started` (the session id), `turn.started`, agent
 //!   messages, then `turn.completed` or `turn.failed` with the error text: `unexpected status
-//!   403 Forbidden`, `unexpected status 404 Not Found`, `last status: 429 Too Many Requests`, or
+//!   401 Unauthorized` (a denied model, from Bedrock's Responses API), `403 Forbidden`, `unexpected status 404 Not Found`, `last status: 429 Too Many Requests`, or
 //!   `The provided model identifier is invalid.` for a model the provider doesn't know.
 
 use std::path::{Path, PathBuf};
@@ -313,7 +313,8 @@ fn failure(status: Option<u64>, message: &str) -> Event {
     }
     match status {
         Some(429) => Event::Throttled(message),
-        Some(403 | 404) => Event::Unavailable(message),
+        // Bedrock's Responses API answers a denied model with 401, the rest of Bedrock with 403.
+        Some(401 | 403 | 404) => Event::Unavailable(message),
         _ if message.contains("model identifier is invalid") => Event::Unavailable(message),
         _ => Event::Failed(message),
     }
@@ -340,6 +341,7 @@ pub fn parse(harness: Harness, requested: &str, line: &str) -> Option<Event> {
                 let message = event["error"]["message"].as_str().unwrap_or_default();
                 let status = [
                     ("429 Too Many Requests", 429),
+                    ("401 Unauthorized", 401),
                     ("403 Forbidden", 403),
                     ("404 Not Found", 404),
                 ]
@@ -419,6 +421,7 @@ mod tests {
     const CODEX_STARTED: &str =
         r#"{"type":"thread.started","thread_id":"01a2b41e-a0e1-7f50-b707-72999e79508c"}"#;
     const CODEX_MESSAGE: &str = r#"{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"ok","phase":"final_answer"}}"#;
+    const CODEX_401_DENIED: &str = r#"{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized: User: arn:aws:sts::111111111111:assumed-role/ExampleRole/example is not authorized to perform: bedrock:InvokeModel on resource: arn:aws:bedrock:us-east-1::foundation-model/openai.gpt-6.2-astra with an explicit deny in an identity-based policy, url: https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/responses"}}"#;
     const CODEX_403: &str = r#"{"type":"turn.failed","error":{"message":"unexpected status 403 Forbidden: {\"message\": \"User is not authorized to perform: bedrock:InvokeModel\"}, url: http://127.0.0.1:18723/responses"}}"#;
     const CODEX_404: &str = r#"{"type":"turn.failed","error":{"message":"unexpected status 404 Not Found: {\"message\": \"Model not found\"}, url: http://127.0.0.1:18821/responses"}}"#;
     const CODEX_429: &str = r#"{"type":"turn.failed","error":{"message":"exceeded retry limit, last status: 429 Too Many Requests. Try again later. If this keeps happening, check your provider's rate limits."}}"#;
@@ -487,6 +490,10 @@ mod tests {
             Some(Event::Completed(None))
         );
         assert!(matches!(codex(CODEX_403), Some(Event::Unavailable(_))));
+        assert!(matches!(
+            codex(CODEX_401_DENIED),
+            Some(Event::Unavailable(_))
+        ));
         assert!(matches!(codex(CODEX_404), Some(Event::Unavailable(_))));
         assert!(matches!(codex(CODEX_429), Some(Event::Throttled(_))));
         assert!(matches!(

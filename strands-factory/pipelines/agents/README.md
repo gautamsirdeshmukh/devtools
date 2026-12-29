@@ -23,7 +23,7 @@ One TOML file per role.
 | `timeout_secs` | integer | The job fails as timed out after this long. |
 | `heartbeat_secs` | integer | The job fails as lost after this long without a heartbeat. Must be less than `timeout_secs`. |
 
-**How the chain is used.** A 403 or 404 moves to the next hop at once. A 429 retries 3 times with
+**How the chain is used.** A denied or unknown model (401, 403 or 404) moves to the next hop at once. A 429 retries 3 times with
 backoff and then moves on, with at most 10 minutes of throttle waiting per job across the whole
 chain. The worker reports the hop that ran in `measured.hop`.
 
