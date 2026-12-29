@@ -32,6 +32,7 @@ class MemoryStore:
         self.events: dict[str, list[dict[str, Any]]] = {}
         self.digest_items: dict[str, dict[str, Any]] = {}
         self.checks_jobs: dict[tuple[str, str], dict[str, Any]] = {}
+        self.notice_items: dict[tuple[str, int], dict[str, Any]] = {}
         self.started_at: str | None = None
 
     # runs
@@ -54,6 +55,36 @@ class MemoryStore:
         run["attempt"] = attempt + 1
         run.setdefault("attempts", []).append(copy.deepcopy(previous))
         return True
+
+    def claim_retry(self, run_id: str, retries: int, retry_id: str) -> bool:
+        run = self.runs[run_id]
+        if run.get("retries", 0) != retries:
+            return False
+        run["retries"] = retries + 1
+        run.setdefault("retried_as", []).append(retry_id)
+        return True
+
+    # notices
+    def add_notice(self, run_id: str, seq: int, notice: str, facts: dict[str, Any]) -> None:
+        self.notice_items[(run_id, seq)] = {
+            "run_id": run_id,
+            "seq": seq,
+            "notice": notice,
+            "facts": json.dumps(facts),
+        }
+
+    def get_notice(self, run_id: str, seq: int) -> dict[str, Any] | None:
+        return copy.deepcopy(self.notice_items.get((run_id, seq)))
+
+    def claim_wake(self, run_id: str, seq: int, wake: dict[str, Any]) -> bool:
+        item = self.notice_items[(run_id, seq)]
+        if "wake" in item:
+            return False
+        item["wake"] = copy.deepcopy(wake)
+        return True
+
+    def mark_woken(self, run_id: str, seq: int, at: str) -> None:
+        self.notice_items[(run_id, seq)]["woken"] = at
 
     def put_checks_job(self, item: dict[str, Any]) -> None:
         self.checks_jobs.setdefault((item["run_id"], item["job_id"]), copy.deepcopy(item))

@@ -23,6 +23,7 @@ from strandly.ops.pipelines.api_client import PipelinesClient, token_route
 PACKET_JOB = "__strands_factory_packet"
 DIGEST_JOB = "__strands_factory_digest"
 NOTICE_JOB = "__strands_factory_notice"
+WAKE_JOB = "__strands_factory_wake"
 DECISION_JOB = "__strands_factory_decision"
 
 APPROVE = "strands_factory_approve"
@@ -666,13 +667,46 @@ class SlackApi:
         return result
 
 
+NOTICE_HEADLINES = {
+    "plan_ready": "plan ready",
+    "needs_you": "needs you",
+    "finished": "finished",
+}
+FACTS_LIMIT = 2000
+
+
+def wake_prompt(notice: Mapping[str, Any]) -> str:
+    """The agent's turn for a milestone: what happened, from the factory's record, and what to do."""
+    subject = notice.get("subject") or {}
+    item = f"{subject.get('repo')}#{subject.get('number')}"
+    facts = json.dumps(notice.get("facts") or {}, sort_keys=True)[:FACTS_LIMIT]
+    event = NOTICE_HEADLINES.get(str(notice.get("notice")), str(notice.get("notice")))
+    return (
+        "[Factory pipeline update: from the factory, not a message from the owner]\n"
+        f"Run {notice.get('run_id')} ({notice.get('pipeline')} on {item}): {event}.\n"
+        f"Facts: {facts}\n"
+        "Tell the owner in this conversation, in a few lines and your own voice: what happened and "
+        "what, if anything, they need to do. Approvals happen on the packet's buttons, not here. "
+        "Use factory_pipeline status for details before claiming anything beyond these facts."
+    )
+
+
 class SlackHead:
     """Delivery and decisions, given the owner's Slack user, Slack and the Pipelines API."""
 
-    def __init__(self, *, owner: str, slack: SlackApi, api: PipelinesClient) -> None:
+    def __init__(
+        self,
+        *,
+        owner: str,
+        slack: SlackApi,
+        api: PipelinesClient,
+        wake_agent: Callable[[str, str, dict[str, Any]], Any] | None = None,
+    ) -> None:
         if not owner:
             raise ValueError("the Slack head needs the owner's Slack user id")
         self._owner, self._slack, self._api = owner, slack, api
+        # Dispatches one agent turn: (session_id, prompt, context keys).
+        self._wake_agent = wake_agent
 
     # ---- delivery -------------------------------------------------------------------------------
 
@@ -735,6 +769,69 @@ class SlackHead:
             raise ValueError("malformed notice job")
         self._slack.call("chat.postMessage", {"channel": self._owner, "text": notice_text(job)})
         return "delivered"
+
+    def deliver_wake(self, job: Mapping[str, Any]) -> str:
+        """Wake the agent in the run's origin conversation for one milestone, once.
+
+        The notice, its run's origin and any wake target already recorded come from the Pipelines
+        API, never from the invocation. A Slack or portal origin is woken in that exact thread or
+        session; any other origin in a new thread this posts in the owner's DM. The target is
+        recorded before the agent is woken, so a retry wakes the same place and posts no second
+        thread; the API refuses a target that doesn't match the run's origin.
+        """
+        run_id, seq = job.get("run_id"), job.get("seq")
+        if set(job) != {"run_id", "seq"} or not isinstance(run_id, str) or not isinstance(seq, int):
+            raise ValueError("malformed wake job")
+        if self._wake_agent is None:
+            raise RuntimeError("this Slack head can't wake the agent")
+        notice = self._api.get_notice(run_id, seq)
+        if notice.get("run_id") != run_id or notice.get("seq") != seq:
+            raise RuntimeError("The factory returned a different notice.")
+        if notice.get("woken"):
+            return "already_woken"
+        wake = notice.get("wake") or self._claim(notice)
+        context: dict[str, Any] = {
+            "triggerSource": f"pipeline:{run_id}:{notice.get('notice')}",
+            "triggerId": f"notice:{run_id}:{seq}",
+            "pipelineNotice": {"run_id": run_id, "seq": seq},
+        }
+        if wake["kind"] in ("slack", "dm"):
+            context.update(
+                {
+                    "slackTeamId": wake["team"],
+                    "slackChannelId": wake["channel"],
+                    "slackUserId": self._owner,
+                    "slackThreadTs": wake["thread_ts"],
+                }
+            )
+        self._wake_agent(wake["session_id"], wake_prompt(notice), context)
+        self._api.record_woken(run_id, seq)
+        return "woken"
+
+    def _claim(self, notice: Mapping[str, Any]) -> dict[str, Any]:
+        origin = notice.get("origin") or {}
+        if origin.get("kind") == "slack":
+            wake = {"kind": "slack", **{k: origin.get(k) for k in ("team", "channel", "thread_ts", "session_id")}}
+        elif origin.get("kind") == "portal":
+            wake = {"kind": "portal", "session_id": origin.get("session_id")}
+        else:
+            subject = notice.get("subject") or {}
+            item = f"{subject.get('repo')}#{subject.get('number')}"
+            event = NOTICE_HEADLINES.get(str(notice.get("notice")), "update")
+            posted = self._slack.call(
+                "chat.postMessage",
+                {"channel": self._owner, "text": f"Pipeline update ({event}): {sanitize(item)}"},
+            )
+            team = self._slack.call("auth.test", {}).get("team_id")
+            wake = {
+                "kind": "dm",
+                "team": team,
+                "channel": posted["channel"],
+                "thread_ts": posted["ts"],
+                "session_id": f"pipeline-{notice['run_id']}",
+            }
+        claimed = self._api.claim_wake(notice["run_id"], notice["seq"], wake)
+        return claimed["wake"]
 
     # ---- interactions ---------------------------------------------------------------------------
 
@@ -809,6 +906,7 @@ __all__ = [
     "DECISION_JOB",
     "DIGEST_JOB",
     "NOTICE_JOB",
+    "WAKE_JOB",
     "PACKET_JOB",
     "SlackApi",
     "SlackHead",

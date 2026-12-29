@@ -240,6 +240,8 @@ def test_a_start_invokes_the_orchestrator_once_per_dedup_key(h: Harness) -> None
         "trigger": "slack:head",
         "dedup_key": "slack:head:turn-1",
         "port_target": "rust",
+        # The agent named no conversation; the owner's own calls default to Desktop.
+        "origin": None,
     }
     again = h.call("POST", "runs", AGENT, {**START, "notes": "different notes"})
     assert again == (200, {"run_id": run_id, "created": False})

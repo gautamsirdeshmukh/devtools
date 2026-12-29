@@ -822,13 +822,30 @@ def pipelines_head(secrets: Mapping[str, str]) -> Any | None:
     from strandly.ops.pipelines.api_client import PipelinesClient
     from strandly.ops.pipelines.slack_head import SlackApi, SlackHead
 
-    return SlackHead(owner=owner, slack=SlackApi(token, _slack_post), api=PipelinesClient(url))
+    def wake_agent(session_id: str, prompt: str, context: dict[str, Any]) -> None:
+        result = dispatch(os.environ.get(RUNTIME_ARN_ENV), session_id, prompt, context)
+        if not _dispatch_accepted(result):
+            raise RuntimeError(f"the agent runtime didn't accept the pipeline wake: {result!r}")
+
+    return SlackHead(
+        owner=owner,
+        slack=SlackApi(token, _slack_post),
+        api=PipelinesClient(url),
+        wake_agent=wake_agent,
+    )
 
 
 def _pipelines_job(event: Mapping[str, Any]) -> str | None:
-    from strandly.ops.pipelines.slack_head import DECISION_JOB, DIGEST_JOB, NOTICE_JOB, PACKET_JOB
+    from strandly.ops.pipelines.slack_head import (
+        DECISION_JOB,
+        DIGEST_JOB,
+        NOTICE_JOB,
+        PACKET_JOB,
+        WAKE_JOB,
+    )
 
-    return next((key for key in (PACKET_JOB, DIGEST_JOB, NOTICE_JOB, DECISION_JOB) if key in event), None)
+    jobs = (PACKET_JOB, DIGEST_JOB, NOTICE_JOB, WAKE_JOB, DECISION_JOB)
+    return next((key for key in jobs if key in event), None)
 
 
 def _queue_decision(headers: Mapping[str, str], body_raw: str) -> None:
@@ -860,7 +877,7 @@ def _interaction_payload(body_raw: str) -> dict[str, Any] | None:
 
 def _handle_pipelines_job(event: Mapping[str, Any], job: str, secrets: Mapping[str, str]) -> dict[str, Any]:
     """A delivery or queued decision. Failures raise, so the asynchronous invocation retries."""
-    from strandly.ops.pipelines.slack_head import DECISION_JOB, DIGEST_JOB, NOTICE_JOB
+    from strandly.ops.pipelines.slack_head import DECISION_JOB, DIGEST_JOB, NOTICE_JOB, WAKE_JOB
 
     head = pipelines_head(secrets)
     if head is None:
@@ -886,6 +903,8 @@ def _handle_pipelines_job(event: Mapping[str, Any], job: str, secrets: Mapping[s
         return {"outcome": head.deliver_digest(job_body)}
     if job == NOTICE_JOB:
         return {"outcome": head.deliver_notice(job_body)}
+    if job == WAKE_JOB:
+        return {"outcome": head.deliver_wake(job_body)}
     return {"outcome": head.deliver_packet(job_body)}
 
 

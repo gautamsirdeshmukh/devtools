@@ -8,6 +8,7 @@ name and payload, which Lambda answers with the existing execution instead of a 
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -160,6 +161,66 @@ class Runs:
         self._store.update_run(run_id, invoked=True, status="INVOKED", error=None)
         logger.info("pipelines: run %s redriven as attempt %d", run_id, attempt + 1)
         return attempt + 1
+
+    def retry(self, run_id: str, now: str) -> dict[str, Any]:
+        """Try a run that ended without a result again; what happened, for the caller.
+
+        - A run still pending or running: ``{"action": "none", "status": …}``, nothing started.
+        - A run that failed before reaching the owner: redriven as its next attempt, same run id
+          (``{"action": "redrive", "run_id", "attempt"}``).
+        - A run that ended after reaching the owner (expired, discarded, or failed later): a new run
+          with the same request and origin (``{"action": "new_run", "run_id", "retry_of"}``).
+
+        Raises :class:`~strandly.ops.pipelines.model.InvalidRequest` for an unknown run, a unit of
+        an epic (retry the epic), and a run that finished with a result.
+        """
+        run = self._store.get_run(run_id)
+        if run is None:
+            raise model.InvalidRequest("no such run")
+        if run.get("parent"):
+            raise model.InvalidRequest("this run is a unit of an epic; retry the epic instead")
+        status = self.status(run)
+        if status not in TERMINAL:
+            return {"action": "none", "run_id": run_id, "status": status}
+        reached_owner = bool(self._store.packets(run_id) or self._store.get_digest(run_id))
+        if status in REDRIVABLE and not reached_owner:
+            attempt = self.redrive(run_id, now)
+            return {"action": "redrive", "run_id": run_id, "attempt": attempt}
+        end = self._end(run_id)
+        if status == "SUCCEEDED" and end not in ("expired", "discarded"):
+            raise model.InvalidRequest(f"this run finished ({end or 'succeeded'}); nothing to retry")
+        start = json.loads(run["start"])
+        retries = int(run.get("retries") or 0)
+        dedup_key = f"{run['dedup_key']}#retry{retries + 1}"
+        new_id = model.run_id_for(dedup_key)
+        if not self._store.claim_retry(run_id, retries, new_id):
+            raise model.InvalidRequest("this run is already being retried")
+        new_run, _ = self.start(
+            pipeline=start["pipeline"],
+            subject=start["subject"],
+            notes=start.get("notes"),
+            trigger=run.get("trigger") or start.get("trigger") or "retry",
+            dedup_key=dedup_key,
+            now=now,
+            port_target=start.get("port_target"),
+            origin=start.get("origin"),
+        )
+        self._store.update_run(new_run, retry_of=run_id)
+        logger.info("pipelines: run %s retried as new run %s", run_id, new_run)
+        return {"action": "new_run", "run_id": new_run, "retry_of": run_id}
+
+    def _end(self, run_id: str) -> str | None:
+        """How the run's last attempt ended, from its last ``ended`` event, if any."""
+        ends = [e for e in self._store.run_events(run_id) if e.get("kind") == "ended"]
+        if not ends:
+            return None
+        detail = ends[-1].get("detail")
+        if isinstance(detail, str):
+            try:
+                detail = json.loads(detail)
+            except json.JSONDecodeError:
+                return None
+        return detail.get("end") if isinstance(detail, dict) else None
 
     def status(self, run: dict[str, Any]) -> str:
         """The run's durable execution status; ``PENDING`` until Lambda has the execution."""

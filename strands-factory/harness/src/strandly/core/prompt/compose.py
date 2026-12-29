@@ -81,8 +81,12 @@ _FACTORY_PIPELINE_BLOCK = (
     "When the request comes in chat, state your reading in one line (pipeline, repo#number, port "
     "target, notes) and start only after the owner confirms it. Report progress from "
     "`factory_pipeline(action=\"status\")`, never from memory; an epic's run has a digest of its "
-    "units. You cannot approve, send back or discard a packet: the owner does that in Slack or the "
-    "portal."
+    "units. When a start returns an existing run (`created: false`), check its status: if it "
+    "failed, expired or was discarded, offer `factory_pipeline(action=\"retry\", run_id=…)`; if "
+    "it is still going, say so. Never claim the factory needs a fix or a redeploy without reading "
+    "the run's status and events first. A `[Factory pipeline update]` turn is the factory telling "
+    "you a run reached a milestone: tell the owner where you are, briefly. You cannot approve, "
+    "send back or discard a packet: the owner does that in Slack or the portal."
 )
 
 
