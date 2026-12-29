@@ -9,7 +9,7 @@ no secrets. Everything that needs them happens here, outside the container.
   function as is. A gates job is recorded as a checks job under the run, and the runtime gets the
   envelope with the callback id replaced by a job handle (``job_id``, which doesn't reveal it) and a
   per-job key (``job_key``): an HMAC, under a KMS key only these edges use, of the run and handle.
-  Dispatch also moves the session's deletion schedule (its TTL).
+  Dispatch also moves the deletion schedules (TTLs) of the run's runner and checks-exec sessions.
 - **Relay** (``relay_handler``), invoked by the checks runtime: ``heartbeat``, ``upload`` (a
   presigned PUT under the job's own prefix), ``download`` (a presigned GET of an artifact the job's
   input names), ``succeed`` and ``fail``. Each request is signed with the job's key over
@@ -194,10 +194,12 @@ class Checks:
         sealed["callback_id"] = job_id
         sealed["job_key"] = self._key(run_id, job_id).hex()
         session = session_id(run_id, str(role))
-        try:
-            self._bump_ttl(session)
-        except Exception:
-            logger.exception("checks: moving session %s's deletion", session)
+        # The runner's session, and the run's checks-exec session its commands run in.
+        for each in (session, session_id(run_id, "exec")):
+            try:
+                self._bump_ttl(each)
+            except Exception:
+                logger.exception("checks: moving session %s's deletion", each)
         response = self._agentcore.invoke_agent_runtime(
             agentRuntimeArn=self._settings.runtime_arn,
             runtimeSessionId=session,

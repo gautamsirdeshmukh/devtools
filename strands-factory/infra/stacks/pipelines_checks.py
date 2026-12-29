@@ -5,10 +5,12 @@ role), on its own Graviton instance with a persistent EBS workspace, so a run's 
 reuse its git cache, dependency caches and build directories. The image
 (``pipelines/gates/Dockerfile``) carries every toolchain the gates run.
 
-AgentCore's metadata service vends the execution role's credentials to any process in the
-container, and the gates run repository code. So the role holds nothing worth stealing: model
-invocation for the integration suites, and invoking the checks relay, which acts only on requests
-signed with a per-job key that only the runner (another user than the code under test) holds. No
+Repository code never runs in this runtime: the runner sends every repository command to the
+checks-exec runtime (same image, ``GATES_EXEC_MODE``), one session per run on its own instance,
+through ``InvokeAgentRuntimeCommand``, and reads result files back the same way. AgentCore vends a
+runtime role's credentials to every process in its container, so the exec role holds only model
+invocation (the integration suites), and the runner's role only the checks-exec commands and the
+checks relay, which acts only on requests signed with a per-job key only the runner holds. No
 callbacks, no S3, no secrets, no schedules: intake, which holds the GitHub tokens, runs in the
 intake function, and the dispatcher (``strandly.ops.pipelines.checks``) records each job, moves
 the session's deletion schedule (``SESSION_TTL_SECONDS`` after its last job), and sends the job
@@ -62,8 +64,12 @@ INSTANCE_POLICY = "BedrockAgentCoreRuntimeInstancesInstanceRolePolicy"
 _L2_MAX_LIFETIME_SECONDS = 28_800
 
 DESCRIPTION = (
-    "Pipelines checks: the deterministic gates runner. Repository commands run as another user "
-    "than the runner; the role holds model invocation and the signed relay only."
+    "Pipelines checks: the deterministic gates runner. It runs no repository code (that runs in "
+    "checks-exec); the role holds the signed relay and checks-exec commands only."
+)
+EXEC_DESCRIPTION = (
+    "Pipelines checks-exec: where repository commands run, driven by the checks runner through "
+    "the command service. The role holds model invocation only."
 )
 
 
@@ -119,14 +125,14 @@ class ChecksRuntime(Construct):
                     "ArnLike": {
                         "aws:SourceArn": (
                             f"arn:aws:bedrock-agentcore:{stack.region}:{stack.account}:runtime/"
-                            f"{name}*"
+                            f"{name}-*"
                         )
                     },
                 },
             ),
             description=(
-                "Pipelines checks runtime: model invocation and the signed checks relay only. "
-                "Its credentials reach repository code, so it holds nothing else."
+                "Pipelines checks runner: the signed checks relay and checks-exec commands only. "
+                "It runs no repository code."
             ),
         )
         self.ttl_group, self.ttl_role = self._session_ttl(naming)
@@ -138,28 +144,67 @@ class ChecksRuntime(Construct):
         )
         self._grant(role, relay_arn)
 
+        self.exec_role = self._exec_role(naming, f"{name}_exec")
+        self.exec_runtime = self._runtime(
+            "ExecRuntime",
+            f"{name}_exec",
+            self.exec_role,
+            EXEC_DESCRIPTION,
+            {"AWS_REGION": stack.region, "GATES_EXEC_MODE": "1"},
+            pipelines_dir,
+        )
+        exec_arn = self.exec_runtime.agent_runtime_arn
+        role.add_to_policy(
+            iam.PolicyStatement(
+                sid="RunCommandsInChecksExec",
+                actions=["bedrock-agentcore:InvokeAgentRuntimeCommand"],
+                resources=[exec_arn, f"{exec_arn}/*"],
+            )
+        )
+        runtime = self._runtime(
+            "Runtime",
+            name,
+            role,
+            DESCRIPTION,
+            {
+                "AWS_REGION": stack.region,
+                "GATES_RELAY_FUNCTION": relay_function_name,
+                "GATES_EXEC_RUNTIME_ARN": exec_arn,
+            },
+            pipelines_dir,
+        )
+        self.runtime = runtime
+        self.role = role
+
+    def _runtime(
+        self,
+        construct_id: str,
+        runtime_name: str,
+        role: iam.Role,
+        description: str,
+        environment: dict[str, str],
+        pipelines_dir: str,
+    ) -> agentcore.Runtime:
+        """A runtime of the checks image on this capacity provider, with a workspace volume."""
         runtime = agentcore.Runtime(
             self,
-            "Runtime",
-            runtime_name=name,
+            construct_id,
+            runtime_name=runtime_name,
             agent_runtime_artifact=agentcore.AgentRuntimeArtifact.from_asset(
                 pipelines_dir,
                 file=CHECKS_DOCKERFILE,
                 platform=ecr_assets.Platform.LINUX_ARM64,
                 exclude=CHECKS_ASSET_EXCLUDE,
-                display_name=f"{name} image",
+                display_name=f"{runtime_name} image",
             ),
             execution_role=role,
-            description=DESCRIPTION,
+            description=description,
             lifecycle_configuration=agentcore.LifecycleConfiguration(
                 idle_runtime_session_timeout=Duration.seconds(IDLE_SESSION_TIMEOUT_SECONDS),
                 max_lifetime=Duration.seconds(_L2_MAX_LIFETIME_SECONDS),
             ),
             protocol_configuration=agentcore.ProtocolType.HTTP,
-            environment_variables={
-                "AWS_REGION": stack.region,
-                "GATES_RELAY_FUNCTION": relay_function_name,
-            },
+            environment_variables=environment,
         )
         cfn_runtime = runtime.node.default_child
         if not isinstance(cfn_runtime, agentcore.CfnRuntime):  # pragma: no cover - defensive
@@ -181,9 +226,39 @@ class ChecksRuntime(Construct):
         )
         # An Instances runtime takes its network from the capacity provider and rejects this.
         cfn_runtime.add_property_deletion_override("NetworkConfiguration")
+        return runtime
 
-        self.runtime = runtime
-        self.role = role
+    def _exec_role(self, naming: Naming, runtime_name: str) -> iam.Role:
+        """The checks-exec runtime's role: what tests legitimately need (model invocation for the
+        integration suites) and nothing else. Its credentials reach every repository command."""
+        stack = Stack.of(self)
+        role = iam.Role(
+            self,
+            "ExecRuntimeRole",
+            role_name=f"{naming.hyphen}-pipelines-checks-run",
+            assumed_by=iam.ServicePrincipal(
+                "bedrock-agentcore.amazonaws.com",
+                conditions={
+                    "StringEquals": {"aws:SourceAccount": stack.account},
+                    "ArnLike": {
+                        "aws:SourceArn": (
+                            f"arn:aws:bedrock-agentcore:{stack.region}:{stack.account}:runtime/"
+                            f"{runtime_name}-*"
+                        )
+                    },
+                },
+            ),
+            description=(
+                "Pipelines checks-exec runtime, where repository code runs: model invocation for "
+                "integration suites only."
+            ),
+        )
+        for statement in _bedrock_statements(stack.account):
+            role.add_to_policy(statement)
+        role.add_to_policy(
+            iam.PolicyStatement(sid="StsWhoami", actions=["sts:GetCallerIdentity"], resources=["*"])
+        )
+        return role
 
     def _capacity_provider(
         self, naming: Naming, name: str, subnet_ids: list[str], security_group_id: str
@@ -287,33 +362,9 @@ class ChecksRuntime(Construct):
         return group, role
 
     def _grant(self, role: iam.Role, relay_arn: str) -> None:
-        stack = Stack.of(self)
         statements = [
             iam.PolicyStatement(
                 sid="InvokeChecksRelay", actions=["lambda:InvokeFunction"], resources=[relay_arn]
-            ),
-            # Invoke-only, any model: the integration suites choose their models.
-            iam.PolicyStatement(
-                sid="BedrockInvoke",
-                actions=[
-                    "bedrock:InvokeModel",
-                    "bedrock:InvokeModelWithResponseStream",
-                    "bedrock:Converse",
-                    "bedrock:ConverseStream",
-                    "bedrock:CountTokens",
-                ],
-                resources=[
-                    "arn:aws:bedrock:*::foundation-model/*",
-                    f"arn:aws:bedrock:*:{stack.account}:inference-profile/*",
-                ],
-            ),
-            iam.PolicyStatement(
-                sid="ReadInferenceProfiles",
-                actions=["bedrock:ListInferenceProfiles", "bedrock:GetInferenceProfile"],
-                resources=[
-                    f"arn:aws:bedrock:*:{stack.account}:inference-profile/*",
-                    f"arn:aws:bedrock:*:{stack.account}:application-inference-profile/*",
-                ],
             ),
             iam.PolicyStatement(
                 sid="StsWhoami", actions=["sts:GetCallerIdentity"], resources=["*"]
@@ -321,3 +372,31 @@ class ChecksRuntime(Construct):
         ]
         for statement in statements:
             role.add_to_policy(statement)
+
+
+def _bedrock_statements(account: str) -> list[iam.PolicyStatement]:
+    """Invoke-only, any model: the integration suites choose their models."""
+    return [
+        iam.PolicyStatement(
+            sid="BedrockInvoke",
+            actions=[
+                "bedrock:InvokeModel",
+                "bedrock:InvokeModelWithResponseStream",
+                "bedrock:Converse",
+                "bedrock:ConverseStream",
+                "bedrock:CountTokens",
+            ],
+            resources=[
+                "arn:aws:bedrock:*::foundation-model/*",
+                f"arn:aws:bedrock:*:{account}:inference-profile/*",
+            ],
+        ),
+        iam.PolicyStatement(
+            sid="ReadInferenceProfiles",
+            actions=["bedrock:ListInferenceProfiles", "bedrock:GetInferenceProfile"],
+            resources=[
+                f"arn:aws:bedrock:*:{account}:inference-profile/*",
+                f"arn:aws:bedrock:*:{account}:application-inference-profile/*",
+            ],
+        ),
+    ]
