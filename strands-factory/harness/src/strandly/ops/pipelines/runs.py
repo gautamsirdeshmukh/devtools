@@ -135,7 +135,9 @@ class Runs:
         execution, so attempt ``n`` runs as execution ``<run_id>-r<n>`` with the stored request:
         the same run id, payload and dedup key, so nothing is duplicated. Earlier attempts stay
         in Lambda and on the run item, and the orchestrator appends to the run's log. Only a run
-        that never reached the owner (no packet, no digest) is redriven. Raises :class:`~strandly.ops.pipelines.model.InvalidRequest`
+        that never put a packet in front of the owner is redriven. An epic's digest doesn't count:
+        units start, and the digest is posted, while the epic is still planning, and the new
+        attempt replays the same digest versions, which the store keeps only when newer. Raises :class:`~strandly.ops.pipelines.model.InvalidRequest`
         for a run that isn't over or didn't fail, and when another redrive got there first.
         """
         run = self._store.get_run(run_id)
@@ -144,9 +146,9 @@ class Runs:
         status = self.status(run)
         if status not in REDRIVABLE:
             raise model.InvalidRequest(f"only a failed run can be redriven; this one is {status}")
-        if self._store.packets(run_id) or self._store.get_digest(run_id):
-            # A new attempt would number its packets and digest from the start again, over what
-            # the owner was shown; such a run is the owner's to decide on, not to redrive.
+        if self._store.packets(run_id):
+            # A new attempt would number its packets from the start again, over what the owner
+            # was shown; such a run is the owner's to decide on, not to redrive.
             raise model.InvalidRequest("this run reached the owner; it can't be redriven")
         attempt = int(run.get("attempt") or 0)
         previous = {"attempt": attempt, "status": status, "error": run.get("error"), "until": now}
@@ -182,7 +184,7 @@ class Runs:
         status = self.status(run)
         if status not in TERMINAL:
             return {"action": "none", "run_id": run_id, "status": status}
-        reached_owner = bool(self._store.packets(run_id) or self._store.get_digest(run_id))
+        reached_owner = bool(self._store.packets(run_id))
         if status in REDRIVABLE and not reached_owner:
             attempt = self.redrive(run_id, now)
             return {"action": "redrive", "run_id": run_id, "attempt": attempt}

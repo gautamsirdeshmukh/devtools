@@ -324,12 +324,21 @@ def test_only_a_run_that_ended_badly_is_redriven(h: Harness) -> None:
         with pytest.raises(model.InvalidRequest, match=status):
             runs.redrive(run_id, LATER)
     h.store.runs[run_id]["status"] = "FAILED"
-    h.store.add_digest(run_id, {"headline": "3 units"})
+    h.store.add_packet(run_id, 1, {"headline": "Needs your call"})
     with pytest.raises(model.InvalidRequest, match="reached the owner"):
         runs.redrive(run_id, LATER)
     with pytest.raises(model.InvalidRequest, match="no such run"):
         runs.redrive("r-missing", LATER)
     assert len(h.lambda_.invokes) == 1
+
+
+def test_an_epic_whose_units_started_during_planning_is_still_redriven(h: Harness) -> None:
+    # Units start, and the digest is posted, before the epic's plan is accepted; a failed
+    # attempt then resumes as a redrive, never as a new run that would start them again.
+    run_id = _failed_run(h)
+    h.store.add_digest(run_id, {"headline": "28 units: 0 published, 3 running, 25 waiting"})
+    assert h.runs.redrive(run_id, LATER) == 1
+    assert h.lambda_.invokes[-1]["DurableExecutionName"] == f"{run_id}-r1"
 
 
 def test_a_concurrent_redrive_loses_and_starts_nothing(h: Harness) -> None:
