@@ -258,6 +258,53 @@ class Store:
             raise
         return True
 
+    # ---- checks jobs ----------------------------------------------------------------------
+
+    def put_checks_job(self, item: dict[str, Any]) -> None:
+        """Record a job sent to the checks runtime; a resend of the same job keeps the first."""
+        try:
+            self._client.put_item(
+                TableName=self._table,
+                Item=_attrs(
+                    {
+                        "pk": run_pk(item["run_id"]),
+                        "sk": f"checks#{item['job_id']}",
+                        "kind": "checks_job",
+                        **item,
+                    }
+                ),
+                ConditionExpression="attribute_not_exists(pk)",
+            )
+        except Exception as e:
+            if not _conditional_failed(e):
+                raise
+
+    def get_checks_job(self, run_id: str, job_id: str) -> dict[str, Any] | None:
+        return _item(
+            self._client.get_item(
+                TableName=self._table,
+                Key=_attrs({"pk": run_pk(run_id), "sk": f"checks#{job_id}"}),
+                ConsistentRead=True,
+            ).get("Item")
+        )
+
+    def finish_checks_job(self, run_id: str, job_id: str, state: str) -> bool:
+        """Mark the job ``state`` (``succeeded``/``failed``) once; ``False`` if it already ended."""
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key=_attrs({"pk": run_pk(run_id), "sk": f"checks#{job_id}"}),
+                UpdateExpression="SET #s = :s",
+                ConditionExpression="attribute_exists(pk) AND #s = :sent",
+                ExpressionAttributeNames={"#s": "state"},
+                ExpressionAttributeValues=_attrs({":s": state, ":sent": "sent"}),
+            )
+        except Exception as e:
+            if _conditional_failed(e):
+                return False
+            raise
+        return True
+
     # ---- epic digests ----------------------------------------------------------------------
 
     def get_digest(self, run_id: str) -> dict[str, Any] | None:
