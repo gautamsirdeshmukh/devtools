@@ -3,9 +3,10 @@
 # Build context: strands-factory/pipelines. Multi-arch through TARGETARCH: arm64 for AgentCore
 # Runtime instances (Graviton), amd64 to run it on an x86 machine.
 #
-# The runner runs as root and drops to the `checks` user (uid/gid 1001, GATES_RUN_AS) for every
-# repository command, with a cleared environment that passes through only PATH and the toolchain
-# variables set below. So every tool lives on PATH or under one of those variables, and anything a
+# The runner runs as its own unprivileged user (`gates`, 1000) and starts every repository command
+# as the `checks` user (uid/gid 1001, GATES_RUN_AS) through `gates-sandbox`, a helper set-user-ID
+# to `checks` (AgentCore's container root holds no capabilities, so no root can switch users), with
+# a cleared environment that passes through only PATH and the toolchain variables set below. So every tool lives on PATH or under one of those variables, and anything a
 # repository's CI writes to (rustup, cargo, Playwright's browsers) is owned by 1001.
 #
 # Every downloaded archive is pinned and sha256-checked; cargo crates are checked by crates.io.
@@ -19,9 +20,23 @@ COPY gates gates
 # Only the runner's crates: without the orchestrator in the workspace, an orchestrator change does
 # not change this image. Cargo keeps every remaining locked version and only prunes the rest.
 RUN sed -i -E 's/^members = .*/members = ["protocol", "gates"]/' Cargo.toml \
-    && cargo build --release -p pipelines-gates --bin gates \
+    && cargo build --release -p pipelines-gates --bin gates --bin gates-sandbox \
     && install -D target/release/gates /out/gates \
+    && install -D target/release/gates-sandbox /out/gates-sandbox \
     && mkdir -p gates/configs
+
+# --- The intake function ----------------------------------------------------------------------
+# Intake holds the GitHub tokens, so it runs here, as a Lambda function that runs no repository
+# code, never in the checks runtime: git, and the runner.
+FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS intake
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/gates /usr/local/bin/gates
+COPY --from=build /src/gates/configs /opt/gates/configs
+ENV GATES_WORK=/tmp/gates GATES_PRIVATE=/tmp/gates-private GATES_CONFIG_DIR=/opt/gates/configs \
+    HOME=/tmp GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat LANG=C.UTF-8
+ENTRYPOINT ["/usr/local/bin/gates", "lambda"]
 
 # --- The checks image ------------------------------------------------------------------------
 FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
@@ -176,13 +191,24 @@ USER root
 
 COPY --from=build /out/gates /usr/local/bin/gates
 COPY --from=build /src/gates/configs /opt/gates/configs
+COPY --from=build /out/gates-sandbox /usr/local/bin/gates-sandbox
+# The runner's user, whose private directory (job logs) and HOME no repository command can reach;
+# and the switch to `checks`: set-user-ID and set-group-ID (chmod after chown, which clears them).
+RUN groupadd --gid 1000 gates \
+    && useradd --uid 1000 --gid 1000 --no-create-home --home-dir /var/lib/gates gates \
+    && install -d -o 1000 -g 1000 -m 0700 /var/lib/gates \
+    && chown 1001:1001 /usr/local/bin/gates-sandbox \
+    && chmod 6755 /usr/local/bin/gates-sandbox
+ENV HOME=/var/lib/gates GATES_PRIVATE=/var/lib/gates
 
 # The AgentCore Runtime service contract: HTTP on 8080 with /invocations and /ping.
 EXPOSE 8080
 WORKDIR /
-# Non-root, like the factory sandbox: AgentCore's container root holds no capabilities, so it
-# could neither switch to the checks user nor write the caches that user owns. The workspace volume
-# is group-writable (setgid) for the runtime's user.
-USER 1001:1001
+# The runner's own user: AgentCore's container root holds no capabilities, so it could neither
+# switch users nor write the caches `checks` owns. Repository commands run as `checks` through
+# gates-sandbox; `gates serve` refuses to start unless an attack from inside the sandbox on the
+# runner (its environment, memory, signals, private directory) fails. The workspace volume is
+# group-writable (setgid) for the runtime's group, which both users keep.
+USER 1000:1000
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["gates", "serve"]

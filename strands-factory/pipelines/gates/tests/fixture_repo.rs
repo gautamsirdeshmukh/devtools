@@ -246,6 +246,7 @@ fn run(
         config_dir: configs,
         node_dir: dir.join("node"),
         run_as: None,
+        private: dir.join("private"),
     };
     let commits = Workspace {
         repo: "example/fixture".into(),

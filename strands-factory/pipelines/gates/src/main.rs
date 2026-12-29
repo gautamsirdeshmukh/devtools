@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
+use pipelines_gates::exec::Sandbox;
 use pipelines_gates::gates::{ALL, PlanState, slug};
 use pipelines_gates::runner::{self, DirStore, Request, Settings, Source};
-use pipelines_gates::service::{self, Aws, GitHubConfig, Ttl};
+use pipelines_gates::service::{self, Aws, GitHubConfig, Relay, Ttl};
 use pipelines_protocol::gates::Gate;
 use pipelines_protocol::inputs::Workspace;
 
@@ -22,6 +23,8 @@ struct Cli {
 enum Command {
     /// Serve the `AgentCore` Runtime contract on 0.0.0.0:8080.
     Serve,
+    /// Run intake jobs as a Lambda function (the Lambda Runtime API).
+    Lambda,
     /// Run the gates on a local clone.
     Run {
         /// The clone holding both commits.
@@ -69,6 +72,7 @@ fn settings() -> Result<Settings, String> {
         config_dir: env("GATES_CONFIG_DIR", "/opt/gates/configs").into(),
         node_dir: env("GATES_NODE_DIR", "/opt/node").into(),
         run_as: Some(run_as),
+        private: env("GATES_PRIVATE", "/var/lib/gates").into(),
     })
 }
 
@@ -86,8 +90,9 @@ fn gates(names: &[String]) -> Result<Vec<Gate>, String> {
         .collect()
 }
 
-async fn serve() -> Result<(), String> {
-    let settings = settings()?;
+/// The backend holding the callbacks, the artifacts bucket and the GitHub tokens: the intake
+/// function's (and a local runtime's), never the checks runtime's in `AgentCore`.
+async fn aws_backend() -> Result<Aws, String> {
     let bucket =
         std::env::var("GATES_ARTIFACTS_BUCKET").map_err(|_| "GATES_ARTIFACTS_BUCKET is not set")?;
     let ttl = match (
@@ -112,13 +117,96 @@ async fn serve() -> Result<(), String> {
         owner_account: std::env::var("GATES_OWNER_ACCOUNT").ok(),
         secret_arn: std::env::var("GATES_GITHUB_SECRET_ARN").ok(),
     };
-    let backend = Aws::new(bucket, env("GATES_ARTIFACTS_PREFIX", "gates/"), ttl, github).await;
+    Ok(Aws::new(bucket, env("GATES_ARTIFACTS_PREFIX", "gates/"), ttl, github).await)
+}
+
+/// Refuses to serve unless repository commands run as another user that can't reach the runner.
+fn require_isolation(settings: &Settings) -> Result<(), String> {
+    // Not dumpable: even a same-user process can't read this one's memory or environment.
+    // SAFETY: prctl with these arguments has no memory-safety preconditions.
+    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    std::fs::create_dir_all(&settings.private)
+        .map_err(|e| format!("creating {}: {e}", settings.private.display()))?;
+    let sandbox = Sandbox::new(settings.run_as, &settings.work.join("home"));
+    if !sandbox.isolated() {
+        return Err("repository commands can't run as a user other than the runner's".into());
+    }
+    let exposure = sandbox
+        .exposure(&settings.private)
+        .map_err(|e| e.to_string())?;
+    if !exposure.is_empty() {
+        return Err(format!(
+            "repository commands can reach the runner: {}",
+            exposure.join(", ")
+        ));
+    }
+    tracing::info!("repository commands are isolated from the runner");
+    Ok(())
+}
+
+async fn serve() -> Result<(), String> {
+    let settings = settings()?;
+    if let Ok(function) = std::env::var("GATES_RELAY_FUNCTION") {
+        require_isolation(&settings)?;
+        let backend = Relay::new(function).await?;
+        let listener = tokio::net::TcpListener::bind("0.0.0.0:8080")
+            .await
+            .map_err(|e| e.to_string())?;
+        return axum::serve(listener, service::app(backend, settings))
+            .await
+            .map_err(|e| e.to_string());
+    }
+    let backend = aws_backend().await?;
     let listener = tokio::net::TcpListener::bind("0.0.0.0:8080")
         .await
         .map_err(|e| e.to_string())?;
     axum::serve(listener, service::app(backend, settings))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// The intake function: takes each invocation's job envelope from the Lambda Runtime API, runs
+/// it, and completes its callback itself.
+async fn lambda() -> Result<(), String> {
+    let mut settings = settings()?;
+    settings.work = env("GATES_WORK", "/tmp/gates").into();
+    settings.private = env("GATES_PRIVATE", "/tmp/gates-private").into();
+    let backend = aws_backend().await?;
+    let api = std::env::var("AWS_LAMBDA_RUNTIME_API").map_err(|_| "AWS_LAMBDA_RUNTIME_API")?;
+    let base = format!("http://{api}/2018-06-01/runtime/invocation");
+    let http = reqwest::Client::new();
+    loop {
+        let next = http
+            .get(format!("{base}/next"))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let request_id = next
+            .headers()
+            .get("lambda-runtime-aws-request-id")
+            .and_then(|v| v.to_str().ok())
+            .ok_or("an invocation without a request id")?
+            .to_owned();
+        let body = next.bytes().await.map_err(|e| e.to_string())?;
+        match serde_json::from_slice::<pipelines_protocol::job::JobEnvelope>(&body) {
+            Ok(envelope) => {
+                service::run_intake(&backend, &settings, envelope).await;
+                http.post(format!("{base}/{request_id}/response"))
+                    .body("{}")
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            Err(e) => {
+                let error = serde_json::json!({"errorType": "InvalidEnvelope", "errorMessage": e.to_string()});
+                http.post(format!("{base}/{request_id}/error"))
+                    .body(error.to_string())
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
 }
 
 fn run_local(command: Command) -> Result<bool, String> {
@@ -139,6 +227,9 @@ fn run_local(command: Command) -> Result<bool, String> {
     let mut settings = settings()?;
     if std::env::var("GATES_WORK").is_err() {
         settings.work = out.join("work");
+    }
+    if std::env::var("GATES_PRIVATE").is_err() {
+        settings.private = out.join("private");
     }
     let store = DirStore(out.clone());
     let plan = match plan {
@@ -201,6 +292,10 @@ fn main() -> std::process::ExitCode {
         Command::Serve => tokio::runtime::Runtime::new()
             .map_err(|e| e.to_string())
             .and_then(|rt| rt.block_on(serve()))
+            .map(|()| true),
+        Command::Lambda => tokio::runtime::Runtime::new()
+            .map_err(|e| e.to_string())
+            .and_then(|rt| rt.block_on(lambda()))
             .map(|()| true),
         run @ Command::Run { .. } => run_local(run),
     };

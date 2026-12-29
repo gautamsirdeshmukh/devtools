@@ -103,6 +103,7 @@ async fn invocations_are_answered_at_once_and_complete_their_callbacks()
         config_dir: tmp.path().join("configs"),
         node_dir: tmp.path().join("node"),
         run_as: None,
+        private: tmp.path().join("private"),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;

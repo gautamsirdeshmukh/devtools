@@ -62,6 +62,8 @@ pub struct Settings {
     pub node_dir: PathBuf,
     /// The uid and gid repository commands run as.
     pub run_as: Option<(u32, u32)>,
+    /// The runner's own directory (job logs), which repository commands can't reach.
+    pub private: PathBuf,
 }
 
 /// Where the commits come from.
@@ -215,6 +217,7 @@ pub fn run(
         base: base.clone(),
         head: head.clone(),
         dir: job_dir.clone(),
+        logs: settings.private.join("logs").join(request.name),
         cache: settings.work.join("cache"),
         node_dir: settings.node_dir.clone(),
         deadline: request.deadline,
@@ -231,6 +234,7 @@ pub fn run(
 
     let report_artifacts = store_report(store, verdicts, &head, base)?;
     remove_checkouts(&sandbox, &job_dir);
+    let _ = std::fs::remove_dir_all(settings.private.join("logs").join(request.name));
     repo.prune_worktrees();
     Ok(JobResult {
         outcome: Outcome::Completed,
