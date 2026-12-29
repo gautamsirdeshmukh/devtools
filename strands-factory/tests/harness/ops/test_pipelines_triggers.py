@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from fake_pipelines import FakeGitHub, FakeLambda, MemoryStore
+from fake_pipelines import ORCHESTRATOR, FakeGitHub, FakeLambda, MemoryStore
 from strandly.ops.pipelines import model
 from strandly.ops.pipelines.github import TRIGGER_RULES, GitHub
 from strandly.ops.pipelines.publish import marker
@@ -38,7 +38,7 @@ class World:
         poller = Poller(
             GitHub("token", TRIGGER_RULES, frozenset({REPO}), send=self.gh, sleep=lambda _s: None),
             self.store,  # type: ignore[arg-type]
-            Runs(self.store, self.lambda_, "orchestrator"),  # type: ignore[arg-type]
+            Runs(self.store, self.lambda_, ORCHESTRATOR),  # type: ignore[arg-type]
             repos=frozenset({REPO}),
             owner="Owner1",
             label="factory",

@@ -8,7 +8,14 @@ from typing import Any
 
 import pytest
 
-from fake_pipelines import FakeKms, FakeLambda, MemoryStore, client_error, sample_packet
+from fake_pipelines import (
+    ORCHESTRATOR,
+    FakeKms,
+    FakeLambda,
+    MemoryStore,
+    client_error,
+    sample_packet,
+)
 from strandly.ops.people import Person
 from strandly.ops.pipelines import model
 from strandly.ops.pipelines.api import (
@@ -42,7 +49,7 @@ class Harness:
         self.tokens = Tokens(self.kms, "key-1")
         self.api = Api(
             self.store,  # type: ignore[arg-type]
-            Runs(self.store, self.lambda_, "orchestrator"),  # type: ignore[arg-type]
+            Runs(self.store, self.lambda_, ORCHESTRATOR),  # type: ignore[arg-type]
             Decisions(self.store, self.lambda_),  # type: ignore[arg-type]
             Settings(
                 repos=frozenset({"acme/widgets"}),
@@ -238,15 +245,38 @@ def test_a_start_invokes_the_orchestrator_once_per_dedup_key(h: Harness) -> None
     assert len(h.lambda_.invokes) == 1
 
 
-def test_a_start_that_never_reached_lambda_resends_the_stored_request(h: Harness) -> None:
+def test_a_start_that_never_reached_lambda_fails_clearly_then_resends_the_stored_request(
+    h: Harness,
+) -> None:
     h.lambda_.invoke_error = client_error("TooManyRequestsException", "Invoke")
-    with pytest.raises(Exception, match="TooManyRequests"):
-        h.call("POST", "runs", OWNER, START)
+    status, body = h.call("POST", "runs", OWNER, START)
+    assert status == 502 and "TooManyRequests" in body["error"], body
+    run = h.store.runs[model.run_id_for("desktop:turn-1")]
+    # Never pending forever: the run says it failed, and why.
+    assert run["status"] == "FAILED" and "TooManyRequests" in run["error"]
     h.lambda_.invoke_error = None
     status, body = h.call("POST", "runs", OWNER, {**START, "notes": "changed"})
     assert (status, body["created"]) == (200, False)
     assert json.loads(h.lambda_.invokes[0]["Payload"])["notes"] == "to Rust"
     assert json.loads(h.lambda_.invokes[0]["Payload"])["trigger"] == "desktop"
+    run = h.store.runs[model.run_id_for("desktop:turn-1")]
+    assert run["status"] == "INVOKED" and run["error"] is None
+
+
+def test_runs_start_through_the_orchestrator_alias(h: Harness) -> None:
+    h.call("POST", "runs", AGENT, START)
+    (invoke,) = h.lambda_.invokes
+    # A durable function is never invoked unqualified (Lambda refuses it).
+    assert invoke["FunctionName"] == ORCHESTRATOR
+    assert invoke["FunctionName"].endswith(":live")
+
+
+def test_an_unqualified_orchestrator_is_refused_at_cold_start() -> None:
+    with pytest.raises(ValueError, match="version or alias"):
+        Runs(MemoryStore(), FakeLambda(), "example-pipelines-orchestrator")  # type: ignore[arg-type]
+    unqualified = ORCHESTRATOR.rsplit(":", 1)[0]
+    with pytest.raises(ValueError, match="version or alias"):
+        Runs(MemoryStore(), FakeLambda(), unqualified)  # type: ignore[arg-type]
 
 
 def test_lambda_already_running_the_execution_counts_as_started(h: Harness) -> None:

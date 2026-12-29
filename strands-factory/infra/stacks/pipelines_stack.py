@@ -42,6 +42,8 @@ from .common import Naming
 from .pipelines_checks import ChecksRuntime
 from .pipelines_edges import Edges, PipelinesEdges
 
+#: The alias every invoker starts runs through.
+ORCHESTRATOR_ALIAS = "live"
 #: A pipeline run can wait days for its owner; durable executions may last up to a year.
 EXECUTION_TIMEOUT = Duration.days(30)
 #: How long finished executions stay inspectable.
@@ -251,6 +253,20 @@ class PipelinesStack(Stack):
             arn_format=ArnFormat.COLON_RESOURCE_NAME,
         )
         self._orchestrator_arn = own_arn
+        # Durable functions are invoked only through a version or alias. Every deploy publishes
+        # a version and moves the `live` alias to it; every invoker starts runs through the
+        # alias. An execution stays pinned to the version it started on, so a redeploy never
+        # changes the code a running execution replays.
+        self.orchestrator_alias = lambda_.Alias(
+            self,
+            "OrchestratorLive",
+            alias_name=ORCHESTRATOR_ALIAS,
+            version=self.orchestrator.current_version,
+        )
+        live_arn = f"{own_arn}:{ORCHESTRATOR_ALIAS}"
+        self.orchestrator_live_arn = live_arn
+        # By name, not by reference: the alias depends on this function's configuration.
+        self.orchestrator.add_environment("PIPELINES_ORCHESTRATOR_ALIAS_ARN", live_arn)
         self.orchestrator.add_to_role_policy(
             iam.PolicyStatement(
                 sid="DurableExecution",
@@ -308,6 +324,7 @@ class PipelinesStack(Stack):
             edges=edges,
             orchestrator=self.orchestrator,
             orchestrator_name=function_name,
+            orchestrator_live_arn=live_arn,
             control=self.control,
             runs=self.runs,
             artifacts=self.artifacts,
@@ -411,6 +428,7 @@ class PipelinesStack(Stack):
         )
 
         CfnOutput(self, "OrchestratorArn", value=self.orchestrator.function_arn)
+        CfnOutput(self, "OrchestratorLiveArn", value=live_arn)
         CfnOutput(self, "DesktopJobsQueueUrl", value=self.desktop_jobs.queue_url)
         CfnOutput(self, "RunTableName", value=self.runs.table_name)
         CfnOutput(self, "ControlTableName", value=self.control.table_name)

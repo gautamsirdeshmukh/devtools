@@ -115,6 +115,7 @@ class Edges(Construct):
         edges: PipelinesEdges,
         orchestrator: lambda_.Function,
         orchestrator_name: str,
+        orchestrator_live_arn: str,
         control: dynamodb.Table,
         runs: dynamodb.Table,
         artifacts: s3.Bucket,
@@ -146,7 +147,8 @@ class Edges(Construct):
         )
         common = {
             "PIPELINES_CONTROL_TABLE": control.table_name,
-            "PIPELINES_ORCHESTRATOR": orchestrator_name,
+            # The alias: a durable function can't be invoked unqualified.
+            "PIPELINES_ORCHESTRATOR": orchestrator_live_arn,
             "PIPELINES_OWNER_GITHUB": edges.owner_github.lower(),
         }
 
@@ -191,7 +193,7 @@ class Edges(Construct):
             iam.PolicyStatement(
                 sid="StartAndReadRuns",
                 actions=["lambda:InvokeFunction", "lambda:ListDurableExecutionsByFunction"],
-                resources=[orchestrator_arn],
+                resources=[orchestrator_arn, orchestrator_live_arn],
             )
         )
         self.api.add_to_role_policy(
@@ -337,7 +339,7 @@ class Edges(Construct):
             iam.PolicyStatement(
                 sid="StartAndReadRuns",
                 actions=["lambda:InvokeFunction", "lambda:ListDurableExecutionsByFunction"],
-                resources=[orchestrator_arn],
+                resources=[orchestrator_arn, orchestrator_live_arn],
             )
         )
         scheduler_role = iam.Role(

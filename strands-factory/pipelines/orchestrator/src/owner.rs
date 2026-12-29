@@ -156,6 +156,20 @@ pub async fn await_owner<S: PacketStore>(
     })
 }
 
+/// Whether `arn` is a Lambda function ARN qualified by a version or alias
+/// (`arn:aws:lambda:<region>:<account>:function:<name>:<qualifier>`): the only form a durable
+/// function can be invoked through.
+#[must_use]
+pub fn is_qualified_function_arn(arn: &str) -> bool {
+    let parts: Vec<&str> = arn.split(':').collect();
+    parts.len() == 8
+        && parts[0] == "arn"
+        && parts[2] == "lambda"
+        && parts[5] == "function"
+        && !parts[6].is_empty()
+        && !parts[7].is_empty()
+}
+
 /// Stores packets in the pipelines control table: partition key `pk` (`run#<run_id>`), sort key
 /// `sk` (`packet#<seq>`, zero-padded to 10 digits).
 #[derive(Clone, Debug)]
@@ -482,5 +496,20 @@ impl PacketStore for DynamoPacketStore {
             Some(AttributeValue::S(id)) => self.complete(id).await,
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod qualified_tests {
+    use super::is_qualified_function_arn;
+
+    #[test]
+    fn only_a_version_or_alias_arn_is_qualified() {
+        let base = "arn:aws:lambda:us-east-1:111111111111:function:example-pipelines-orchestrator";
+        assert!(is_qualified_function_arn(&format!("{base}:live")));
+        assert!(is_qualified_function_arn(&format!("{base}:7")));
+        assert!(!is_qualified_function_arn(base));
+        assert!(!is_qualified_function_arn("example-pipelines-orchestrator"));
+        assert!(!is_qualified_function_arn(&format!("{base}:")));
     }
 }

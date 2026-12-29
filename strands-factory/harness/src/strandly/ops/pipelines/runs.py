@@ -25,11 +25,36 @@ def _error_code(error: Exception) -> str | None:
     return getattr(error, "response", {}).get("Error", {}).get("Code")
 
 
+class RunStartFailed(RuntimeError):
+    """The orchestrator refused a run. The run is recorded ``FAILED`` with the error."""
+
+
+def is_qualified(arn: str) -> bool:
+    """Whether ``arn`` names a function version or alias: the only way a durable function can be
+    invoked (``arn:aws:lambda:<region>:<account>:function:<name>:<qualifier>``)."""
+    parts = arn.split(":")
+    return (
+        len(parts) == 8
+        and parts[0] == "arn"
+        and parts[2] == "lambda"
+        and parts[5] == "function"
+        and all(parts[6:8])
+    )
+
+
 class Runs:
     def __init__(self, store: Store, lambda_client: Any, orchestrator: str) -> None:
+        """``orchestrator`` is the orchestrator's alias ARN: a durable function can't be invoked
+        unqualified, so an unqualified one is refused here, at startup, not on the first run."""
+        if not is_qualified(orchestrator):
+            raise ValueError(
+                f"the orchestrator must be a version or alias ARN, not {orchestrator!r}"
+            )
         self._store = store
         self._lambda = lambda_client
         self._orchestrator = orchestrator
+        # Executions are listed by the function; the alias qualifies only the invoke.
+        self._function = orchestrator.rsplit(":", 1)[0]
 
     def start(
         self,
@@ -75,8 +100,16 @@ class Runs:
                 return run_id, False
             # An earlier start wrote the run but did not reach Lambda: send the stored request.
             payload = run.get("start") or payload
-        self._invoke(run_id, payload)
-        self._store.update_run(run_id, invoked=True)
+        try:
+            self._invoke(run_id, payload)
+        except Exception as e:
+            # Never leave a run pending forever: record why it didn't start.
+            error = f"{type(e).__name__}: {e}"[:1000]
+            self._store.update_run(run_id, status="FAILED", error=error)
+            logger.exception("pipelines: run %s could not be started", run_id)
+            raise RunStartFailed(f"run {run_id} could not be started: {error}") from e
+        # A retry that reaches Lambda clears an earlier failed start.
+        self._store.update_run(run_id, invoked=True, status="INVOKED", error=None)
         logger.info("pipelines: run %s (%s) started by %s", run_id, start["pipeline"], trigger)
         return run_id, created
 
@@ -87,7 +120,7 @@ class Runs:
         if not run.get("invoked"):
             return "PENDING"
         response = self._lambda.list_durable_executions_by_function(
-            FunctionName=self._orchestrator, DurableExecutionName=run["run_id"], MaxItems=1
+            FunctionName=self._function, DurableExecutionName=run["run_id"], MaxItems=1
         )
         executions = response.get("DurableExecutions") or []
         if not executions:

@@ -43,7 +43,7 @@ from urllib.parse import quote
 from strandly.ops.people import PEOPLE_TABLE_ENV, PeopleDirectory
 from strandly.ops.pipelines import model
 from strandly.ops.pipelines.decisions import Decisions, NotFound
-from strandly.ops.pipelines.runs import Runs
+from strandly.ops.pipelines.runs import Runs, RunStartFailed
 from strandly.ops.pipelines.store import Store
 from strandly.ops.pipelines.tokens import InvalidToken, Tokens
 
@@ -181,15 +181,18 @@ class Api:
         repo = subject.get("repo") if isinstance(subject, dict) else None
         if not isinstance(repo, str) or repo.lower() not in self._settings.repos:
             raise model.InvalidRequest("subject.repo is not a repository in scope")
-        run_id, created = self._runs.start(
-            pipeline=body.get("pipeline"),
-            subject=body.get("subject"),
-            notes=body.get("notes"),
-            trigger=caller.trigger,
-            dedup_key=f"{caller.trigger}:{request_id}",
-            now=model.now_iso(),
-            port_target=body.get("port_target"),
-        )
+        try:
+            run_id, created = self._runs.start(
+                pipeline=body.get("pipeline"),
+                subject=body.get("subject"),
+                notes=body.get("notes"),
+                trigger=caller.trigger,
+                dedup_key=f"{caller.trigger}:{request_id}",
+                now=model.now_iso(),
+                port_target=body.get("port_target"),
+            )
+        except RunStartFailed as e:
+            raise HttpError(502, str(e)) from e
         return (202 if created else 200), {"run_id": run_id, "created": created}
 
     def _list(self, query: dict[str, str]) -> dict[str, Any]:
