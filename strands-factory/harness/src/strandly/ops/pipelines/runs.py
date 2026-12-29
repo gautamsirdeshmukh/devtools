@@ -134,10 +134,11 @@ class Runs:
         Lambda answers a durable name it has seen, with the same payload, with that existing
         execution, so attempt ``n`` runs as execution ``<run_id>-r<n>`` with the stored request:
         the same run id, payload and dedup key, so nothing is duplicated. Earlier attempts stay
-        in Lambda and on the run item, and the orchestrator appends to the run's log. Only a run
-        that never put a packet in front of the owner is redriven. An epic's digest doesn't count:
-        units start, and the digest is posted, while the epic is still planning, and the new
-        attempt replays the same digest versions, which the store keeps only when newer. Raises :class:`~strandly.ops.pipelines.model.InvalidRequest`
+        in Lambda and on the run item, and the orchestrator appends to the run's log. A run that
+        reached the owner is redriven too: the new attempt reuses the earlier one's jobs and so
+        replays to the same packets, which the orchestrator rebinds to its own callbacks (with
+        any decision already recorded on them), and fails rather than replace a packet that
+        differs. The digest replays the same versions, which the store keeps only when newer. Raises :class:`~strandly.ops.pipelines.model.InvalidRequest`
         for a run that isn't over or didn't fail, and when another redrive got there first.
         """
         run = self._store.get_run(run_id)
@@ -146,10 +147,6 @@ class Runs:
         status = self.status(run)
         if status not in REDRIVABLE:
             raise model.InvalidRequest(f"only a failed run can be redriven; this one is {status}")
-        if self._store.packets(run_id):
-            # A new attempt would number its packets from the start again, over what the owner
-            # was shown; such a run is the owner's to decide on, not to redrive.
-            raise model.InvalidRequest("this run reached the owner; it can't be redriven")
         attempt = int(run.get("attempt") or 0)
         previous = {"attempt": attempt, "status": status, "error": run.get("error"), "until": now}
         if not self._store.advance_attempt(run_id, attempt, previous):
@@ -168,10 +165,10 @@ class Runs:
         """Try a run that ended without a result again; what happened, for the caller.
 
         - A run still pending or running: ``{"action": "none", "status": …}``, nothing started.
-        - A run that failed before reaching the owner: redriven as its next attempt, same run id
-          (``{"action": "redrive", "run_id", "attempt"}``).
-        - A run that ended after reaching the owner (expired, discarded, or failed later): a new run
-          with the same request and origin (``{"action": "new_run", "run_id", "retry_of"}``).
+        - A run that failed, timed out or was stopped: redriven as its next attempt, same run id,
+          reusing what earlier attempts completed (``{"action": "redrive", "run_id", "attempt"}``).
+        - A run the owner ended (expired or discarded): a new run with the same request and origin
+          (``{"action": "new_run", "run_id", "retry_of"}``).
 
         Raises :class:`~strandly.ops.pipelines.model.InvalidRequest` for an unknown run, a unit of
         an epic (retry the epic), and a run that finished with a result.
@@ -184,8 +181,7 @@ class Runs:
         status = self.status(run)
         if status not in TERMINAL:
             return {"action": "none", "run_id": run_id, "status": status}
-        reached_owner = bool(self._store.packets(run_id))
-        if status in REDRIVABLE and not reached_owner:
+        if status in REDRIVABLE:
             attempt = self.redrive(run_id, now)
             return {"action": "redrive", "run_id": run_id, "attempt": attempt}
         end = self._end(run_id)
