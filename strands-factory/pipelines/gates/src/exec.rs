@@ -45,6 +45,21 @@ pub const CREDENTIALS: &[&str] = &[
     "AWS_CONTAINER_AUTHORIZATION_TOKEN",
 ];
 
+/// `CAP_CHOWN`, `CAP_SETGID` and `CAP_SETUID`: what creating directories for the sandbox user and
+/// switching to it need.
+const SWITCH_CAPS: u64 = 1 << 0 | 1 << 6 | 1 << 7;
+
+/// Whether the effective capabilities in `status` (the text of `/proc/self/status`) let the runner
+/// chown to and switch to the sandbox user.
+#[must_use]
+pub fn can_switch_user(status: &str) -> bool {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("CapEff:"))
+        .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+        .is_some_and(|caps| caps & SWITCH_CAPS == SWITCH_CAPS)
+}
+
 /// How commands are isolated from the runner.
 #[derive(Clone, Debug)]
 pub struct Sandbox {
@@ -105,8 +120,11 @@ impl Sandbox {
     /// runner's own user. `HOME` is `home`.
     #[must_use]
     pub fn new(user: Option<(u32, u32)>, home: &Path) -> Self {
+        // Being uid 0 isn't enough: AgentCore runs containers in a user namespace whose root holds
+        // no capabilities, where chown and setpriv fail. Switch only with the capabilities to.
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         // SAFETY: geteuid has no preconditions and can't fail.
-        let root = unsafe { libc::geteuid() } == 0;
+        let root = unsafe { libc::geteuid() } == 0 && can_switch_user(&status);
         let mut env: BTreeMap<String, String> = PASSTHROUGH
             .iter()
             .filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_owned(), v)))
@@ -278,6 +296,17 @@ fn kill_group(pgid: i32) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_effective_chown_setgid_and_setuid_allow_switching_users() {
+        // A real root, and the AgentCore container's root, which holds no capabilities.
+        assert!(super::can_switch_user("Name:\tgates\nCapEff:\t000001ffffffffff\n"));
+        assert!(!super::can_switch_user("CapInh:\t0\nCapEff:\t0000000000000000\n"));
+        // CAP_CHOWN without CAP_SETUID is not enough, and an unreadable status is no.
+        assert!(!super::can_switch_user("CapEff:\t0000000000000001\n"));
+        assert!(!super::can_switch_user(""));
+    }
+
     use super::*;
 
     fn sandbox(dir: &Path) -> Sandbox {
