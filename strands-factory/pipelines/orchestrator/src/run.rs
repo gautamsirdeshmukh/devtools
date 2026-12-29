@@ -204,11 +204,28 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         Ok(record(&self.ctx, &self.services.log, event).await?)
     }
 
-    /// Records a milestone that wakes the agent in the run's origin conversation. The notifier
-    /// reads `notify` events from the run record; each is delivered once.
+    /// Records a milestone and stores it as a notice, which wakes the agent in the run's origin
+    /// conversation. Both writes are durable steps, so a replay stores each notice once.
     pub(crate) async fn notify(&mut self, notice: Notice, facts: Value) -> Result<(), BoxError> {
-        self.event("notify", None, json!({ "notice": notice, "facts": facts }))
-            .await
+        let seq = self.seq;
+        self.event(
+            "notify",
+            None,
+            json!({ "notice": notice, "facts": facts.clone() }),
+        )
+        .await?;
+        let stored = crate::owner::StoredNotice {
+            run_id: self.id.clone(),
+            seq,
+            notice,
+            facts,
+        };
+        let store = self.services.packets.clone();
+        self.ctx
+            .step(move |_| async move { store.put_notice(stored).await })
+            .name(format!("notice/{seq}"))
+            .await?;
+        Ok(())
     }
 
     /// A job for `role` in `step`, with the limits of its executor.

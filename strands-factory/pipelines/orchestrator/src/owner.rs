@@ -18,6 +18,7 @@ use aws_sdk_dynamodb::types::AttributeValue;
 
 use pipelines_protocol::inputs::{OwnerDecision, StartRun};
 use pipelines_protocol::packet::{Digest, Packet, UnitStatus};
+use serde::{Deserialize, Serialize};
 
 /// The longest a packet waits for the owner, which is also how long its decision tokens stay
 /// valid. A wait may be shorter, to keep a long run inside its execution limit.
@@ -53,6 +54,11 @@ pub trait PacketStore: Clone + Send + Sync + 'static {
     /// Stores the latest `digest` of an epic, which delivery keeps the owner's message in step
     /// with.
     fn put_digest(&self, digest: Digest) -> impl Future<Output = Result<(), BoxError>> + Send;
+
+    /// Stores a milestone notice of a run, which delivery hands to the Slack head to wake the agent
+    /// in the run's origin conversation. Storing the same `(run_id, seq)` twice keeps one.
+    fn put_notice(&self, notice: StoredNotice)
+    -> impl Future<Output = Result<(), BoxError>> + Send;
 
     /// Starts a unit's run once: records it as a run of the epic `parent`, and starts its
     /// durable execution, named by its run id.
@@ -168,6 +174,55 @@ pub fn is_qualified_function_arn(arn: &str) -> bool {
         && parts[5] == "function"
         && !parts[6].is_empty()
         && !parts[7].is_empty()
+}
+
+/// A run milestone for its origin conversation: control item `notice#<seq>`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StoredNotice {
+    /// The run.
+    pub run_id: String,
+    /// The run event the notice was recorded as.
+    pub seq: u32,
+    /// The milestone.
+    pub notice: pipelines_protocol::inputs::Notice,
+    /// What the agent tells the owner: counts, titles, headlines. Small by construction.
+    pub facts: serde_json::Value,
+}
+
+/// The wire name of a notice (`plan_ready`, `needs_you`, `finished`).
+#[must_use]
+pub fn notice_name(notice: pipelines_protocol::inputs::Notice) -> &'static str {
+    use pipelines_protocol::inputs::Notice;
+    match notice {
+        Notice::PlanReady => "plan_ready",
+        Notice::NeedsYou => "needs_you",
+        Notice::Finished => "finished",
+    }
+}
+
+/// The control-table item of `notice`.
+///
+/// # Errors
+///
+/// Returns an error when the notice doesn't serialize.
+pub fn notice_item(notice: &StoredNotice) -> Result<Vec<(&'static str, AttributeValue)>, BoxError> {
+    Ok(vec![
+        ("pk", AttributeValue::S(format!("run#{}", notice.run_id))),
+        (
+            "sk",
+            AttributeValue::S(format!("notice#{:010}", notice.seq)),
+        ),
+        ("run_id", AttributeValue::S(notice.run_id.clone())),
+        ("seq", AttributeValue::N(notice.seq.to_string())),
+        (
+            "notice",
+            AttributeValue::S(notice_name(notice.notice).into()),
+        ),
+        (
+            "facts",
+            AttributeValue::S(serde_json::to_string(&notice.facts)?),
+        ),
+    ])
 }
 
 /// Stores packets in the pipelines control table: partition key `pk` (`run#<run_id>`), sort key
@@ -360,6 +415,29 @@ impl PacketStore for DynamoPacketStore {
                 packet.seq, packet.run_id
             )
             .into())
+        }
+    }
+
+    async fn put_notice(&self, notice: StoredNotice) -> Result<(), BoxError> {
+        let mut request = self
+            .client
+            .put_item()
+            .table_name(&self.table)
+            .condition_expression("attribute_not_exists(pk)");
+        for (name, value) in notice_item(&notice)? {
+            request = request.item(name, value);
+        }
+        match request.send().await {
+            Ok(_) => Ok(()),
+            // A retried write whose first attempt landed: the notice is already stored.
+            Err(error)
+                if error.as_service_error().is_some_and(
+                    aws_sdk_dynamodb::operation::put_item::PutItemError::is_conditional_check_failed_exception,
+                ) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
         }
     }
 

@@ -10,8 +10,8 @@ use aws_durable_execution_sdk::test_util::{CallbackReply, LocalRunner};
 use aws_durable_execution_sdk::{BoxError, DurableContext};
 use aws_sdk_dynamodb::types::AttributeValue;
 use pipelines_orchestrator::owner::{
-    AwaitError, OWNER_TIMEOUT, PacketStore, StoredPacket, UnitReport, await_owner, operation_name,
-    packet_item, run_item,
+    AwaitError, OWNER_TIMEOUT, PacketStore, StoredNotice, StoredPacket, UnitReport, await_owner,
+    notice_item, operation_name, packet_item, run_item,
 };
 use pipelines_protocol::inputs::{
     Decision, ItemChoice, OwnerDecision, Pipeline, StartRun, SubjectRef,
@@ -29,6 +29,10 @@ impl PacketStore for MemoryStore {
 
     async fn put_digest(&self, _: Digest) -> Result<(), BoxError> {
         Err("no epics here".into())
+    }
+
+    async fn put_notice(&self, _: StoredNotice) -> Result<(), BoxError> {
+        Ok(())
     }
 
     async fn start_run(&self, _: StartRun, _: String) -> Result<(), BoxError> {
@@ -207,4 +211,26 @@ fn the_packet_item_is_keyed_for_delivery_and_awaits_the_owner() {
     let stored_packet: Packet =
         serde_json::from_str(item["packet"].as_s().expect("text")).expect("json");
     assert_eq!(stored_packet, packet());
+}
+
+#[test]
+fn a_notice_is_a_control_item_delivery_streams() {
+    let item: std::collections::HashMap<_, _> = notice_item(&StoredNotice {
+        run_id: "r-1".into(),
+        seq: 7,
+        notice: pipelines_protocol::inputs::Notice::NeedsYou,
+        facts: serde_json::json!({ "headline": "Needs you: a dispute" }),
+    })
+    .expect("an item")
+    .into_iter()
+    .collect();
+    let s = |name: &str| item[name].as_s().expect("a string").clone();
+    assert_eq!(s("pk"), "run#r-1");
+    assert_eq!(s("sk"), "notice#0000000007");
+    assert_eq!(s("notice"), "needs_you");
+    assert_eq!(item["seq"].as_n().expect("a number"), "7");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&s("facts")).expect("json"),
+        serde_json::json!({ "headline": "Needs you: a dispute" })
+    );
 }
