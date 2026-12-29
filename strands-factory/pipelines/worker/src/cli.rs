@@ -175,7 +175,11 @@ impl Clis {
         let mut allowed: Vec<String> = builtin.iter().map(|&tool| tool.to_owned()).collect();
         if let Some(output) = run.output {
             builtin.push("Write");
-            allowed.push(format!("Edit(/{})", output.display()));
+            // A permission rule matches the path the CLI resolves, symlinks followed (the
+            // desktop's home is one): allow the file under every name it has.
+            for path in names_of(output) {
+                allowed.push(format!("Edit(/{})", path.display()));
+            }
         }
         builtin.sort_unstable();
         builtin.dedup();
@@ -371,8 +375,36 @@ pub fn parse(harness: Harness, requested: &str, line: &str) -> Option<Event> {
     }
 }
 
+/// `path`, and the same file with its directory's symlinks resolved, when that differs.
+fn names_of(path: &Path) -> Vec<PathBuf> {
+    let mut names = vec![path.to_path_buf()];
+    if let (Some(dir), Some(name)) = (path.parent(), path.file_name())
+        && let Ok(real) = std::fs::canonicalize(dir)
+    {
+        let resolved = real.join(name);
+        if resolved != path {
+            names.push(resolved);
+        }
+    }
+    names
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_output_file_is_allowed_under_its_resolved_name_too() -> Result<(), std::io::Error> {
+        let dir = tempfile::tempdir()?;
+        let real = dir.path().join("real");
+        std::fs::create_dir_all(real.join("out"))?;
+        let link = dir.path().join("home");
+        std::os::unix::fs::symlink(&real, &link)?;
+        let names = super::names_of(&link.join("out/critique.json"));
+        let resolved = std::fs::canonicalize(&real)?.join("out/critique.json");
+        assert_eq!(names, [link.join("out/critique.json"), resolved.clone()]);
+        assert_eq!(super::names_of(&resolved), [resolved]);
+        Ok(())
+    }
     use super::*;
 
     // Real output, captured on the desktop (account and role names replaced).
