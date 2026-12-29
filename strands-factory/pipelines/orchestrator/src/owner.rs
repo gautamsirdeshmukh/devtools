@@ -298,11 +298,15 @@ impl DynamoPacketStore {
     }
 
     async fn complete(&self, callback_id: &str) -> Result<(), BoxError> {
+        self.complete_with(callback_id, "null".into()).await
+    }
+
+    async fn complete_with(&self, callback_id: &str, result: String) -> Result<(), BoxError> {
         let (lambda, _) = self.orchestrator()?;
         match lambda
             .send_durable_execution_callback_success()
             .callback_id(callback_id)
-            .result(aws_sdk_lambda::primitives::Blob::new("null"))
+            .result(aws_sdk_lambda::primitives::Blob::new(result))
             .send()
             .await
         {
@@ -317,6 +321,16 @@ impl DynamoPacketStore {
             Err(error) => Err(error.into()),
         }
     }
+}
+
+fn item_key(packet: &StoredPacket) -> [(&'static str, AttributeValue); 2] {
+    [
+        ("pk", AttributeValue::S(format!("run#{}", packet.run_id))),
+        (
+            "sk",
+            AttributeValue::S(format!("packet#{:010}", packet.seq)),
+        ),
+    ]
 }
 
 /// The control-table item of a unit's run, as the Pipelines API writes the runs it starts.
@@ -511,19 +525,45 @@ impl PacketStore for DynamoPacketStore {
             get = get.key(name, value);
         }
         let existing = get.send().await?;
-        let stored = existing
-            .item()
-            .and_then(|item| item.get("callback_id"))
-            .and_then(|value| value.as_s().ok());
-        if stored == Some(&packet.callback_id) {
-            Ok(())
-        } else {
-            Err(format!(
+        let field = |name: &str| {
+            existing
+                .item()
+                .and_then(|item| item.get(name))
+                .and_then(|value| value.as_s().ok())
+                .cloned()
+        };
+        let stored = field("callback_id");
+        if stored.as_ref() == Some(&packet.callback_id) {
+            return Ok(());
+        }
+        // A redriven attempt replays to the same packet: the one the owner was shown now waits on
+        // this attempt's callback, and a decision already recorded on it completes that callback.
+        if field("packet").as_deref() != Some(serde_json::to_string(&packet.packet)?.as_str()) {
+            return Err(format!(
                 "packet {} of run {} already exists for another wait",
                 packet.seq, packet.run_id
             )
-            .into())
+            .into());
         }
+        let mut rebind = self
+            .client
+            .update_item()
+            .table_name(&self.table)
+            .update_expression("SET callback_id = :new")
+            .expression_attribute_values(":new", AttributeValue::S(packet.callback_id.clone()));
+        for (name, value) in item_key(&packet) {
+            rebind = rebind.key(name, value);
+        }
+        if let Some(old) = stored {
+            rebind = rebind
+                .condition_expression("callback_id = :old")
+                .expression_attribute_values(":old", AttributeValue::S(old));
+        }
+        rebind.send().await?;
+        if let Some(decision) = field("decision") {
+            self.complete_with(&packet.callback_id, decision).await?;
+        }
+        Ok(())
     }
 
     async fn put_notice(&self, notice: StoredNotice) -> Result<(), BoxError> {

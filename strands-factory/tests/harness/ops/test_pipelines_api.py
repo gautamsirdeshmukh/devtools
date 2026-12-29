@@ -324,12 +324,18 @@ def test_only_a_run_that_ended_badly_is_redriven(h: Harness) -> None:
         with pytest.raises(model.InvalidRequest, match=status):
             runs.redrive(run_id, LATER)
     h.store.runs[run_id]["status"] = "FAILED"
-    h.store.add_packet(run_id, 1, {"headline": "Needs your call"})
-    with pytest.raises(model.InvalidRequest, match="reached the owner"):
-        runs.redrive(run_id, LATER)
     with pytest.raises(model.InvalidRequest, match="no such run"):
         runs.redrive("r-missing", LATER)
     assert len(h.lambda_.invokes) == 1
+
+
+def test_a_run_that_reached_the_owner_is_redriven_to_replay_to_its_packets(h: Harness) -> None:
+    # The new attempt reuses the earlier one's jobs, so it reaches the same packet, which the
+    # orchestrator rebinds to its own callback rather than numbering a new one.
+    run_id = _failed_run(h)
+    h.store.add_packet(run_id, 1, {"headline": "Needs your call: 15 design questions"})
+    assert h.runs.redrive(run_id, LATER) == 1
+    assert h.runs.retry(run_id, LATER)["action"] == "none"
 
 
 def test_an_epic_whose_units_started_during_planning_is_still_redriven(h: Harness) -> None:
