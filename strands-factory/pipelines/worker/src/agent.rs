@@ -248,6 +248,7 @@ impl Seen {
                 return true;
             }
             Some(Event::Throttled(why)) => {
+                crate::poller::THROTTLES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 self.throttled = Some(why);
                 return true;
             }
