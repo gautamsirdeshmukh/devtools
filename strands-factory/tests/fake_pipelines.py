@@ -31,6 +31,7 @@ class MemoryStore:
         self.watch_items: dict[tuple[str, int], dict[str, Any]] = {}
         self.events: dict[str, list[dict[str, Any]]] = {}
         self.digest_items: dict[str, dict[str, Any]] = {}
+        self.checks_jobs: dict[tuple[str, str], dict[str, Any]] = {}
         self.started_at: str | None = None
 
     # runs
@@ -52,6 +53,19 @@ class MemoryStore:
             return False
         run["attempt"] = attempt + 1
         run.setdefault("attempts", []).append(copy.deepcopy(previous))
+        return True
+
+    def put_checks_job(self, item: dict[str, Any]) -> None:
+        self.checks_jobs.setdefault((item["run_id"], item["job_id"]), copy.deepcopy(item))
+
+    def get_checks_job(self, run_id: str, job_id: str) -> dict[str, Any] | None:
+        return copy.deepcopy(self.checks_jobs.get((run_id, job_id)))
+
+    def finish_checks_job(self, run_id: str, job_id: str, state: str) -> bool:
+        job = self.checks_jobs.get((run_id, job_id))
+        if job is None or job["state"] != "sent":
+            return False
+        job["state"] = state
         return True
 
     def list_runs(self, limit: int, cursor: str | None) -> tuple[list[dict[str, Any]], str | None]:
@@ -168,6 +182,7 @@ class FakeLambda:
         self.invokes: list[dict[str, Any]] = []
         self.callbacks: list[dict[str, Any]] = []
         self.heartbeats: list[str] = []
+        self.failures: list[dict[str, Any]] = []
         self.statuses: dict[str, str] = {}
         self.invoke_error: ClientError | None = None
         self.callback_errors: list[ClientError] = []
@@ -195,6 +210,10 @@ class FakeLambda:
 
     def send_durable_execution_callback_heartbeat(self, **kwargs: Any) -> dict[str, Any]:
         self.heartbeats.append(kwargs["CallbackId"])
+        return {}
+
+    def send_durable_execution_callback_failure(self, **kwargs: Any) -> dict[str, Any]:
+        self.failures.append({"CallbackId": kwargs["CallbackId"], "Error": kwargs["Error"]})
         return {}
 
 
