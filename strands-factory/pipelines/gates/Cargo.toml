@@ -13,6 +13,10 @@ workspace = true
 name = "gates"
 path = "src/main.rs"
 
+[[bin]]
+name = "gates-sandbox"
+path = "src/bin/gates-sandbox.rs"
+
 [dependencies]
 aws-config = "1.15.0"
 aws-sdk-lambda = "1.168.0"

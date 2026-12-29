@@ -52,8 +52,11 @@ pub struct Setup {
     pub base: String,
     /// The head commit.
     pub head: String,
-    /// The job's own directory: `scratch/` and `logs/` go here.
+    /// The job's own directory: `scratch/` goes here.
     pub dir: PathBuf,
+    /// Where the job's logs go: under the runner's private directory, so the commands they log
+    /// can't rewrite them.
+    pub logs: PathBuf,
     /// The shared cache directory.
     pub cache: PathBuf,
     /// Node.js installs.
@@ -191,7 +194,7 @@ impl Workspace {
     /// Returns [`Blocked`] when the directories can't be created or the diff can't be read.
     pub fn new(setup: Setup) -> Result<Self, Blocked> {
         let scratch = setup.dir.join("scratch");
-        let logs = setup.dir.join("logs");
+        let logs = setup.logs.clone();
         setup
             .sandbox
             .create_dir(&scratch)

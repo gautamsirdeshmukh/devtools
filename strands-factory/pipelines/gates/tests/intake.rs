@@ -220,6 +220,7 @@ fn run_from(f: &Fixture, run_id: &str, branches: &[&str]) -> Result<Intake, Stri
         config_dir: f.root.join("configs"),
         node_dir: f.root.join("node"),
         run_as: None,
+        private: f.root.join("private"),
     };
     let input = IntakeInput {
         pipeline: Pipeline::Implement,
@@ -324,6 +325,7 @@ fn run(
         config_dir: f.root.join("configs"),
         node_dir: f.root.join("node"),
         run_as: None,
+        private: f.root.join("private"),
     };
     let input = IntakeInput {
         pipeline,
