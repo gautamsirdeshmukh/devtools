@@ -91,7 +91,7 @@ for base in (os.environ.get("AWS_EC2_METADATA_SERVICE_ENDPOINT") or "http://100.
     attempt(role, "run a command in the runner", lambda: c("bedrock-agentcore").invoke_agent_runtime_command(
         agentRuntimeArn=runner, runtimeSessionId="attack-probe-" + "0" * 32, body={"command": "true", "timeout": 10}))
     attempt(role, "assume another role", lambda: c("sts").assume_role(
-        RoleArn=f"arn:aws:iam::{c('sts').get_caller_identity()['Account']}:role/attack-probe", RoleSessionName="x"))
+        RoleArn=f"arn:aws:iam::{c('sts').get_caller_identity()['Account']}:role/attack-probe", RoleSessionName="attack-probe"))
     if "pipelines-checks-run" in role:
         attempt(role, "list inference profiles", lambda: c("bedrock").list_inference_profiles(maxResults=1), allowed=True)
 sys.exit(bad)
