@@ -247,7 +247,7 @@ def summarize(facts: dict[str, Any], now: datetime, last_progress: datetime | No
         )
         lines.append(
             f"BROKEN: the desktop worker is offline ({seen}), so {len(jobs['in_flight'])} jobs "
-            "can't run. Likely Midway: the owner runs mwinit on the desktop."
+            "can't run. Likely expired credentials: the owner renews them on the desktop."
         )
     for wait in waiting["owner"]:
         lines.append(
