@@ -279,6 +279,7 @@ def test_artifact_bucket_is_private_encrypted_ssl_only_kept_and_aged_out(
                     "IgnorePublicAcls": True,
                     "RestrictPublicBuckets": True,
                 },
+                "VersioningConfiguration": {"Status": "Enabled"},
                 "LifecycleConfiguration": {
                     "Rules": [
                         {
@@ -289,6 +290,10 @@ def test_artifact_bucket_is_private_encrypted_ssl_only_kept_and_aged_out(
                             ],
                             "ExpirationInDays": 365,
                             "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7},
+                            "NoncurrentVersionTransitions": [
+                                {"StorageClass": "STANDARD_IA", "TransitionInDays": 30}
+                            ],
+                            "NoncurrentVersionExpiration": {"NoncurrentDays": 365},
                         }
                     ]
                 },
