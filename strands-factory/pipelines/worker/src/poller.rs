@@ -38,7 +38,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
 /// Jobs taken off the queue per slot: the running one and those waiting for it, all heartbeated.
-pub const HELD_PER_SLOT: usize = 4;
+/// Generous: a waiting job costs a heartbeat, and one left on the queue times out (an epic's
+/// dialogue round is 50 jobs).
+pub const HELD_PER_SLOT: usize = 16;
 use tokio_util::sync::CancellationToken;
 
 use crate::aws::{AwsError, Callbacks, Message, Queue};
