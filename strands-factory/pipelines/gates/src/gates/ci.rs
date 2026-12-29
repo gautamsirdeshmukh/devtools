@@ -366,7 +366,7 @@ pub(super) fn integration(ctx: &Context<'_>) -> Verdict {
                         dir: &job.dir_rel,
                         exists: &exists,
                     };
-                    let results = read_results(suite, &job.dir(), &job.log, &origin);
+                    let results = read_results(job.sandbox(), suite, &job.dir(), &job.log, &origin);
                     Ok((job.commands.clone(), job.log.clone(), failed, results))
                 });
                 (name, handle)

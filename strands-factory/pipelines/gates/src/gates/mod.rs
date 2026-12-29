@@ -330,10 +330,12 @@ pub fn run_suite(
             dir: &job.dir_rel,
             exists: &exists,
         };
-        let results = read_results(suite, &dir, &job.log, &origin);
+        let results = read_results(job.sandbox(), suite, &dir, &job.log, &origin);
         let checkout = root.display().to_string();
         let coverage = suite.coverage.as_ref().map(|data| {
-            let text = std::fs::read_to_string(dir.join(&data.path))
+            let text = job
+                .sandbox()
+                .read_output_text(&dir.join(&data.path))
                 .map_err(|e| format!("reading {}: {e}", data.path))?;
             match data.format {
                 CoverageFormat::Lcov => Ok(parse_lcov(&text, &checkout, &job.dir_rel)),
@@ -359,6 +361,7 @@ pub fn run_suite(
 
 /// Reads the results a run of `suite` left: its `JUnit` file, or for cargo its output.
 pub(crate) fn read_results(
+    sandbox: &crate::exec::Sandbox,
     suite: &Suite,
     dir: &Path,
     log: &Path,
@@ -375,7 +378,8 @@ pub(crate) fn read_results(
             }
         }
         (_, Some(file)) => {
-            let xml = std::fs::read_to_string(dir.join(file))
+            let xml = sandbox
+                .read_output_text(&dir.join(file))
                 .map_err(|e| format!("reading {file}: {e}"))?;
             parse_junit(&xml, origin).map_err(|e| e.to_string())
         }

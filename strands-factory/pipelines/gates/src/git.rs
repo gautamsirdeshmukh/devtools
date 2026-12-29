@@ -140,7 +140,18 @@ impl Repo {
             })?;
             repo.git(&["init", "--bare", "--quiet"])?;
         }
+        repo.mirror(&["init", "--bare", "--quiet"])?;
         Ok(repo)
+    }
+
+    /// Makes the same change to the exec session's mirror of the cache, when there is one.
+    fn mirror(&self, args: &[&str]) -> Result<(), GitError> {
+        self.sandbox
+            .mirror_git(&self.git_dir, args)
+            .map_err(|e| GitError {
+                args: args.join(" "),
+                message: e.to_string(),
+            })
     }
 
     fn git(&self, args: &[&str]) -> Result<String, GitError> {
@@ -195,10 +206,18 @@ impl Repo {
             url,
         ];
         args.extend(revs);
-        self.git(&args).map(drop)
+        self.git(&args)?;
+        self.mirror(&args)
     }
 
     /// Whether `commit` is present.
+    /// Whether the exec session's mirror holds `commit` too (always, without one).
+    #[must_use]
+    pub fn mirror_has(&self, commit: &str) -> bool {
+        self.mirror(&["cat-file", "-e", &format!("{commit}^{{commit}}")])
+            .is_ok()
+    }
+
     #[must_use]
     pub fn has(&self, commit: &str) -> bool {
         self.git(&["cat-file", "-e", &format!("{commit}^{{commit}}")])
@@ -275,13 +294,15 @@ impl Repo {
     /// Returns a [`GitError`] when the checkout fails.
     pub fn worktree(&self, commit: &str, dir: &Path) -> Result<(), GitError> {
         let dir_text = dir.display().to_string();
-        self.git(&["worktree", "add", "--quiet", "--detach", &dir_text, commit])
-            .map(drop)
+        let args = ["worktree", "add", "--quiet", "--detach", &dir_text, commit];
+        self.git(&args)?;
+        self.mirror(&args)
     }
 
     /// Forgets worktrees whose directories are gone.
     pub fn prune_worktrees(&self) {
         let _ = self.git(&["worktree", "prune"]);
+        let _ = self.mirror(&["worktree", "prune"]);
     }
 
     /// Writes the diff from `base` to `head` to `out` (for tools that read a patch file).
@@ -291,10 +312,12 @@ impl Repo {
     /// Returns a [`GitError`] when the diff fails or the file can't be written.
     pub fn write_patch(&self, base: &str, head: &str, out: &Path) -> Result<(), GitError> {
         let output = self.git_output(&["diff", "--no-color", "--no-ext-diff", base, head])?;
-        std::fs::write(out, output.stdout).map_err(|e| GitError {
-            args: "diff > patch".into(),
-            message: e.to_string(),
-        })
+        self.sandbox
+            .write_file(out, &output.stdout)
+            .map_err(|e| GitError {
+                args: "diff > patch".into(),
+                message: e.to_string(),
+            })
     }
 
     /// `files changed, insertions, deletions` from `base` to `head`.
