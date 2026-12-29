@@ -323,10 +323,15 @@ class PipelinesStack(Stack):
         # Writes run events; queries only its own last event, so a redriven run's new attempt
         # appends to the run's log (``runlog::RunLog::next_seq``).
         self.runs.grant(self.orchestrator, "dynamodb:PutItem", "dynamodb:Query")
-        # Packets: a conditional put, and a read to tell its own retried write from another wait.
-        # Epics also query their unit reports.
+        # Packets: a conditional put, a read to tell its own retried write from another wait, and
+        # an update that rebinds a redriven attempt's packet to its callback. Epics also query
+        # their unit reports.
         self.control.grant(
-            self.orchestrator, "dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:Query"
+            self.orchestrator,
+            "dynamodb:PutItem",
+            "dynamodb:GetItem",
+            "dynamodb:UpdateItem",
+            "dynamodb:Query",
         )
         # An epic starts each unit as a durable execution of this same function, and a unit's
         # run wakes its epic by completing the epic's callback.
