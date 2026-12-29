@@ -599,3 +599,57 @@ async fn a_later_execution_of_a_step_never_overwrites_what_an_earlier_one_stored
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_session_from_another_account_is_replaced_by_a_fresh_one() -> TestResult {
+    let kit = Kit::new()?;
+    kit.plan("codex", &["ok", "foreign", "ok"])?;
+    kit.store
+        .put("runs/run-1/plan/planner/plan.json", b"{}".to_vec())
+        .await?;
+    let first = run(&kit, "critic", kit.critic_input(), LIMITS).await;
+    let second = run(&kit, "critic", kit.critic_input(), LIMITS).await;
+
+    for result in [&first, &second] {
+        assert_eq!(result.outcome, Outcome::Completed, "{}", failed(result));
+    }
+    let calls = kit.calls("codex");
+    let sessions: Vec<(&str, &str)> = calls
+        .iter()
+        .map(|c| (c[1].as_str(), c[2].as_str()))
+        .collect();
+    assert_eq!(sessions[0], ("new", ""));
+    assert_eq!(sessions[1], ("resume", "thread-1"));
+    assert_eq!(sessions[2].0, "new", "the foreign session is not retried");
+    // The fresh session gets the whole task, and later jobs resume it.
+    assert_eq!(calls[2][3], calls[0][3]);
+    let recorded = std::fs::read_to_string(kit.role_dir("critic").join("codex-session"))?;
+    assert_eq!(recorded.trim(), "thread-3");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_codex_session_resumes_only_on_the_account_it_ran_on() -> TestResult {
+    let kit = Kit::new()?;
+    kit.plan("codex", &["ok", "ok", "ok"])?;
+    kit.store
+        .put("runs/run-1/plan/planner/plan.json", b"{}".to_vec())
+        .await?;
+    let first = run(&kit, "critic", kit.critic_input(), LIMITS).await;
+    let dir = kit.role_dir("critic");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("codex-session.account"))?,
+        "shared"
+    );
+    let resumed = run(&kit, "critic", kit.critic_input(), LIMITS).await;
+    // As if the thread had run on the owner's account: this shared hop can't read it back.
+    std::fs::write(dir.join("codex-session.account"), "byoa")?;
+    let elsewhere = run(&kit, "critic", kit.critic_input(), LIMITS).await;
+
+    for result in [&first, &resumed, &elsewhere] {
+        assert_eq!(result.outcome, Outcome::Completed, "{}", failed(result));
+    }
+    let modes: Vec<String> = kit.calls("codex").iter().map(|c| c[1].clone()).collect();
+    assert_eq!(modes, ["new", "resume", "new"]);
+    Ok(())
+}

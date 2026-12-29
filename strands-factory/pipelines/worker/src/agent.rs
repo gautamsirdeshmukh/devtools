@@ -8,6 +8,8 @@ use serde::Serialize;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use pipelines_protocol::job::Account;
+
 use crate::agents::{Definition, Harness};
 use crate::chain::{Chain, Throttle};
 use crate::cli::{self, AskServer, Clis, Event, Session};
@@ -80,6 +82,33 @@ impl OwnSession {
         std::fs::write(role_dir.join(GENERATION_FILE), next.to_string())
     }
 
+    /// Where the account a codex thread ran on is kept: a thread carries the model provider's
+    /// encrypted reasoning, which only that account can read back.
+    fn codex_account_file(&self) -> PathBuf {
+        self.codex_file.with_extension("account")
+    }
+
+    /// Records the codex thread `id`, which ran on `account`.
+    fn record_codex(&self, id: &str, account: Account) -> std::io::Result<()> {
+        std::fs::write(&self.codex_file, id)?;
+        std::fs::write(self.codex_account_file(), account_name(account))
+    }
+
+    /// The session's id if it already exists and can be resumed on `account`. A codex thread
+    /// from before accounts were recorded ran on the shared account.
+    #[must_use]
+    pub fn resumable(&self, harness: Harness, clis: &Clis, account: Account) -> Option<String> {
+        let id = self.existing(harness, clis)?;
+        if harness == Harness::Codex {
+            let ran_on = std::fs::read_to_string(self.codex_account_file())
+                .unwrap_or_else(|_| account_name(Account::Shared).to_owned());
+            if ran_on.trim() != account_name(account) {
+                return None;
+            }
+        }
+        Some(id)
+    }
+
     /// The session's id if it already exists.
     #[must_use]
     pub fn existing(&self, harness: Harness, clis: &Clis) -> Option<String> {
@@ -92,6 +121,18 @@ impl OwnSession {
                 .claude_session_exists(&self.claude_id)
                 .then(|| self.claude_id.clone()),
         }
+    }
+}
+
+/// A fresh session id in place of a fork of `from`, for the `n`th attempt.
+fn fork_id(from: &str, n: usize) -> String {
+    uuid::Uuid::new_v5(&SESSION_NAMESPACE, format!("{from}/fresh/{n}").as_bytes()).to_string()
+}
+
+fn account_name(account: Account) -> &'static str {
+    match account {
+        Account::Shared => "shared",
+        Account::Byoa => "byoa",
     }
 }
 
@@ -197,6 +238,8 @@ struct Seen {
     throttled: Option<String>,
     credentials: Option<String>,
     failed: Option<String>,
+    /// The resumed session can't continue on this hop's account.
+    foreign: Option<String>,
 }
 
 /// How one attempt ended.
@@ -209,6 +252,8 @@ enum Verdict {
     Unavailable(String),
     Throttled(String),
     Failed(String),
+    /// The session was made on another account; a fresh one can run.
+    Foreign(String),
 }
 
 impl Seen {
@@ -253,6 +298,7 @@ impl Seen {
                 return true;
             }
             Some(Event::Credentials(why)) => self.credentials = Some(why),
+            Some(Event::Failed(why)) if cli::is_foreign_session(&why) => self.foreign = Some(why),
             Some(Event::Failed(why)) => self.failed = Some(why),
             None => {}
         }
@@ -279,6 +325,9 @@ impl Seen {
         if let Some(why) = self.throttled {
             return Verdict::Throttled(why);
         }
+        if let Some(why) = self.foreign {
+            return Verdict::Foreign(why);
+        }
         Verdict::Failed(self.failed.unwrap_or_else(|| match ended.exit_code {
             Some(code) => format!("the CLI exited with code {code}"),
             None => "the CLI was killed by a signal".into(),
@@ -295,15 +344,15 @@ impl Runner {
         let mut delivered = false;
         let mut current: Option<String> = None;
         let mut pauses = 0;
+        // Set once a resumed session turned out to belong to another account.
+        let mut fresh = false;
         let result = loop {
-            let session = match (&request.session, &current) {
-                (SessionPlan::Fork(_), Some(id)) => Session::Resume(id.clone()),
-                (SessionPlan::Fork(from), None) => Session::Fork(from.clone()),
-                (SessionPlan::Own(own), _) => match own.existing(definition.harness, &self.clis) {
-                    Some(id) => Session::Resume(id),
-                    None => Session::New(own.claude_id.clone()),
-                },
-            };
+            let account = definition.chain[chain.hop()].account;
+            let session = self.session(&request, current.as_ref(), account, fresh, attempts.len());
+            if matches!(session, Session::New(_)) {
+                // A new session has nothing yet: it gets the whole task.
+                delivered = false;
+            }
             let prompt = if delivered { CONTINUE } else { request.prompt };
             let (mut attempt, seen, ended) = match self
                 .attempt(&request, chain.hop(), &session, prompt, attempts.len())
@@ -317,7 +366,7 @@ impl Runner {
                 current = Some(id.clone());
                 if let (SessionPlan::Own(own), Harness::Codex) =
                     (&request.session, definition.harness)
-                    && let Err(error) = std::fs::write(&own.codex_file, id)
+                    && let Err(error) = own.record_codex(id, account)
                 {
                     tracing::error!(%error, "could not record the codex session");
                 }
@@ -335,7 +384,17 @@ impl Runner {
                     });
                 }
                 Verdict::Stopped(why) => (why.to_owned(), Err(format!("the agent was {why}"))),
-                Verdict::Failed(why) => (format!("failed: {why}"), Err(why)),
+                Verdict::Foreign(why) if !fresh => {
+                    fresh = true;
+                    current = None;
+                    (
+                        format!("foreign session, starting a fresh one: {why}"),
+                        Ok(Some(Duration::ZERO)),
+                    )
+                }
+                Verdict::Failed(why) | Verdict::Foreign(why) => {
+                    (format!("failed: {why}"), Err(why))
+                }
                 Verdict::Credentials(why) => {
                     pauses += 1;
                     let next = if pauses > CREDENTIAL_PAUSES {
@@ -377,6 +436,30 @@ impl Runner {
             }
         };
         Outcome { attempts, result }
+    }
+
+    /// The session of the next attempt: the one this run started, else the request's (resumed
+    /// only on the account it ran on), and a new one once a resumed session proved foreign.
+    fn session(
+        &self,
+        request: &Request<'_>,
+        current: Option<&String>,
+        account: Account,
+        fresh: bool,
+        n: usize,
+    ) -> Session {
+        match (&request.session, current) {
+            (_, Some(id)) if !fresh => Session::Resume(id.clone()),
+            (SessionPlan::Fork(from), None) if !fresh => Session::Fork(from.clone()),
+            (SessionPlan::Own(own), None) if !fresh => {
+                match own.resumable(request.definition.harness, &self.clis, account) {
+                    Some(id) => Session::Resume(id),
+                    None => Session::New(own.claude_id.clone()),
+                }
+            }
+            (SessionPlan::Own(own), _) => Session::New(own.claude_id.clone()),
+            (SessionPlan::Fork(from), _) => Session::New(fork_id(from, n)),
+        }
     }
 
     /// Runs one attempt of hop `hop_index`.
