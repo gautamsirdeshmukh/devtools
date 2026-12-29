@@ -1,7 +1,9 @@
 //! The orchestrator Lambda: one durable execution per pipeline run.
 //!
 //! The environment names everything a run reaches, all set by the Pipelines stack:
-//! `PIPELINES_DESKTOP_QUEUE_URL`, `PIPELINES_SANDBOX_RUNTIME_ARN`, `PIPELINES_PUBLISH_FUNCTION`,
+//! `PIPELINES_DESKTOP_QUEUE_URL`, `PIPELINES_CHECKS_DISPATCH_FUNCTION` (sandbox jobs: it sends
+//! intake to the intake function and gates jobs to the checks runtime, which never sees a callback
+//! id), `PIPELINES_PUBLISH_FUNCTION`,
 //! `PIPELINES_RUN_TABLE`, `PIPELINES_CONTROL_TABLE` and `PIPELINES_ORCHESTRATOR_ALIAS_ARN`, the
 //! alias an epic starts its unit runs through (a durable function is never invoked unqualified).
 
@@ -13,7 +15,7 @@ use pipelines_orchestrator::owner::DynamoPacketStore;
 use pipelines_orchestrator::pipelines;
 use pipelines_orchestrator::runlog::DynamoRunLog;
 use pipelines_orchestrator::transport::{
-    AgentCoreTransport, LambdaTransport, SqsTransport, Transports,
+    LambdaTransport, SqsTransport, Transports,
 };
 use pipelines_protocol::inputs::StartRun;
 
@@ -42,9 +44,9 @@ async fn main() -> Result<(), lambda_runtime::Error> {
                 aws_sdk_sqs::Client::new(&config),
                 env("PIPELINES_DESKTOP_QUEUE_URL")?,
             ),
-            sandbox: AgentCoreTransport::new(
-                aws_sdk_bedrockagentcore::Client::new(&config),
-                env("PIPELINES_SANDBOX_RUNTIME_ARN")?,
+            sandbox: LambdaTransport::new(
+                aws_sdk_lambda::Client::new(&config),
+                env("PIPELINES_CHECKS_DISPATCH_FUNCTION")?,
             ),
             publish: LambdaTransport::new(
                 aws_sdk_lambda::Client::new(&config),

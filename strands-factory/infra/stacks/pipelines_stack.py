@@ -7,8 +7,12 @@ the executor completes the callback.
 
 - Desktop jobs go on an SQS queue that the cloud desktop worker long-polls, because the desktop
   takes no inbound traffic. A message the worker can't take after three receives lands in the DLQ.
-- Sandbox jobs (intake and the deterministic gates) invoke the checks runtime this stack owns
-  (``pipelines_checks.ChecksRuntime``), and publish jobs invoke the publish executor in the edges.
+- Sandbox jobs (intake and the deterministic gates) invoke the checks dispatcher, which sends
+  intake to the intake function (the only holder of intake's GitHub tokens; it runs no repository
+  code) and gates jobs to the checks runtime this stack owns (``pipelines_checks.ChecksRuntime``)
+  with a handle and per-job key in place of the callback id. The runtime reports only through the
+  checks relay, which verifies each request's signature (``strandly.ops.pipelines.checks``).
+  Publish jobs invoke the publish executor in the edges.
 - The run table keeps one item per run event (``run_id``, ``seq``), kept past the stack.
 - The control table keeps runs, packets (each written by the orchestrator with the callback it
   waits on), watched pull requests and the trigger poller's state (``strandly.ops.pipelines.store``).
@@ -28,9 +32,11 @@ value is set by hand.
 
 from __future__ import annotations
 
-from aws_cdk import ArnFormat, CfnOutput, Duration, RemovalPolicy, Stack
+from aws_cdk import ArnFormat, CfnOutput, Duration, RemovalPolicy, Size, Stack
 from aws_cdk import aws_dynamodb as dynamodb
+from aws_cdk import aws_ecr_assets as ecr_assets
 from aws_cdk import aws_iam as iam
+from aws_cdk import aws_kms as kms
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
 from aws_cdk import aws_s3 as s3
@@ -39,7 +45,13 @@ from aws_cdk import aws_sqs as sqs
 from constructs import Construct
 
 from .common import Naming
-from .pipelines_checks import ChecksRuntime
+from .pipelines_checks import (
+    CHECKS_ASSET_EXCLUDE,
+    CHECKS_DOCKERFILE,
+    REPORT_PREFIX,
+    SESSION_TTL_SECONDS,
+    ChecksRuntime,
+)
 from .pipelines_edges import Edges, PipelinesEdges
 
 #: The alias every invoker starts runs through.
@@ -72,6 +84,14 @@ def control_table_name(naming: Naming) -> str:
 
 def orchestrator_name(naming: Naming) -> str:
     return f"{naming.hyphen}-pipelines-orchestrator"
+
+
+def checks_dispatch_name(naming: Naming) -> str:
+    return f"{naming.hyphen}-pipelines-checks-dispatch"
+
+
+def checks_relay_name(naming: Naming) -> str:
+    return f"{naming.hyphen}-pipelines-checks-relay"
 
 
 def artifacts_bucket_name(naming: Naming, account: str) -> str:
@@ -195,10 +215,7 @@ class PipelinesStack(Stack):
             pipelines_dir=pipelines_dir,
             vpc_id=checks_vpc_id,
             subnet_ids=checks_subnet_ids,
-            artifacts=self.artifacts,
-            agent_account=agent_account,
-            owner_account=owner_account,
-            github_secret_arn=github_secret_arn,
+            relay_function_name=checks_relay_name(naming),
         )
         checks_arn = self.checks.runtime.agent_runtime_arn
 
@@ -242,7 +259,7 @@ class PipelinesStack(Stack):
                 "PIPELINES_DESKTOP_QUEUE_URL": self.desktop_jobs.queue_url,
                 "PIPELINES_RUN_TABLE": self.runs.table_name,
                 "PIPELINES_CONTROL_TABLE": self.control.table_name,
-                "PIPELINES_SANDBOX_RUNTIME_ARN": checks_arn,
+                "PIPELINES_CHECKS_DISPATCH_FUNCTION": checks_dispatch_name(naming),
             },
             log_retention=logs.RetentionDays.ONE_YEAR,
             # A run waits on its owner for days, pinned to the version it started on: a deploy
@@ -279,9 +296,16 @@ class PipelinesStack(Stack):
         )
         self.orchestrator.add_to_role_policy(
             iam.PolicyStatement(
-                sid="InvokeExecutors",
-                actions=["bedrock-agentcore:InvokeAgentRuntime"],
-                resources=[checks_arn, f"{checks_arn}/*"],
+                sid="InvokeChecksDispatch",
+                actions=["lambda:InvokeFunction"],
+                resources=[
+                    self.format_arn(
+                        service="lambda",
+                        resource="function",
+                        resource_name=checks_dispatch_name(naming),
+                        arn_format=ArnFormat.COLON_RESOURCE_NAME,
+                    )
+                ],
             )
         )
         self.desktop_jobs.grant_send_messages(self.orchestrator)
@@ -319,7 +343,6 @@ class PipelinesStack(Stack):
                 ],
             )
         )
-        self.grant_callbacks(self.checks.role)
         self.edges = Edges(
             self,
             "Edges",
@@ -332,6 +355,13 @@ class PipelinesStack(Stack):
             runs=self.runs,
             artifacts=self.artifacts,
             desktop_jobs=self.desktop_jobs,
+        )
+        self._checks_edges(
+            naming,
+            pipelines_dir=pipelines_dir,
+            agent_account=agent_account,
+            owner_account=owner_account,
+            github_secret_arn=github_secret_arn,
         )
 
         self.agent_token = secretsmanager.Secret(
@@ -441,6 +471,165 @@ class PipelinesStack(Stack):
         CfnOutput(self, "WorkerPolicyArn", value=self.worker_policy.managed_policy_arn)
         CfnOutput(self, "WorkerRoleArn", value=self.worker_role.role_arn)
         CfnOutput(self, "AgentBedrockRoleArn", value=self.agent_bedrock_role.role_arn)
+
+    def _checks_edges(
+        self,
+        naming: Naming,
+        *,
+        pipelines_dir: str,
+        agent_account: str,
+        owner_account: str,
+        github_secret_arn: str,
+    ) -> None:
+        """The intake function, the checks dispatcher and the checks relay: everything the checks
+        runtime's jobs need that its role must not hold."""
+        self.intake = lambda_.DockerImageFunction(
+            self,
+            "Intake",
+            function_name=f"{naming.hyphen}-pipelines-intake",
+            description="Pipelines intake: resolves the subject and pushes the run's head to the "
+            "agent fork. Holds intake's GitHub tokens; runs no repository code.",
+            code=lambda_.DockerImageCode.from_image_asset(
+                pipelines_dir,
+                file=CHECKS_DOCKERFILE,
+                target="intake",
+                platform=ecr_assets.Platform.LINUX_ARM64,
+                exclude=CHECKS_ASSET_EXCLUDE,
+            ),
+            architecture=lambda_.Architecture.ARM_64,
+            memory_size=3008,
+            ephemeral_storage_size=Size.gibibytes(10),
+            timeout=Duration.minutes(15),
+            retry_attempts=0,
+            environment={
+                "GATES_ARTIFACTS_BUCKET": self.artifacts.bucket_name,
+                "GATES_ARTIFACTS_PREFIX": REPORT_PREFIX,
+                "GATES_AGENT_ACCOUNT": agent_account,
+                "GATES_OWNER_ACCOUNT": owner_account,
+                "GATES_GITHUB_SECRET_ARN": github_secret_arn,
+            },
+            log_retention=logs.RetentionDays.ONE_YEAR,
+        )
+        self.intake.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="ReadGitHubTokens",
+                actions=["secretsmanager:GetSecretValue"],
+                resources=[github_secret_arn],
+            )
+        )
+        self.intake.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="WriteReports",
+                actions=["s3:PutObject"],
+                resources=[self.artifacts.arn_for_objects(f"{REPORT_PREFIX}*")],
+            )
+        )
+        self.grant_callbacks(self.intake)
+
+        self.checks_job_key = kms.Key(
+            self,
+            "ChecksJobKey",
+            description="Derives each checks job's key, which signs the runtime's relay requests.",
+            key_spec=kms.KeySpec.HMAC_256,
+            key_usage=kms.KeyUsage.GENERATE_VERIFY_MAC,
+        )
+        checks = self.checks
+        common = {
+            "PIPELINES_CONTROL_TABLE": self.control.table_name,
+            "PIPELINES_ARTIFACTS_BUCKET": self.artifacts.bucket_name,
+            "PIPELINES_CHECKS_REPORT_PREFIX": REPORT_PREFIX,
+            "PIPELINES_CHECKS_JOB_KEY": self.checks_job_key.key_arn,
+        }
+        self.checks_dispatch = self.edges.python_function(
+            "ChecksDispatch",
+            checks_dispatch_name(naming),
+            "strandly.ops.pipelines.checks.dispatch_handler",
+            "Sends sandbox jobs on: intake to the intake function, gates to the checks runtime.",
+            timeout=Duration.seconds(60),
+            environment={
+                **common,
+                "PIPELINES_CHECKS_RUNTIME_ARN": checks.runtime.agent_runtime_arn,
+                "PIPELINES_INTAKE_FUNCTION": self.intake.function_name,
+                "PIPELINES_CHECKS_CAPACITY_PROVIDER_ID": (
+                    checks.capacity_provider.attr_capacity_provider_id
+                ),
+                "PIPELINES_CHECKS_TTL_GROUP": checks.ttl_group.ref,
+                "PIPELINES_CHECKS_TTL_ROLE_ARN": checks.ttl_role.role_arn,
+                "PIPELINES_CHECKS_SESSION_TTL_SECONDS": str(SESSION_TTL_SECONDS),
+            },
+        )
+        dispatch = self.checks_dispatch
+        self.control.grant(dispatch, "dynamodb:PutItem")
+        self.checks_job_key.grant(dispatch, "kms:GenerateMac")
+        self.intake.grant_invoke(dispatch)
+        runtime_arn = checks.runtime.agent_runtime_arn
+        dispatch.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="InvokeChecksRuntime",
+                actions=["bedrock-agentcore:InvokeAgentRuntime"],
+                resources=[runtime_arn, f"{runtime_arn}/*"],
+            )
+        )
+        dispatch.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="SessionTtlSchedules",
+                actions=[
+                    "scheduler:CreateSchedule",
+                    "scheduler:UpdateSchedule",
+                    "scheduler:GetSchedule",
+                ],
+                resources=[
+                    f"arn:{self.partition}:scheduler:{self.region}:{self.account}:schedule/"
+                    f"{checks.ttl_group.ref}/*"
+                ],
+            )
+        )
+        dispatch.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="PassSessionTtlRole",
+                actions=["iam:PassRole"],
+                resources=[checks.ttl_role.role_arn],
+                conditions={"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}},
+            )
+        )
+        dispatch.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="FailUnreadableJobs",
+                actions=["lambda:SendDurableExecutionCallbackFailure"],
+                resources=[self._orchestrator_arn, f"{self._orchestrator_arn}:*"],
+            )
+        )
+
+        self.checks_relay = self.edges.python_function(
+            "ChecksRelay",
+            checks_relay_name(naming),
+            "strandly.ops.pipelines.checks.relay_handler",
+            "The checks runtime's only way to report: verifies each signed request, then acts.",
+            timeout=Duration.seconds(30),
+            environment=common,
+        )
+        relay = self.checks_relay
+        self.control.grant(relay, "dynamodb:GetItem", "dynamodb:UpdateItem")
+        self.checks_job_key.grant(relay, "kms:GenerateMac")
+        self.grant_callbacks(relay)
+        # What the relay's presigned URLs may do: put a job's reports, read the plans it names.
+        relay.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="PresignReports",
+                actions=["s3:PutObject"],
+                resources=[self.artifacts.arn_for_objects(f"{REPORT_PREFIX}*")],
+            )
+        )
+        relay.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="PresignPlans",
+                actions=["s3:GetObject"],
+                resources=[
+                    self.artifacts.arn_for_objects("runs/*"),
+                    self.artifacts.arn_for_objects(f"{REPORT_PREFIX}*"),
+                ],
+            )
+        )
 
     def _callback_statement(self, sid: str | None = None) -> iam.PolicyStatement:
         """The callback grant, on an ARN built from the function's name rather than referenced:

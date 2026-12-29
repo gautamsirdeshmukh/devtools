@@ -105,9 +105,8 @@ def test_orchestrator_is_a_durable_arm_function_with_its_executor_environment(
                     "PIPELINES_DESKTOP_QUEUE_URL": Match.any_value(),
                     "PIPELINES_RUN_TABLE": Match.any_value(),
                     "PIPELINES_CONTROL_TABLE": Match.any_value(),
-                    "PIPELINES_SANDBOX_RUNTIME_ARN": {
-                        "Fn::GetAtt": [_checks_runtime_id(template), "AgentRuntimeArn"]
-                    },
+                    # Sandbox jobs go through the dispatcher, never straight to the runtime.
+                    "PIPELINES_CHECKS_DISPATCH_FUNCTION": "example-agent-dev-pipelines-checks-dispatch",
                     "PIPELINES_PUBLISH_FUNCTION": Match.any_value(),
                 }
             },
@@ -115,7 +114,7 @@ def test_orchestrator_is_a_durable_arm_function_with_its_executor_environment(
     )
 
 
-def test_orchestrator_may_checkpoint_itself_and_invoke_only_the_checks_runtime(
+def test_orchestrator_may_checkpoint_itself_and_reach_the_checks_runtime_only_via_dispatch(
     template: Template,
 ) -> None:
     statements = _orchestrator_statements(template)
@@ -123,12 +122,17 @@ def test_orchestrator_may_checkpoint_itself_and_invoke_only_the_checks_runtime(
         "lambda:CheckpointDurableExecution",
         "lambda:GetDurableExecutionState",
     ]
-    assert statements["InvokeExecutors"]["Action"] == "bedrock-agentcore:InvokeAgentRuntime"
-    checks = {"Fn::GetAtt": [_checks_runtime_id(template), "AgentRuntimeArn"]}
-    assert statements["InvokeExecutors"]["Resource"] == [
-        checks,
-        {"Fn::Join": ["", [checks, "/*"]]},
-    ]
+    dispatch = statements["InvokeChecksDispatch"]
+    assert dispatch["Action"] == "lambda:InvokeFunction"
+    assert _render(dispatch["Resource"]) == (
+        "arn:aws:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-checks-dispatch"
+    )
+    actions = {
+        a
+        for st in statements.values()
+        for a in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])
+    }
+    assert not any(a.startswith("bedrock-agentcore:") for a in actions)
 
 
 def test_orchestrator_reads_only_job_artifacts(template: Template) -> None:
@@ -381,7 +385,28 @@ def test_worker_policy_and_its_resources_are_outputs(template: Template) -> None
         assert name in outputs
 
 
-def test_the_checks_runtime_holds_the_callback_grant_and_is_an_output(template: Template) -> None:
+def _statements_of_role(t: Template, prefix: str) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for res in t.find_resources("AWS::IAM::Policy").values():
+        roles = [r.get("Ref", "") for r in res["Properties"].get("Roles", [])]
+        if any(r.startswith(prefix) for r in roles):
+            for st in res["Properties"]["PolicyDocument"]["Statement"]:
+                actions = st["Action"] if isinstance(st["Action"], list) else [st["Action"]]
+                out[st.get("Sid") or ",".join(sorted(actions))] = st
+    return out
+
+
+def _all_actions(statements: dict[str, dict[str, Any]]) -> set[str]:
+    return {
+        a
+        for st in statements.values()
+        for a in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])
+    }
+
+
+def test_callbacks_are_held_by_the_intake_function_and_relay_never_the_checks_runtime(
+    template: Template,
+) -> None:
     holders = [
         role.get("Ref", "")
         for res in template.find_resources("AWS::IAM::Policy").values()
@@ -389,8 +414,40 @@ def test_the_checks_runtime_holds_the_callback_grant_and_is_an_output(template: 
         if st["Action"] == list(CALLBACK_ACTIONS)
         for role in res["Properties"].get("Roles", [])
     ]
-    assert any(h.startswith("Checks") for h in holders), holders
+    assert any(h.startswith("IntakeServiceRole") for h in holders), holders
+    assert any(h.startswith("EdgesChecksRelay") for h in holders), holders
+    assert not any(h.startswith("Checks") for h in holders), holders
     assert "ChecksRuntimeArn" in template.find_outputs("*")
+
+
+def test_the_intake_function_holds_the_github_tokens_and_report_writes(template: Template) -> None:
+    template.has_resource_properties(
+        "AWS::Lambda::Function",
+        {
+            "FunctionName": "example-agent-dev-pipelines-intake",
+            "PackageType": "Image",
+            "Architectures": ["arm64"],
+            "Timeout": 900,
+        },
+    )
+    statements = _statements_of_role(template, "IntakeServiceRole")
+    assert statements["ReadGitHubTokens"]["Action"] == "secretsmanager:GetSecretValue"
+    assert statements["WriteReports"]["Action"] == "s3:PutObject"
+    assert statements["WriteReports"]["Resource"]["Fn::Join"][1][-1] == "/gates/*"
+
+
+def test_the_dispatcher_and_relay_hold_what_the_runtime_must_not(template: Template) -> None:
+    dispatch = _statements_of_role(template, "EdgesChecksDispatch")
+    assert dispatch["InvokeChecksRuntime"]["Action"] == "bedrock-agentcore:InvokeAgentRuntime"
+    assert dispatch["FailUnreadableJobs"]["Action"] == "lambda:SendDurableExecutionCallbackFailure"
+    assert {"scheduler:CreateSchedule", "iam:PassRole", "kms:GenerateMac"} <= _all_actions(dispatch)
+    assert not any(a.startswith(("s3:", "secretsmanager:")) for a in _all_actions(dispatch))
+    relay = _statements_of_role(template, "EdgesChecksRelay")
+    assert _all_actions(relay) >= {*CALLBACK_ACTIONS, "kms:GenerateMac", "s3:PutObject"}
+    assert relay["PresignReports"]["Resource"]["Fn::Join"][1][-1] == "/gates/*"
+    assert not any(
+        a.startswith(("secretsmanager:", "scheduler:", "bedrock")) for a in _all_actions(relay)
+    )
 
 
 @pytest.mark.parametrize(

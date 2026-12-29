@@ -6,22 +6,22 @@ reuse its git cache, dependency caches and build directories. The image
 (``pipelines/gates/Dockerfile``) carries every toolchain the gates run.
 
 AgentCore's metadata service vends the execution role's credentials to any process in the
-container, and the gates run repository code. So the role holds only what code under test may
-hold: model invocation for the integration suites, reads of the run's artifacts, report writes
-under ``gates/``, the GitHub token secret intake reads (its read token, and the agent token that
-pushes a run's starting commit to the agent fork; agents hold that token anyway), and the callbacks (granted by the Pipelines stack), which need a callback id only
-the runner knows. Sessions delete themselves: each job moves a one-time Scheduler schedule that
-deletes the session ``SESSION_TTL_SECONDS`` after its last job.
+container, and the gates run repository code. So the role holds nothing worth stealing: model
+invocation for the integration suites, and invoking the checks relay, which acts only on requests
+signed with a per-job key that only the runner (another user than the code under test) holds. No
+callbacks, no S3, no secrets, no schedules: intake, which holds the GitHub tokens, runs in the
+intake function, and the dispatcher (``strandly.ops.pipelines.checks``) records each job, moves
+the session's deletion schedule (``SESSION_TTL_SECONDS`` after its last job), and sends the job
+with a handle and key in place of its callback id.
 """
 
 from __future__ import annotations
 
-from aws_cdk import Duration, Stack
+from aws_cdk import ArnFormat, Duration, Stack
 from aws_cdk import aws_bedrockagentcore as agentcore
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_ecr_assets as ecr_assets
 from aws_cdk import aws_iam as iam
-from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_scheduler as scheduler
 from constructs import Construct
 
@@ -62,8 +62,8 @@ INSTANCE_POLICY = "BedrockAgentCoreRuntimeInstancesInstanceRolePolicy"
 _L2_MAX_LIFETIME_SECONDS = 28_800
 
 DESCRIPTION = (
-    "Pipelines checks: the deterministic gates runner. Repository commands run as an unprivileged "
-    "user; the role holds model invocation, artifact reads, report writes and callbacks only."
+    "Pipelines checks: the deterministic gates runner. Repository commands run as another user "
+    "than the runner; the role holds model invocation and the signed relay only."
 )
 
 
@@ -79,10 +79,7 @@ class ChecksRuntime(Construct):
         pipelines_dir: str,
         vpc_id: str,
         subnet_ids: list[str],
-        artifacts: s3.IBucket,
-        agent_account: str,
-        owner_account: str,
-        github_secret_arn: str,
+        relay_function_name: str,
     ) -> None:
         """Create the checks runtime.
 
@@ -91,11 +88,8 @@ class ChecksRuntime(Construct):
             pipelines_dir: The ``pipelines/`` directory, the image's Docker context.
             vpc_id: The VPC of ``subnet_ids``.
             subnet_ids: Private subnets with egress (the Sandbox stack's, behind its NAT).
-            artifacts: The pipeline artifacts bucket: plans are read from it, reports written to it.
-            agent_account: The GitHub account owning the agent forks (intake's workspace fork).
-            owner_account: The owner's GitHub account, whose fork a new PR comes from.
-            github_secret_arn: A Secrets Manager secret, JSON ``{"read_token", "agent_token"}``:
-                intake's GitHub read token and the agent token for its push to the agent fork.
+            relay_function_name: The checks relay, the runtime's only way to report (by name:
+                the relay's dispatcher references this runtime).
         """
         super().__init__(scope, construct_id)
         stack = Stack.of(self)
@@ -131,19 +125,18 @@ class ChecksRuntime(Construct):
                 },
             ),
             description=(
-                "Pipelines checks runtime: model invocation, artifact reads, report writes under "
-                "gates/, its own session TTL. Callbacks are granted by the Pipelines stack."
+                "Pipelines checks runtime: model invocation and the signed checks relay only. "
+                "Its credentials reach repository code, so it holds nothing else."
             ),
         )
-        ttl_group, ttl_role = self._session_ttl(naming)
-        self._grant(role, artifacts, ttl_group, ttl_role)
-        role.add_to_policy(
-            iam.PolicyStatement(
-                sid="ReadGitHubTokens",
-                actions=["secretsmanager:GetSecretValue"],
-                resources=[github_secret_arn],
-            )
+        self.ttl_group, self.ttl_role = self._session_ttl(naming)
+        relay_arn = stack.format_arn(
+            service="lambda",
+            resource="function",
+            resource_name=relay_function_name,
+            arn_format=ArnFormat.COLON_RESOURCE_NAME,
         )
+        self._grant(role, relay_arn)
 
         runtime = agentcore.Runtime(
             self,
@@ -165,15 +158,7 @@ class ChecksRuntime(Construct):
             protocol_configuration=agentcore.ProtocolType.HTTP,
             environment_variables={
                 "AWS_REGION": stack.region,
-                "GATES_ARTIFACTS_BUCKET": artifacts.bucket_name,
-                "GATES_ARTIFACTS_PREFIX": REPORT_PREFIX,
-                "GATES_CAPACITY_PROVIDER_ID": self.capacity_provider.attr_capacity_provider_id,
-                "GATES_TTL_SCHEDULE_GROUP": ttl_group.ref,
-                "GATES_TTL_ROLE_ARN": ttl_role.role_arn,
-                "GATES_SESSION_TTL_SECONDS": str(SESSION_TTL_SECONDS),
-                "GATES_AGENT_ACCOUNT": agent_account,
-                "GATES_OWNER_ACCOUNT": owner_account,
-                "GATES_GITHUB_SECRET_ARN": github_secret_arn,
+                "GATES_RELAY_FUNCTION": relay_function_name,
             },
         )
         cfn_runtime = runtime.node.default_child
@@ -301,28 +286,11 @@ class ChecksRuntime(Construct):
         )
         return group, role
 
-    def _grant(
-        self,
-        role: iam.Role,
-        artifacts: s3.IBucket,
-        ttl_group: scheduler.CfnScheduleGroup,
-        ttl_role: iam.Role,
-    ) -> None:
+    def _grant(self, role: iam.Role, relay_arn: str) -> None:
         stack = Stack.of(self)
         statements = [
             iam.PolicyStatement(
-                sid="ReadArtifacts",
-                actions=["s3:GetObject"],
-                # Plans the desktop worker stored, and this runtime's own earlier reports.
-                resources=[
-                    artifacts.arn_for_objects("runs/*"),
-                    artifacts.arn_for_objects(f"{REPORT_PREFIX}*"),
-                ],
-            ),
-            iam.PolicyStatement(
-                sid="WriteReports",
-                actions=["s3:PutObject"],
-                resources=[artifacts.arn_for_objects(f"{REPORT_PREFIX}*")],
+                sid="InvokeChecksRelay", actions=["lambda:InvokeFunction"], resources=[relay_arn]
             ),
             # Invoke-only, any model: the integration suites choose their models.
             iam.PolicyStatement(
@@ -349,23 +317,6 @@ class ChecksRuntime(Construct):
             ),
             iam.PolicyStatement(
                 sid="StsWhoami", actions=["sts:GetCallerIdentity"], resources=["*"]
-            ),
-            iam.PolicyStatement(
-                sid="SessionTtlSchedules",
-                actions=[
-                    "scheduler:CreateSchedule",
-                    "scheduler:UpdateSchedule",
-                    "scheduler:GetSchedule",
-                ],
-                resources=[
-                    f"arn:aws:scheduler:{stack.region}:{stack.account}:schedule/{ttl_group.ref}/*"
-                ],
-            ),
-            iam.PolicyStatement(
-                sid="PassSessionTtlRole",
-                actions=["iam:PassRole"],
-                resources=[ttl_role.role_arn],
-                conditions={"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}},
             ),
         ]
         for statement in statements:
