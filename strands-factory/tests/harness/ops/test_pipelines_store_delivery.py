@@ -302,7 +302,7 @@ def test_a_failed_hand_over_is_reported_for_retry() -> None:
     }
 
 
-def test_the_worker_status_round_trips(ddb: Any) -> None:
+def test_the_worker_state_round_trips(ddb: Any) -> None:
     store = Store(ddb, "control")
     key = {"pk": {"S": "worker#desktop"}, "sk": {"S": "state"}}
     with Stubber(ddb) as stub:
@@ -317,16 +317,18 @@ def test_the_worker_status_round_trips(ddb: Any) -> None:
                 "Item": {
                     **key,
                     "status": {"S": "offline"},
-                    "since": {"S": "t"},
-                    "reason": {"S": "heartbeat"},
+                    "stale_checks": {"N": "2"},
+                    "offline_notified": {"BOOL": True},
                 },
             },
         )
         stub.add_response(
             "get_item",
-            {"Item": {**key, "status": {"S": "offline"}}},
+            {"Item": {**key, "status": {"S": "offline"}, "stale_checks": {"N": "2"}}},
             {"TableName": "control", "Key": key, "ConsistentRead": True},
         )
-        assert store.worker_status("desktop") is None
-        store.set_worker_status("desktop", "offline", "t", "heartbeat")
-        assert store.worker_status("desktop") == "offline"
+        assert store.worker_state("desktop") is None
+        store.put_worker_state(
+            "desktop", {"status": "offline", "stale_checks": 2, "offline_notified": True}
+        )
+        assert store.worker_state("desktop") == {"status": "offline", "stale_checks": 2}
