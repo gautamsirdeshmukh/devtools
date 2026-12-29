@@ -309,7 +309,9 @@ class PipelinesStack(Stack):
             )
         )
         self.desktop_jobs.grant_send_messages(self.orchestrator)
-        self.runs.grant(self.orchestrator, "dynamodb:PutItem")
+        # Writes run events; queries only its own last event, so a redriven run's new attempt
+        # appends to the run's log (``runlog::RunLog::next_seq``).
+        self.runs.grant(self.orchestrator, "dynamodb:PutItem", "dynamodb:Query")
         # Packets: a conditional put, and a read to tell its own retried write from another wait.
         # Epics also query their unit reports.
         self.control.grant(
