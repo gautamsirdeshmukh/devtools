@@ -89,6 +89,12 @@ pub struct Job<'w> {
 }
 
 impl Job<'_> {
+    /// How the job's commands run, and where the files they write are read back from.
+    #[must_use]
+    pub fn sandbox(&self) -> &Sandbox {
+        &self.workspace.sandbox
+    }
+
     /// The job's directory.
     #[must_use]
     pub fn dir(&self) -> PathBuf {
@@ -421,7 +427,8 @@ impl Workspace {
     pub fn write_scratch(&self, name: &str, content: &str) -> Result<PathBuf, Blocked> {
         let dir = self.scratch_dir("file")?;
         let path = dir.join(name);
-        std::fs::write(&path, content)
+        self.sandbox
+            .write_file(&path, content.as_bytes())
             .map_err(|e| Blocked(format!("writing {}: {e}", path.display())))?;
         Ok(path)
     }

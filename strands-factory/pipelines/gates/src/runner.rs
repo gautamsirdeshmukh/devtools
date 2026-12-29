@@ -90,6 +90,9 @@ pub struct Request<'a> {
     pub deadline: Instant,
     /// A name for the job's directory, unique among jobs (never the callback id).
     pub name: &'a str,
+    /// The checks-exec session every repository command runs in; `None` runs them here (local
+    /// runs and tests only: the checks runtime never does).
+    pub exec: Option<std::sync::Arc<crate::remote::Exec>>,
 }
 
 /// Stores each gate's log and the report, and returns their artifacts, the report first.
@@ -176,7 +179,10 @@ pub fn run(
     let commits = request.commits;
     let config = config_for(&settings.config_dir, &commits.repo)?;
     let home = settings.work.join("home");
-    let sandbox = Sandbox::new(settings.run_as, &home);
+    let sandbox = match &request.exec {
+        Some(exec) => Sandbox::remote(exec.clone(), &home),
+        None => Sandbox::new(settings.run_as, &home),
+    };
     for dir in [&settings.work, &home, &settings.work.join("cache")] {
         sandbox
             .create_dir(dir)
@@ -194,7 +200,7 @@ pub fn run(
         (&commits.repo, &commits.base),
         (&commits.fork, &commits.head),
     ] {
-        if repo.has(commit) {
+        if repo.has(commit) && repo.mirror_has(commit) {
             continue;
         }
         let url = match source {
@@ -298,6 +304,9 @@ pub fn artifact(name: &str, uri: String, body: &[u8]) -> Artifact {
 /// Deletes the job's checkouts and scratch files (as the sandbox user, who owns them) and then
 /// the job directory.
 fn remove_checkouts(sandbox: &Sandbox, job_dir: &Path) {
+    if let Some(exec) = sandbox.exec() {
+        let _ = exec.remove(job_dir);
+    }
     let _ = sandbox
         .command("rm")
         .arg("-rf")

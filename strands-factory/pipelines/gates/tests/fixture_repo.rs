@@ -265,6 +265,7 @@ fn run(
             tests_commit,
             deadline: Instant::now() + Duration::from_secs(600),
             name: "fixture",
+            exec: None,
         },
         &DirStore(out.clone()),
     )?;

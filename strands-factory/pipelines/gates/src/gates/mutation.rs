@@ -333,7 +333,8 @@ fn dump_mutants<'m>(
         timeout.as_secs()
     );
     let config_path = scratch.join("cosmic-ray.toml");
-    std::fs::write(&config_path, config)
+    job.sandbox()
+        .write_file(&config_path, config.as_bytes())
         .map_err(|e| Blocked(format!("writing the cosmic-ray config: {e}")))?;
     let session = scratch.join("session.sqlite");
     let dump_path = scratch.join("dump.jsonl");
@@ -352,7 +353,9 @@ fn dump_mutants<'m>(
             outcome.describe()
         )));
     }
-    std::fs::read_to_string(&dump_path).map_err(|e| Blocked(format!("reading the dump: {e}")))
+    job.sandbox()
+        .read_output_text(&dump_path)
+        .map_err(|e| Blocked(format!("reading the dump: {e}")))
 }
 
 /// A mutant waiting for its covering tests to run.
@@ -554,7 +557,9 @@ fn stryker(
             ],
         );
         let outcome = job.run(&script, None)?;
-        let text = std::fs::read_to_string(&report)
+        let text = job
+            .sandbox()
+            .read_output_text(&report)
             .map_err(|_| Blocked(format!("Stryker wrote no report ({})", outcome.describe())))?;
         let changed: BTreeMap<String, BTreeSet<u32>> = files
             .iter()
@@ -657,7 +662,7 @@ fn cargo_mutants(
         );
         let outcome = job.run(&script, None)?;
         let report = output.join("mutants.out").join("outcomes.json");
-        let text = std::fs::read_to_string(&report).map_err(|_| {
+        let text = job.sandbox().read_output_text(&report).map_err(|_| {
             Blocked(format!(
                 "cargo-mutants wrote no outcomes ({})",
                 outcome.describe()

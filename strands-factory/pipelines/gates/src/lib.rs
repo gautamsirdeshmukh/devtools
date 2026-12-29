@@ -14,6 +14,7 @@ pub mod git;
 pub mod intake;
 pub mod manifests;
 pub mod quality;
+pub mod remote;
 pub mod results;
 pub mod runner;
 pub mod selection;

@@ -232,7 +232,10 @@ fn griffe(
     if !outcome.success() {
         return Err(Blocked(format!("griffe failed ({})", outcome.describe())));
     }
-    let text = std::fs::read_to_string(&out).map_err(|e| Blocked(e.to_string()))?;
+    let text = job
+        .sandbox()
+        .read_output_text(&out)
+        .map_err(|e| Blocked(e.to_string()))?;
     parse_griffe(&text).map_err(Blocked)
 }
 
@@ -292,7 +295,10 @@ fn typescript(
             outcome.describe()
         )));
     }
-    let text = std::fs::read_to_string(&out).map_err(|e| Blocked(e.to_string()))?;
+    let text = job
+        .sandbox()
+        .read_output_text(&out)
+        .map_err(|e| Blocked(e.to_string()))?;
     parse_ts(&text).map_err(Blocked)
 }
 

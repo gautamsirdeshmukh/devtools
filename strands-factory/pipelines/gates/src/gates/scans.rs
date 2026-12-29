@@ -143,7 +143,9 @@ fn scan(ctx: &Context<'_>, job: &mut crate::workspace::Job<'_>) -> Result<Vec<Fi
             let tool = script.split(' ').next().unwrap_or_default();
             return Err(Blocked(format!("{tool} failed ({})", outcome.describe())));
         }
-        let text = std::fs::read_to_string(&output)
+        let text = job
+            .sandbox()
+            .read_output_text(&output)
             .map_err(|e| Blocked(format!("reading {}: {e}", output.display())))?;
         found.extend(parse(&text).map_err(Blocked)?);
     }

@@ -94,7 +94,13 @@ pub struct Sandbox {
     switch: Switch,
     /// The environment every command starts from; `HOME` is where caches live.
     env: BTreeMap<String, String>,
+    /// The checks-exec session every repository command runs in, when there is one: then this
+    /// machine runs only git (on its own mirror of the cache) and file bookkeeping.
+    remote: Option<std::sync::Arc<crate::remote::Exec>>,
 }
+
+/// The most output of one step kept in its log.
+const MAX_STEP_LOG: u64 = 256 << 20;
 
 /// One command to run.
 #[derive(Clone, Debug)]
@@ -169,13 +175,115 @@ impl Sandbox {
         env.insert("CI".into(), "true".into());
         env.insert("TERM".into(), "dumb".into());
         env.insert("GIT_TERMINAL_PROMPT".into(), "0".into());
-        Self { switch, env }
+        Self {
+            switch,
+            env,
+            remote: None,
+        }
+    }
+
+    /// A sandbox whose repository commands all run in `exec`, never here. `HOME` is `home`.
+    #[must_use]
+    pub fn remote(exec: std::sync::Arc<crate::remote::Exec>, home: &Path) -> Self {
+        let mut sandbox = Self::new(None, home);
+        sandbox.switch = Switch::None;
+        sandbox.remote = Some(exec);
+        sandbox
+    }
+
+    /// The exec session, when commands run in one.
+    #[must_use]
+    pub fn exec(&self) -> Option<&crate::remote::Exec> {
+        self.remote.as_deref()
+    }
+
+    /// Runs git on the exec session's mirror of the cache too, when there is one.
+    ///
+    /// # Errors
+    ///
+    /// Returns git's error there.
+    pub fn mirror_git(&self, git_dir: &Path, args: &[&str]) -> std::io::Result<()> {
+        match &self.remote {
+            Some(exec) => exec.git(
+                git_dir,
+                &args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>(),
+            ),
+            None => Ok(()),
+        }
+    }
+
+    /// Writes a file commands will read: here, and in the exec session.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error.
+    pub fn write_file(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        std::fs::write(path, bytes)?;
+        match &self.remote {
+            Some(exec) => exec.write(path, bytes),
+            None => Ok(()),
+        }
+    }
+
+    /// A file a command wrote, at most `cap` bytes: read back from the exec session when commands
+    /// run there. Untrusted: parse it strictly.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it can't be read.
+    pub fn read_output(&self, path: &Path, cap: usize) -> std::io::Result<Vec<u8>> {
+        use std::io::Read;
+        if let Some(exec) = &self.remote {
+            return exec.read(path, cap);
+        }
+        let mut bytes = Vec::new();
+        File::open(path)?
+            .take(cap as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > cap {
+            return Err(std::io::Error::other(format!(
+                "{} is larger than {cap} bytes",
+                path.display()
+            )));
+        }
+        Ok(bytes)
+    }
+
+    /// [`Sandbox::read_output`] as text.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it can't be read, or that it isn't UTF-8.
+    pub fn read_output_text(&self, path: &Path) -> std::io::Result<String> {
+        String::from_utf8(self.read_output(path, crate::remote::MAX_READ)?)
+            .map_err(|_| std::io::Error::other(format!("{} is not UTF-8", path.display())))
+    }
+
+    /// Whether a command left `path`.
+    #[must_use]
+    pub fn output_exists(&self, path: &Path) -> bool {
+        match &self.remote {
+            Some(exec) => exec.exists(path),
+            None => path.exists(),
+        }
+    }
+
+    /// Removes `path` (recursively) here and in the exec session.
+    pub fn remove(&self, path: &Path) {
+        if path.is_dir() {
+            let _ = std::fs::remove_dir_all(path);
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
+        if let Some(exec) = &self.remote {
+            let _ = exec.remove(path);
+        }
     }
 
     /// Whether commands run as a user other than the runner's.
     #[must_use]
     pub fn isolated(&self) -> bool {
-        self.switch != Switch::None
+        self.remote.is_some() || self.switch != Switch::None
     }
 
     /// What code in the sandbox can reach of the runner: it tries to read the runner's
@@ -229,6 +337,23 @@ true"#;
 
     /// A command running `program` as the sandbox user, with only the sandbox's environment.
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        if self.remote.is_some() {
+            // Here only git on the runner's own mirror, and bookkeeping, ever run: repository code
+            // runs in the exec session.
+            let program = program.as_ref();
+            if !["git", "rm"].iter().any(|p| program == OsStr::new(p)) {
+                tracing::error!(
+                    ?program,
+                    "refusing to run a command outside the exec session"
+                );
+                let mut refused = Command::new("false");
+                refused.env_clear().stdin(Stdio::null());
+                return refused;
+            }
+            let mut command = Command::new(program);
+            command.env_clear().envs(&self.env).stdin(Stdio::null());
+            return command;
+        }
         let mut command = match &self.switch {
             Switch::Helper(helper) => {
                 let mut c = Command::new(helper);
@@ -259,6 +384,10 @@ true"#;
     ///
     /// Returns the I/O error.
     pub fn create_dir(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(exec) = &self.remote {
+            std::fs::create_dir_all(path)?;
+            return exec.mkdir(path);
+        }
         match &self.switch {
             Switch::None => std::fs::create_dir_all(path),
             Switch::Setpriv(uid, gid) => {
@@ -299,6 +428,9 @@ true"#;
             run.dir.display(),
             run.script.trim_end()
         )?;
+        if let Some(exec) = &self.remote {
+            return self.run_remote(exec, run, &mut log);
+        }
         let (reader, writer) = std::io::pipe()?;
         let mut command = match run.cpus {
             Some(cpus) => {
@@ -356,9 +488,62 @@ true"#;
         Ok(outcome)
     }
 
+    /// [`Sandbox::run`] in the exec session: the step's output streams into `log`.
+    fn run_remote(
+        &self,
+        exec: &crate::remote::Exec,
+        run: &Run<'_>,
+        log: &mut File,
+    ) -> std::io::Result<Outcome> {
+        let mut env = self.env.clone();
+        env.extend(run.env.iter().map(|(k, v)| (k.clone(), v.clone())));
+        let mut written = 0u64;
+        let mut failed = None;
+        let (code, timed_out, elapsed) = exec.run(
+            run.dir,
+            &env,
+            run.script,
+            run.timeout,
+            run.cpus,
+            &mut |bytes| {
+                if written < MAX_STEP_LOG {
+                    let take = usize::try_from(MAX_STEP_LOG - written)
+                        .unwrap_or(usize::MAX)
+                        .min(bytes.len());
+                    if let Err(e) = log.write_all(&bytes[..take]) {
+                        failed = Some(e);
+                    }
+                    written += take as u64;
+                }
+            },
+        )?;
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        if written >= MAX_STEP_LOG {
+            writeln!(log, "\n# output past {MAX_STEP_LOG} bytes dropped")?;
+        }
+        let outcome = Outcome {
+            code,
+            timed_out,
+            elapsed,
+        };
+        writeln!(
+            log,
+            "# {} in {:.1} s (checks-exec)\n",
+            outcome.describe(),
+            outcome.elapsed.as_secs_f64()
+        )?;
+        Ok(outcome)
+    }
+
     /// Kills every process of the sandbox user. Run between jobs, so nothing one job's code
     /// started survives into the next.
     pub fn kill_all(&self) {
+        if let Some(exec) = &self.remote {
+            exec.kill_all();
+            return;
+        }
         if !self.isolated() {
             return;
         }

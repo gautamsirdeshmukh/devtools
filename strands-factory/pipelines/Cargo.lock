@@ -2082,6 +2082,7 @@ name = "pipelines-gates"
 version = "0.1.0"
 dependencies = [
  "aws-config",
+ "aws-sdk-bedrockagentcore",
  "aws-sdk-lambda",
  "aws-sdk-s3",
  "aws-sdk-scheduler",

@@ -68,6 +68,19 @@ pub trait Backend: Send + Sync + 'static {
     fn register(&self, _envelope: &JobEnvelope, _key: Option<&str>) -> Result<(), String> {
         Ok(())
     }
+    /// The checks-exec session a run's repository commands run in. `Ok(None)` runs them here,
+    /// which only local runs and tests do; [`Relay`] always names one.
+    ///
+    /// # Errors
+    ///
+    /// Returns why no session can be named.
+    fn exec(
+        &self,
+        _run_id: &str,
+        _settings: &Settings,
+    ) -> Result<Option<Arc<crate::remote::Exec>>, String> {
+        Ok(None)
+    }
 }
 
 /// The per-job key field of a relayed envelope.
@@ -174,6 +187,27 @@ pub fn app<B: Backend>(backend: B, settings: Settings) -> Router {
         .route("/ping", get(ping::<B>))
         .route("/invocations", post(invoke::<B>))
         .with_state(shared)
+}
+
+/// The checks-exec runtime's app: it takes no jobs, only the runner's commands (through the
+/// command service), so `/ping` is all it answers.
+pub fn exec_app() -> Router {
+    Router::new()
+        .route(
+            "/ping",
+            get(|| async {
+                Json(serde_json::json!({"status": "Healthy", "time_of_last_update": now_secs()}))
+            }),
+        )
+        .route(
+            "/invocations",
+            post(|| async {
+                Json(serde_json::json!({
+                    "status": "invalid",
+                    "error": "the checks-exec runtime takes no jobs",
+                }))
+            }),
+        )
 }
 
 /// The app of a runtime that must not run jobs (its commands can't be isolated from it): it
@@ -343,6 +377,19 @@ async fn run_job<B: Backend>(shared: &Arc<Shared<B>>, job: Accepted) -> JobResul
             };
         }
     };
+    let exec = match shared.backend.exec(&run_id, &settings) {
+        Ok(exec) => exec,
+        Err(reason) => return failed(reason),
+    };
+    if let Some(exec) = exec.clone() {
+        // Fail closed and visibly: no repository command runs anywhere else.
+        let reached = tokio::task::spawn_blocking(move || exec.reachable()).await;
+        match reached {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return failed(format!("the checks-exec session is unreachable: {e}")),
+            Err(e) => return failed(format!("checking the checks-exec session: {e}")),
+        }
+    }
     let outcome = tokio::task::spawn_blocking(move || {
         let plan = match &input.plan {
             None => PlanState::Absent,
@@ -359,6 +406,7 @@ async fn run_job<B: Backend>(shared: &Arc<Shared<B>>, job: Accepted) -> JobResul
                 tests_commit: input.tests_commit.as_deref(),
                 deadline,
                 name: &name,
+                exec,
             },
             store.as_ref(),
         )
@@ -716,6 +764,9 @@ struct RelayedJob {
 
 struct RelayInner {
     lambda: aws_sdk_lambda::Client,
+    agentcore: aws_sdk_bedrockagentcore::Client,
+    /// The checks-exec runtime every repository command runs in.
+    exec_runtime: String,
     http: reqwest::Client,
     function: String,
     /// By handle (the envelope's `callback_id`, which here is no callback id).
@@ -735,7 +786,7 @@ impl Relay {
     /// # Errors
     ///
     /// Returns the HTTP client's error.
-    pub async fn new(function: String) -> Result<Self, String> {
+    pub async fn new(function: String, exec_runtime: String) -> Result<Self, String> {
         let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
         let http = reqwest::Client::builder()
             .user_agent("strands-factory-pipelines-gates")
@@ -744,6 +795,8 @@ impl Relay {
             .map_err(|e| e.to_string())?;
         Ok(Self(Arc::new(RelayInner {
             lambda: aws_sdk_lambda::Client::new(&config),
+            agentcore: aws_sdk_bedrockagentcore::Client::new(&config),
+            exec_runtime,
             http,
             function,
             jobs: Mutex::new(std::collections::HashMap::new()),
@@ -860,6 +913,27 @@ impl Backend for Relay {
     async fn bump_ttl(&self, _session_id: &str) -> Result<(), String> {
         // The dispatcher moves the session's TTL when it sends the job.
         Ok(())
+    }
+
+    fn exec(
+        &self,
+        run_id: &str,
+        settings: &Settings,
+    ) -> Result<Option<Arc<crate::remote::Exec>>, String> {
+        if self.0.exec_runtime.is_empty() {
+            return Err("no checks-exec runtime: repository commands can't run".into());
+        }
+        let commander = crate::remote::AgentCoreCommander::new(
+            self.0.agentcore.clone(),
+            self.0.exec_runtime.clone(),
+            pipelines_protocol::job::runtime_session_id(run_id, "exec"),
+            tokio::runtime::Handle::current(),
+        );
+        Ok(Some(Arc::new(crate::remote::Exec::new(
+            Arc::new(commander),
+            settings.work.clone(),
+            vec![crate::exec::HELPER.to_owned()],
+        ))))
     }
 
     fn register(&self, envelope: &JobEnvelope, key: Option<&str>) -> Result<(), String> {

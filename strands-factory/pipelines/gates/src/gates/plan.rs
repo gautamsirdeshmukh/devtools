@@ -422,7 +422,7 @@ fn run_group(
             continue;
         };
         if let Some(file) = &suite.results {
-            let _ = std::fs::remove_file(job.dir().join(file));
+            job.sandbox().remove(&job.dir().join(file));
         }
         let log_len = std::fs::metadata(&job.log).map_or(0, |m| m.len());
         let script = crate::workspace::substitute(&suite.select, &[("args", args)]);
@@ -432,7 +432,7 @@ fn run_group(
             dir: &job.dir_rel,
             exists: &exists,
         };
-        let results = read_invocation(suite, &job.dir(), &job.log, log_len, &origin);
+        let results = read_invocation(job.sandbox(), suite, &job.dir(), &job.log, log_len, &origin);
         found.insert(
             id.clone(),
             Observed {
@@ -447,6 +447,7 @@ fn run_group(
 /// The results of the last invocation: its `JUnit` file, or for cargo the log written since
 /// `log_len`.
 fn read_invocation(
+    sandbox: &crate::exec::Sandbox,
     suite: &Suite,
     dir: &Path,
     log: &Path,
@@ -461,7 +462,7 @@ fn read_invocation(
             origin,
         ));
     }
-    read_results(suite, dir, log, origin)
+    read_results(sandbox, suite, dir, log, origin)
 }
 
 /// The crate `file` belongs to: the nearest `Cargo.toml` with a `[package]` above it.

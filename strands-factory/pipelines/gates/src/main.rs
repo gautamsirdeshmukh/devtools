@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
-use pipelines_gates::exec::Sandbox;
 use pipelines_gates::gates::{ALL, PlanState, slug};
 use pipelines_gates::runner::{self, DirStore, Request, Settings, Source};
 use pipelines_gates::service::{self, Aws, GitHubConfig, Relay, Ttl};
@@ -120,40 +119,36 @@ async fn aws_backend() -> Result<Aws, String> {
     Ok(Aws::new(bucket, env("GATES_ARTIFACTS_PREFIX", "gates/"), ttl, github).await)
 }
 
-/// Refuses to serve unless repository commands run as another user that can't reach the runner.
-fn require_isolation(settings: &Settings) -> Result<(), String> {
-    // Not dumpable: even a same-user process can't read this one's memory or environment.
-    // SAFETY: prctl with these arguments has no memory-safety preconditions.
-    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
-    std::fs::create_dir_all(&settings.private)
-        .map_err(|e| format!("creating {}: {e}", settings.private.display()))?;
-    let sandbox = Sandbox::new(settings.run_as, &settings.work.join("home"));
-    if !sandbox.isolated() {
-        return Err("repository commands can't run as a user other than the runner's".into());
-    }
-    let exposure = sandbox
-        .exposure(&settings.private)
-        .map_err(|e| e.to_string())?;
-    if !exposure.is_empty() {
-        return Err(format!(
-            "repository commands can reach the runner: {}",
-            exposure.join(", ")
-        ));
-    }
-    tracing::info!("repository commands are isolated from the runner");
-    Ok(())
-}
-
 async fn serve() -> Result<(), String> {
     let settings = settings()?;
-    if let Ok(function) = std::env::var("GATES_RELAY_FUNCTION") {
+    if std::env::var_os("GATES_EXEC_MODE").is_some() {
+        // The checks-exec runtime: repository commands arrive through the command service.
         let listener = tokio::net::TcpListener::bind("0.0.0.0:8080")
             .await
             .map_err(|e| e.to_string())?;
-        let app = match require_isolation(&settings) {
-            Ok(()) => service::app(Relay::new(function).await?, settings),
-            Err(reason) => {
-                // Fail closed, but stay up: every job is refused with the reason.
+        return axum::serve(listener, service::exec_app())
+            .await
+            .map_err(|e| e.to_string());
+    }
+    if let Ok(function) = std::env::var("GATES_RELAY_FUNCTION") {
+        // Not dumpable: no other process of this user reads this one's memory (the job keys).
+        // SAFETY: prctl with these arguments has no memory-safety preconditions.
+        unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+        let listener = tokio::net::TcpListener::bind("0.0.0.0:8080")
+            .await
+            .map_err(|e| e.to_string())?;
+        // The runner runs no repository code: every command goes to the checks-exec runtime.
+        // Without one, fail closed but stay up: every job is refused with the reason.
+        let app = match std::env::var("GATES_EXEC_RUNTIME_ARN") {
+            Ok(exec) if !exec.is_empty() => {
+                std::fs::create_dir_all(&settings.private)
+                    .map_err(|e| format!("creating {}: {e}", settings.private.display()))?;
+                service::app(Relay::new(function, exec).await?, settings)
+            }
+            _ => {
+                let reason = "no checks-exec runtime (GATES_EXEC_RUNTIME_ARN): repository \
+                              commands would run in the runner"
+                    .to_owned();
                 eprintln!("gates: refusing jobs: {reason}");
                 tracing::error!(%reason, "refusing jobs");
                 service::refusing(reason)
@@ -261,6 +256,7 @@ fn run_local(command: Command) -> Result<bool, String> {
             tests_commit: tests_commit.as_deref(),
             deadline: started + Duration::from_secs(timeout),
             name: "local",
+            exec: None,
         },
         &store,
     )?;
