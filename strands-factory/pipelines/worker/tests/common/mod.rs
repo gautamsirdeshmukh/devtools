@@ -445,10 +445,23 @@ impl Kit {
     }
 
     /// A planner revising its plan, taking `angle`.
+    /// The URI of the last plan a planner job stored, else the fixed one tests seed.
+    pub fn stored_plan(&self) -> String {
+        lock(&self.store.objects)
+            .keys()
+            .filter(|k| {
+                k.starts_with("s3://artifacts/runs/run-1/plan/planner/")
+                    && k.ends_with("/plan.json")
+            })
+            .max()
+            .cloned()
+            .unwrap_or_else(|| "s3://artifacts/runs/run-1/plan/planner/plan.json".into())
+    }
+
     pub fn replan_input(&self, angle: &Value) -> Value {
         json!({"role": "planner", "workspace": self.workspace(&self.head), "subject": Self::subject(),
                "notes": null, "port_target": null,
-               "revision": {"plan": "s3://artifacts/runs/run-1/plan/planner/plan.json", "critiques": [], "angle": angle}})
+               "revision": {"plan": self.stored_plan(), "critiques": [], "angle": angle}})
     }
 
     pub fn critic_input(&self) -> Value {
