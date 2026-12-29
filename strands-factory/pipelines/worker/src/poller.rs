@@ -37,6 +37,93 @@ use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
+/// Every time an agent's model hop was throttled, in this process: what [`Adaptive`] backs off on.
+pub static THROTTLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many jobs run at once, adapting to throttling of the shared model accounts: each check
+/// that saw throttling drops the limit by [`Adaptive::STEP`] (to [`Adaptive::MIN`] at least);
+/// each [`Adaptive::CALM`] without any raises it by one, back up to the configured concurrency.
+/// Every change is logged.
+pub struct Adaptive {
+    slots: Arc<Semaphore>,
+    max: usize,
+    limit: usize,
+    /// Permits still to take back as running jobs return them.
+    debt: usize,
+    seen: u64,
+    calm_since: tokio::time::Instant,
+}
+
+impl Adaptive {
+    /// The least concurrency throttling backs off to.
+    pub const MIN: usize = 2;
+    /// How much each throttled check takes off.
+    pub const STEP: usize = 2;
+    /// How long without throttling before one more job may run.
+    pub const CALM: Duration = Duration::from_secs(600);
+
+    /// A controller of `slots`, which starts with `max` permits.
+    #[must_use]
+    pub fn new(slots: Arc<Semaphore>, max: usize) -> Self {
+        Self {
+            slots,
+            max,
+            limit: max,
+            debt: 0,
+            seen: THROTTLES.load(Ordering::Relaxed),
+            calm_since: tokio::time::Instant::now(),
+        }
+    }
+
+    /// The current limit.
+    #[must_use]
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// Adjusts the limit to `throttles` (the running count) at `now`.
+    pub fn check(&mut self, throttles: u64, now: tokio::time::Instant) {
+        self.adjust(throttles, now);
+        // Take back permits owed from a drop, as running jobs return them.
+        while self.debt > 0 {
+            let Ok(permit) = self.slots.try_acquire() else {
+                break;
+            };
+            permit.forget();
+            self.debt -= 1;
+        }
+    }
+
+    fn adjust(&mut self, throttles: u64, now: tokio::time::Instant) {
+        if throttles > self.seen {
+            self.seen = throttles;
+            self.calm_since = now;
+            let lower = self.limit.saturating_sub(Self::STEP).max(Self::MIN);
+            if lower < self.limit {
+                tracing::warn!(
+                    from = self.limit,
+                    to = lower,
+                    "model throttling: running fewer jobs at once"
+                );
+                self.debt += self.limit - lower;
+                self.limit = lower;
+            }
+        } else if self.limit < self.max && now.duration_since(self.calm_since) >= Self::CALM {
+            self.calm_since = now;
+            if self.debt > 0 {
+                self.debt -= 1;
+            } else {
+                self.slots.add_permits(1);
+            }
+            self.limit += 1;
+            tracing::info!(
+                to = self.limit,
+                "no throttling for a while: running one more job at once"
+            );
+        }
+    }
+}
+
 /// Jobs taken off the queue per slot: the running one and those waiting for it, all heartbeated.
 /// Generous: a waiting job costs a heartbeat, and one left on the queue times out (an epic's
 /// dialogue round is 50 jobs).
@@ -110,6 +197,22 @@ impl Poller {
         let permits = Arc::new(Semaphore::new(self.concurrency.max(1)));
         let holds = Arc::new(Semaphore::new(self.concurrency.max(1) * HELD_PER_SLOT));
         let mut jobs = JoinSet::new();
+        let adapt = {
+            let mut adaptive = Adaptive::new(Arc::clone(&permits), self.concurrency.max(1));
+            let shutdown = shutdown.clone();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(30));
+                loop {
+                    tokio::select! {
+                        () = shutdown.cancelled() => return,
+                        _ = tick.tick() => adaptive.check(
+                            THROTTLES.load(Ordering::Relaxed),
+                            tokio::time::Instant::now(),
+                        ),
+                    }
+                }
+            })
+        };
         loop {
             while jobs.try_join_next().is_some() {}
             tokio::select! {
@@ -160,6 +263,7 @@ impl Poller {
             }
         }
         while jobs.join_next().await.is_some() {}
+        adapt.abort();
     }
 
     /// Handles one message.

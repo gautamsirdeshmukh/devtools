@@ -297,3 +297,52 @@ async fn a_job_waiting_for_a_slot_is_heartbeated_and_hidden_so_it_never_times_ou
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn throttling_lowers_concurrency_stepwise_and_calm_raises_it_slowly() {
+    use pipelines_worker::poller::Adaptive;
+    let slots = Arc::new(tokio::sync::Semaphore::new(16));
+    let mut adaptive = Adaptive::new(slots.clone(), 16);
+    let start = tokio::time::Instant::now();
+    let base = pipelines_worker::poller::THROTTLES.load(Ordering::Relaxed);
+    adaptive.check(base + 1, start);
+    assert_eq!(adaptive.limit(), 14);
+    assert_eq!(slots.available_permits(), 14);
+    // Throttled again: down again, never below the floor.
+    for n in 2..20 {
+        adaptive.check(base + n, start);
+    }
+    assert_eq!(adaptive.limit(), Adaptive::MIN);
+    assert_eq!(slots.available_permits(), Adaptive::MIN);
+    // Calm: one more per calm period, not all at once.
+    adaptive.check(base + 19, start + Adaptive::CALM);
+    assert_eq!(adaptive.limit(), Adaptive::MIN + 1);
+    adaptive.check(base + 19, start + Adaptive::CALM + Duration::from_secs(30));
+    assert_eq!(adaptive.limit(), Adaptive::MIN + 1);
+    adaptive.check(base + 19, start + Adaptive::CALM * 2);
+    assert_eq!(adaptive.limit(), Adaptive::MIN + 2);
+    assert_eq!(slots.available_permits(), Adaptive::MIN + 2);
+}
+
+#[tokio::test]
+async fn a_drop_while_every_slot_is_busy_takes_permits_back_as_jobs_finish() -> TestResult {
+    use pipelines_worker::poller::Adaptive;
+    let slots = Arc::new(tokio::sync::Semaphore::new(4));
+    let mut adaptive = Adaptive::new(slots.clone(), 4);
+    let busy = Arc::clone(&slots)
+        .acquire_many_owned(4)
+        .await
+        .map_err(|e| e.to_string())?;
+    let base = pipelines_worker::poller::THROTTLES.load(Ordering::Relaxed);
+    let now = tokio::time::Instant::now();
+    adaptive.check(base + 1, now);
+    assert_eq!(adaptive.limit(), 2);
+    drop(busy);
+    adaptive.check(base + 1, now);
+    assert_eq!(
+        slots.available_permits(),
+        2,
+        "two permits taken back once returned"
+    );
+    Ok(())
+}
