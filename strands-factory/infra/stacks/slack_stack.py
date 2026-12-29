@@ -51,10 +51,7 @@ class SlackPipelines:
     def __post_init__(self) -> None:
         if not self.api_url.startswith("https://") or ".lambda-url." not in self.api_url:
             raise ValueError("slack_pipelines_api_url must be the Pipelines API Function URL")
-        if (
-            not self.api_function_arn.startswith("arn:")
-            or ":function:" not in self.api_function_arn
-        ):
+        if not self.api_function_arn.startswith("arn:") or ":function:" not in self.api_function_arn:
             raise ValueError("slack_pipelines_api_function_arn must be a Lambda function ARN")
         if not self.owner_slack_user or self.owner_slack_user[:1] not in ("U", "W"):
             raise ValueError("slack_pipelines_owner_slack_user must be a Slack user id")
@@ -188,9 +185,7 @@ class SlackStack(Stack):
         if alarm_topic:
             self._alarm_notifier(naming, slack_secret_arn, asset_path)
 
-    def _pipelines_head(
-        self, fn: lambda_.Function, naming: Naming, pipelines: SlackPipelines
-    ) -> None:
+    def _pipelines_head(self, fn: lambda_.Function, naming: Naming, pipelines: SlackPipelines) -> None:
         """Deliver packets and take decisions: call the Pipelines API, and queue decisions on itself."""
         fn.add_environment("PIPELINES_API_URL", pipelines.api_url)
         fn.add_environment("PIPELINES_OWNER_SLACK_USER", pipelines.owner_slack_user)
@@ -203,16 +198,9 @@ class SlackStack(Stack):
             )
         )
         # A decision is recorded by an asynchronous re-invocation that re-verifies Slack's signature.
-        own_arn = self.format_arn(
-            service="lambda",
-            resource="function",
-            resource_name=naming.slack_function,
-            arn_format=ArnFormat.COLON_RESOURCE_NAME,
-        )
+        own_arn = self.format_arn(service="lambda", resource="function", resource_name=naming.slack_function, arn_format=ArnFormat.COLON_RESOURCE_NAME)
         fn.add_to_role_policy(
-            iam.PolicyStatement(
-                sid="QueueDecisions", actions=["lambda:InvokeFunction"], resources=[own_arn]
-            )
+            iam.PolicyStatement(sid="QueueDecisions", actions=["lambda:InvokeFunction"], resources=[own_arn])
         )
 
     def _grant_thread_links(self, fn: lambda_.Function, naming: Naming, action: str) -> None:
