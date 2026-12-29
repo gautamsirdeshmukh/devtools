@@ -138,7 +138,11 @@ mod tests {
                 .and_then(|body| body.get("stopping").and_then(serde_json::Value::as_bool))
         };
         let (last, earlier) = written.split_last().ok_or("no beats")?;
-        assert_eq!(stopping(&last.1), Some(true), "the last beat announces the stop");
+        assert_eq!(
+            stopping(&last.1),
+            Some(true),
+            "the last beat announces the stop"
+        );
         assert!(earlier.iter().all(|(_, b)| stopping(b).is_none()));
         Ok(())
     }
