@@ -24,6 +24,7 @@ use pipelines_protocol::roles::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::epic::Units;
 use super::plan::Planned;
 use super::{Brief, merge_notes};
 use crate::artifacts::{ArtifactStore, output, read, remember_artifacts};
@@ -363,8 +364,20 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         }
         let base = &brief.intake.workspace;
         let mut notes = brief.start.notes.clone();
+        // Units that start while the rest of the plan set is still being revised.
+        let mut early = Units::default();
+        let mut revision = None;
         let (set, units) = loop {
-            let planned = self.plan(brief, base, notes.clone(), None, true).await?;
+            let planned = self
+                .plan(
+                    brief,
+                    base,
+                    notes.clone(),
+                    revision.take(),
+                    true,
+                    Some(&mut early),
+                )
+                .await?;
             let packet = match planned {
                 Planned::Accepted {
                     set,
@@ -377,6 +390,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                 Reply::Done(outcome) => return Ok(outcome),
                 Reply::SendBack(back) => {
                     notes = Some(merge_notes(notes.as_deref(), &back, &packet));
+                    revision = early.revision();
                 }
             }
         };
@@ -386,8 +400,8 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             json!({ "units": units.len(), "titles": titles }),
         )
         .await?;
-        if units.len() > 1 {
-            return self.epic(brief, set, units).await;
+        if units.len() > 1 || early.any_started() {
+            return self.epic(brief, set, units, early).await;
         }
         let plan = units
             .into_iter()
@@ -579,7 +593,10 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             (Some(notes.collect::<Vec<_>>().join("\n\n")), None)
         };
         let workspace = work.workspace.clone();
-        match self.plan(brief, &workspace, notes, revision, false).await? {
+        match self
+            .plan(brief, &workspace, notes, revision, false, None)
+            .await?
+        {
             Planned::Accepted {
                 set,
                 units,

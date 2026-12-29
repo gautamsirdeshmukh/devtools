@@ -71,6 +71,8 @@ pub struct Fake {
     pub attempt: Arc<Mutex<u32>>,
     /// Every notice a run stored, once per (run, seq).
     pub notices: Arc<Mutex<Vec<StoredNotice>>>,
+    /// How many times the unit reports were read.
+    pub report_reads: Arc<Mutex<usize>>,
 }
 
 impl Transport for Fake {
@@ -150,6 +152,7 @@ impl PacketStore for Fake {
     }
 
     async fn reports(&self, _epic: String) -> Result<Vec<UnitReport>, BoxError> {
+        *self.report_reads.lock().expect("lock") += 1;
         let mut script = self.report_script.lock().expect("lock");
         Ok(if script.len() > 1 {
             script.remove(0)

@@ -617,3 +617,383 @@ async fn a_redriven_epic_reuses_its_planning_and_carries_on_with_its_units() {
         .collect();
     assert!(units.contains(&"c".to_owned()), "{units:?}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Units that start before the whole plan set is accepted
+
+const FLICKER: &str = "b's flicker test passes on base";
+
+/// `three()` with b's plan revised: a new risk, the same scope.
+fn three_b_fixed() -> PlanSet {
+    let mut set = three();
+    set.units[1]
+        .plan
+        .risks
+        .push("tmux 3.2 redraws twice".into());
+    set
+}
+
+/// Plan round 1 of `three()`: the breakdown, a and c accepted; b revised, in dialogue too.
+fn b_revised(h: &mut Harness) {
+    h.planner_set("plan-1/planner", &three());
+    critics(h, "critique-1", &accept(), &accept());
+    critics(h, "critique-1-a", &accept(), &accept());
+    critics(h, "critique-1-b", &revise(FLICKER, true), &accept());
+    critics(h, "critique-1-c", &accept(), &accept());
+    critics(h, "dialogue-1-b", &revise(FLICKER, true), &accept());
+}
+
+/// A breakdown objection, with evidence, that names `units`.
+fn naming(units: &[&str]) -> Critique {
+    let mut critique = revise("a and b both rebuild the image cache", true);
+    critique.objections[0].section = "breakdown".into();
+    critique.objections[0].units = units.iter().map(|u| (*u).to_owned()).collect();
+    critique
+}
+
+fn position(run: &Run, kind: &str, job: Option<&str>, unit: Option<&str>) -> usize {
+    run.events()
+        .iter()
+        .position(|e| {
+            e.kind == kind
+                && (job.is_none() || e.job.as_deref() == job)
+                && unit.is_none_or(|u| e.detail["unit"] == u)
+        })
+        .unwrap_or_else(|| panic!("no {kind} {job:?} {unit:?}: {:?}", run.kinds()))
+}
+
+fn planner_notes(run: &Run, op: &str) -> String {
+    let RoleInput::Planner { notes, .. } = run.input(op) else {
+        panic!("planner input");
+    };
+    notes.unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_unit_starts_once_its_own_plan_is_accepted_while_the_rest_revise() {
+    let mut h = Harness::default();
+    intake_issue(&mut h);
+    b_revised(&mut h);
+    h.planner_set("plan-2/planner", &three_b_fixed());
+    critics(&mut h, "critique-2", &accept(), &accept());
+    critics(&mut h, "critique-2-b", &accept(), &accept());
+    wake(&mut h, 1);
+    wake(&mut h, 2);
+    h.reports(vec![
+        Vec::new(),
+        vec![published("a")],
+        vec![published("a"), published("b"), published("c")],
+    ]);
+
+    let run = h.run(implement()).await;
+
+    assert_eq!(
+        run.outcome(),
+        Some(Ok(RunOutcome::Epic {
+            published: 3,
+            units: 3
+        }))
+    );
+    // a starts after round 1, before b's revision is even planned; c waits for a's publish.
+    let starts = started(&run);
+    let units: Vec<&str> = starts.iter().map(|s| unit_of(s).unit.as_str()).collect();
+    assert_eq!(units, ["a", "b", "c"]);
+    assert!(
+        position(&run, "unit_started", None, Some("a"))
+            < position(&run, "dispatched", Some("plan-2/planner"), None)
+    );
+    let early = &run.events()[position(&run, "early_start", Some("plan-1"), None)];
+    assert_eq!(early.detail["units"], serde_json::json!(["a"]));
+    // Each unit starts from the plan set it was accepted in.
+    assert!(
+        unit_of(&starts[0])
+            .plan_set
+            .uri
+            .starts_with("mem://plan-1/")
+    );
+    assert!(
+        unit_of(&starts[1])
+            .plan_set
+            .uri
+            .starts_with("mem://plan-2/")
+    );
+    // The planner is told a runs, and keeps it.
+    assert!(
+        planner_notes(&run, "plan-2/planner")
+            .contains("Already running from their accepted plans: a."),
+        "{}",
+        planner_notes(&run, "plan-2/planner")
+    );
+    assert!(planner_notes(&run, "plan-1/planner").is_empty());
+    // The digest is posted as a starts, so its packets have a thread, and is then kept up to date.
+    let digests = run.fake.digests.lock().expect("lock").clone();
+    assert_eq!(
+        digests.iter().map(|d| d.version).collect::<Vec<_>>(),
+        [1, 2, 3, 4]
+    );
+    assert_eq!(
+        digests[0]
+            .units
+            .iter()
+            .map(|u| u.status.clone())
+            .collect::<Vec<_>>(),
+        [
+            UnitStatus::Running,
+            UnitStatus::Waiting,
+            UnitStatus::Waiting
+        ]
+    );
+    assert_eq!(
+        digests[0].headline,
+        "3 units: 0 published, 1 running, 2 waiting"
+    );
+    // Accepted, unchanged units aren't critiqued again.
+    assert!(!run.sent().iter().any(|op| op.starts_with("critique-2-a/")));
+    assert_eq!(run.notices(), ["plan_ready", "finished"]);
+}
+
+#[tokio::test]
+async fn a_breakdown_objection_naming_a_unit_holds_it_back() {
+    let mut h = Harness::default();
+    intake_issue(&mut h);
+    h.planner_set("plan-1/planner", &three());
+    critics(&mut h, "critique-1", &naming(&["b"]), &accept());
+    for unit in ["a", "b", "c"] {
+        critics(&mut h, &format!("critique-1-{unit}"), &accept(), &accept());
+    }
+    critics(&mut h, "dialogue-1", &naming(&["b"]), &accept());
+    // The revision answers the breakdown objection; every unit's plan is unchanged.
+    h.planner_set("plan-2/planner", &three());
+    critics(&mut h, "critique-2", &accept(), &accept());
+    wake(&mut h, 1);
+    wake(&mut h, 2);
+    h.reports(vec![
+        Vec::new(),
+        vec![published("a")],
+        vec![published("a"), published("b"), published("c")],
+    ]);
+
+    let run = h.run(implement()).await;
+
+    assert!(matches!(
+        run.outcome(),
+        Some(Ok(RunOutcome::Epic { published: 3, .. }))
+    ));
+    // b's own plan was accepted in round 1, but the breakdown objection named it: only a
+    // started early, and b started once the breakdown was accepted.
+    let early = &run.events()[position(&run, "early_start", Some("plan-1"), None)];
+    assert_eq!(early.detail["units"], serde_json::json!(["a"]));
+    assert!(
+        position(&run, "unit_started", None, Some("b"))
+            > position(
+                &run,
+                "completed",
+                Some("critique-2/plan-critic-buildability"),
+                None
+            )
+    );
+    assert!(!run.sent().iter().any(|op| op.starts_with("critique-2-b/")));
+    let starts = started(&run);
+    assert!(
+        unit_of(&starts[1])
+            .plan_set
+            .uri
+            .starts_with("mem://plan-2/")
+    );
+}
+
+#[tokio::test]
+async fn a_unit_with_a_design_question_does_not_start_early() {
+    let mut h = Harness::default();
+    intake_issue(&mut h);
+    let mut set = three();
+    set.units[0]
+        .plan
+        .open_questions
+        .push(pipelines_protocol::roles::OpenQuestion {
+            question: "Which image formats besides PNG?".into(),
+            blocks_design: true,
+            recommendation: "PNG only".into(),
+        });
+    h.planner_set("plan-1/planner", &set);
+    critics(&mut h, "critique-1", &accept(), &accept());
+    critics(&mut h, "critique-1-a", &accept(), &accept());
+    critics(&mut h, "critique-1-b", &revise(FLICKER, true), &accept());
+    critics(&mut h, "critique-1-c", &accept(), &accept());
+    critics(&mut h, "dialogue-1-b", &revise(FLICKER, true), &accept());
+
+    // The run waits for plan-2's planner.
+    let run = h.run(implement()).await;
+
+    assert_eq!(run.outcome(), None);
+    assert!(started(&run).is_empty());
+    assert!(run.fake.digests.lock().expect("lock").is_empty());
+}
+
+#[tokio::test]
+async fn a_revision_that_changes_a_started_unit_goes_to_the_owner() {
+    let mut h = Harness::default();
+    intake_issue(&mut h);
+    b_revised(&mut h);
+    // The revision also moves a to another file, though a is already running.
+    let mut moved = three_b_fixed();
+    moved.units[0].plan = plan_on("src/images-v2.ts");
+    moved.units[0].depends_on = vec!["b".into()];
+    h.planner_set("plan-2/planner", &moved);
+    h.owner_items(
+        1,
+        send_back("a stays as it is"),
+        vec![pipelines_protocol::inputs::ItemChoice {
+            id: "started-1".into(),
+            choice: "keep it as started; move the change to a new unit".into(),
+        }],
+    );
+    // The next revision restores a.
+    h.planner_set("plan-3/planner", &three_b_fixed());
+    all_accept(&mut h, 3, &["a", "b", "c"]);
+    wake(&mut h, 1);
+    wake(&mut h, 2);
+    h.reports(vec![
+        Vec::new(),
+        vec![published("a")],
+        vec![published("a"), published("b"), published("c")],
+    ]);
+
+    let run = h.run(implement()).await;
+
+    assert!(matches!(
+        run.outcome(),
+        Some(Ok(RunOutcome::Epic { published: 3, .. }))
+    ));
+    // The changed plan set goes to the owner, not to the critics.
+    let packet = run.packet(1);
+    assert_eq!(
+        packet.verdict,
+        pipelines_protocol::packet::Verdict::NeedsDecision
+    );
+    assert_eq!(
+        packet.headline,
+        "Needs your call: the revised plan changes a running unit (#6037)"
+    );
+    assert_eq!(packet.needs_you.len(), 1);
+    assert_eq!(
+        packet.needs_you[0].summary,
+        "a: the revision changes its dependencies and its change map"
+    );
+    assert!(packet.on_approve.is_empty());
+    assert!(!run.sent().iter().any(|op| op.starts_with("critique-2")));
+    assert!(run.kinds().contains(&"started_changed".to_owned()));
+    // The send-back revises that plan set, with the owner's choice and the running unit.
+    let RoleInput::Planner {
+        revision: Some(revision),
+        notes,
+        ..
+    } = run.input("plan-3/planner")
+    else {
+        panic!("a revision");
+    };
+    assert!(
+        revision.plan.starts_with("mem://plan-2/"),
+        "{}",
+        revision.plan
+    );
+    let notes = notes.unwrap_or_default();
+    for part in [
+        "a stays as it is",
+        "keep it as started; move the change to a new unit",
+        "Already running from their accepted plans: a.",
+    ] {
+        assert!(notes.contains(part), "{part} in {notes}");
+    }
+    // a never starts twice, and still runs from the plan it started with.
+    let starts = started(&run);
+    let units: Vec<&str> = starts.iter().map(|s| unit_of(s).unit.as_str()).collect();
+    assert_eq!(units, ["a", "b", "c"]);
+    assert!(
+        unit_of(&starts[0])
+            .plan_set
+            .uri
+            .starts_with("mem://plan-1/")
+    );
+    assert!(run.notices().contains(&"needs_you".to_owned()));
+}
+
+fn epic_steps(run: &Run) -> Vec<String> {
+    run.result
+        .operations()
+        .iter()
+        .filter_map(|op| op.name())
+        .filter(|name| name.starts_with("epic/"))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn early_starts_replay_the_same_way_and_survive_a_redrive() {
+    let mut h = Harness::default();
+    intake_issue(&mut h);
+    b_revised(&mut h);
+    h.reply(
+        "plan-2/planner",
+        CallbackReply::failure(aws_durable_execution_sdk::test_util::CallbackFailure::new(
+            "Failed",
+            "the worker lost the job",
+        )),
+    );
+    let first = h.run(implement()).await;
+    assert!(
+        matches!(first.outcome(), Some(Err(_))),
+        "{:?}",
+        first.outcome()
+    );
+    // Replayed across every invocation, an early start is the same steps in the same order.
+    assert!(first.result.invocation_count() > 1);
+    assert_eq!(
+        epic_steps(&first),
+        [
+            "epic/start-a",
+            "epic/early-overview-1",
+            "epic/early-digest-1"
+        ]
+    );
+    let a = started(&first)[0].run_id.clone();
+    let (sent, reads) = (
+        first.sent().len(),
+        *first.fake.report_reads.lock().expect("lock"),
+    );
+
+    // Attempt 1 reuses round 1 and replays the early start: the same unit run, started once.
+    h.redrive();
+    h.planner_set("plan-2/planner", &three_b_fixed());
+    critics(&mut h, "critique-2", &accept(), &accept());
+    critics(&mut h, "critique-2-b", &accept(), &accept());
+    wake(&mut h, 1);
+    wake(&mut h, 2);
+    h.reports(vec![
+        Vec::new(),
+        vec![published("a")],
+        vec![published("a"), published("b"), published("c")],
+    ]);
+    let second = h.run(implement()).await;
+    assert!(matches!(
+        second.outcome(),
+        Some(Ok(RunOutcome::Epic { published: 3, .. }))
+    ));
+    let steps = epic_steps(&second);
+    assert_eq!(steps[..3], epic_steps(&first)[..]);
+    assert!(
+        !second.sent()[sent..]
+            .iter()
+            .any(|op| op.starts_with("critique-1")),
+        "round 1 is reused"
+    );
+    let starts = started(&second);
+    assert_eq!(starts.iter().filter(|s| unit_of(s).unit == "a").count(), 1);
+    assert_eq!(starts[0].run_id, a);
+    // Each read of the reports is a step: replays never read them again.
+    let steps_reading = steps.iter().filter(|s| s.contains("reports-")).count();
+    assert_eq!(
+        *second.fake.report_reads.lock().expect("lock") - reads,
+        steps_reading
+    );
+}
