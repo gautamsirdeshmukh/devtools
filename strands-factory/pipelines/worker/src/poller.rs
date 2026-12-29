@@ -18,6 +18,14 @@
 //! Deleting on receipt would instead lose a job to any crash until the orchestrator's heartbeat
 //! timeout noticed, and deleting before completing the callback would lose the result to a crash
 //! between the two.
+//!
+//! # Waiting for a slot
+//!
+//! The orchestrator's heartbeat timeout starts when it sends a job, so a job left on the queue
+//! while every slot is busy would time out and be resent, over and over, behind a long wave of
+//! jobs (a plan's critics). So the worker takes up to [`HELD_PER_SLOT`] jobs per slot off the
+//! queue and supervises each from the moment it is taken: heartbeated and kept hidden while it
+//! waits for a slot, exactly as while it runs.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,6 +36,9 @@ use pipelines_protocol::job::{Executor, JobEnvelope, JobResult};
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
+
+/// Jobs taken off the queue per slot: the running one and those waiting for it, all heartbeated.
+pub const HELD_PER_SLOT: usize = 4;
 use tokio_util::sync::CancellationToken;
 
 use crate::aws::{AwsError, Callbacks, Message, Queue};
@@ -95,6 +106,7 @@ impl Poller {
     /// message reappears for the next worker.
     pub async fn run(self: Arc<Self>, shutdown: CancellationToken) {
         let permits = Arc::new(Semaphore::new(self.concurrency.max(1)));
+        let holds = Arc::new(Semaphore::new(self.concurrency.max(1) * HELD_PER_SLOT));
         let mut jobs = JoinSet::new();
         loop {
             while jobs.try_join_next().is_some() {}
@@ -104,12 +116,12 @@ impl Poller {
             }
             let first = tokio::select! {
                 () = shutdown.cancelled() => break,
-                permit = Arc::clone(&permits).acquire_owned() => match permit {
-                    Ok(permit) => permit,
+                hold = Arc::clone(&holds).acquire_owned() => match hold {
+                    Ok(hold) => hold,
                     Err(_) => break,
                 },
             };
-            let free = i32::try_from(1 + permits.available_permits())
+            let free = i32::try_from(1 + holds.available_permits())
                 .unwrap_or(10)
                 .min(10);
             let received = tokio::select! {
@@ -132,16 +144,17 @@ impl Poller {
             };
             let mut first = Some(first);
             for message in messages {
-                let permit = match first.take() {
-                    Some(permit) => permit,
-                    None => match Arc::clone(&permits).acquire_owned().await {
-                        Ok(permit) => permit,
+                let hold = match first.take() {
+                    Some(hold) => hold,
+                    None => match Arc::clone(&holds).acquire_owned().await {
+                        Ok(hold) => hold,
                         Err(_) => break,
                     },
                 };
                 let poller = Arc::clone(&self);
                 let shutdown = shutdown.clone();
-                jobs.spawn(async move { poller.handle(message, permit, shutdown).await });
+                let slots = Arc::clone(&permits);
+                jobs.spawn(async move { poller.handle(message, hold, slots, shutdown).await });
             }
         }
         while jobs.join_next().await.is_some() {}
@@ -151,7 +164,8 @@ impl Poller {
     pub async fn handle(
         &self,
         message: Message,
-        _permit: OwnedSemaphorePermit,
+        _hold: OwnedSemaphorePermit,
+        slots: Arc<Semaphore>,
         shutdown: CancellationToken,
     ) {
         let envelope: JobEnvelope = match serde_json::from_str(&message.body) {
@@ -223,6 +237,11 @@ impl Poller {
             cancel.clone(),
             Arc::clone(&closed),
         ));
+        // Supervised from here: heartbeated and hidden while it waits for a slot, and while it runs.
+        let Some(_slot) = self.slot(&slots, &cancel, &closed, &message).await else {
+            supervisor.abort();
+            return;
+        };
         tracing::info!(
             callback = id,
             step = envelope.job.step,
@@ -244,6 +263,30 @@ impl Poller {
         } else if self.complete(&id, &result, &shutdown).await {
             self.delete(&message).await;
         }
+    }
+
+    /// Waits for a slot for a supervised job; `None` when its callback closed (then its message is
+    /// deleted) or the worker is stopping (then it is released for redelivery).
+    async fn slot(
+        &self,
+        slots: &Arc<Semaphore>,
+        cancel: &CancellationToken,
+        closed: &AtomicBool,
+        message: &Message,
+    ) -> Option<OwnedSemaphorePermit> {
+        let slot = tokio::select! {
+            slot = Arc::clone(slots).acquire_owned() => slot.ok(),
+            () = cancel.cancelled() => None,
+        };
+        if slot.is_none() {
+            if closed.load(Ordering::SeqCst) {
+                tracing::info!("a waiting job's callback closed; deleting it");
+                self.delete(message).await;
+            } else if let Err(error) = self.queue.set_visibility(&message.receipt, 0).await {
+                tracing::warn!(%error, "could not release a waiting job");
+            }
+        }
+        slot
     }
 
     /// Completes the callback with `result`, waiting out failed credentials. `false` when the
