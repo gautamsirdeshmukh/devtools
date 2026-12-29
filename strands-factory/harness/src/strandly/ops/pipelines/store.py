@@ -295,6 +295,47 @@ class Store:
             ).get("Item")
         )
 
+    def put_notice(self, run_id: str, seq: int, notice: str, facts: dict[str, Any]) -> None:
+        """Store a milestone notice from outside the orchestrator (a stall), once per seq."""
+        try:
+            self._client.put_item(
+                TableName=self._table,
+                Item=_attrs(
+                    {
+                        "pk": run_pk(run_id),
+                        "sk": notice_sk(seq),
+                        "run_id": run_id,
+                        "seq": seq,
+                        "notice": notice,
+                        "facts": json.dumps(facts),
+                    }
+                ),
+                ConditionExpression="attribute_not_exists(pk)",
+            )
+        except Exception as e:
+            if not _conditional_failed(e):
+                raise
+
+    def claim_stall_alert(self, run_id: str, now: str, before: str) -> bool:
+        """Record a stall alert for the run at ``now`` unless one was sent at ``before`` or later;
+        ``False`` when one was."""
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key=_attrs({"pk": run_pk(run_id), "sk": "run"}),
+                UpdateExpression="SET stall_alerted_at = :now",
+                ConditionExpression=(
+                    "attribute_exists(pk) AND "
+                    "(attribute_not_exists(stall_alerted_at) OR stall_alerted_at < :before)"
+                ),
+                ExpressionAttributeValues=_attrs({":now": now, ":before": before}),
+            )
+        except Exception as e:
+            if _conditional_failed(e):
+                return False
+            raise
+        return True
+
     def claim_wake(self, run_id: str, seq: int, wake: dict[str, Any]) -> bool:
         """Record where the agent is woken for this notice; ``False`` when another delivery already
         recorded one (that one is the notice's wake target, kept)."""

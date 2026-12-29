@@ -256,7 +256,7 @@ def test_a_woken_notice_wakes_nothing_and_a_malformed_job_is_refused() -> None:
 def test_the_wake_prompt_is_built_from_the_factorys_record() -> None:
     prompt = wake_prompt(_notice(None))
     assert "Run r-1 (implement on acme/widgets#7): plan ready." in prompt
-    assert "factory_pipeline status" in prompt
+    assert "factory_pipeline explain" in prompt
 
 
 # ---- the runtime checks a pipeline turn against the factory ------------------------------------

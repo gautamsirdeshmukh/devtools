@@ -76,6 +76,17 @@ class MemoryStore:
     def get_notice(self, run_id: str, seq: int) -> dict[str, Any] | None:
         return copy.deepcopy(self.notice_items.get((run_id, seq)))
 
+    def put_notice(self, run_id: str, seq: int, notice: str, facts: dict[str, Any]) -> None:
+        if (run_id, seq) not in self.notice_items:
+            self.add_notice(run_id, seq, notice, facts)
+
+    def claim_stall_alert(self, run_id: str, now: str, before: str) -> bool:
+        run = self.runs[run_id]
+        if run.get("stall_alerted_at") and run["stall_alerted_at"] >= before:
+            return False
+        run["stall_alerted_at"] = now
+        return True
+
     def claim_wake(self, run_id: str, seq: int, wake: dict[str, Any]) -> bool:
         item = self.notice_items[(run_id, seq)]
         if "wake" in item:

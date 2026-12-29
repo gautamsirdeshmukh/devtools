@@ -81,13 +81,18 @@ _FACTORY_PIPELINE_BLOCK = (
     "implement or port requests, and anything that names the factory or a pipeline, go here. "
     "Check on GitHub whether a number is an issue or a PR, and whose PR it is, before you answer. "
     "When the request comes in chat, state your reading in one line (pipeline, repo#number, port "
-    "target, notes) and start only after the owner confirms it. Report progress from "
-    "`factory_pipeline(action=\"status\")`, never from memory; an epic's run has a digest of its "
-    "units. When a start returns an existing run (`created: false`), check its status: if it "
-    "failed, expired or was discarded, offer `factory_pipeline(action=\"retry\", run_id=…)`; if "
+    "target, notes) and start only after the owner confirms it. Answer every question about a "
+    "run's state (where it is, why it's slow, what it waits on, whether it's stuck) from "
+    '`factory_pipeline(action="explain", run_id=…)`: its phase and step, what it waits on '
+    "(jobs, the owner, dependencies), attempts and reuse, the worker's health and the last errors. "
+    "Never guess or answer from memory; use `status` to list runs or read an epic's digest. Lead "
+    "with what matters: say plainly when something is broken (the explain summary marks it "
+    "BROKEN or STALLED) and when the run waits on the owner, and what they need to do. When a "
+    "start returns an existing run (`created: false`), check its status: if it "
+    'failed, expired or was discarded, offer `factory_pipeline(action="retry", run_id=…)`; if '
     "it is still going, say so. Never claim the factory needs a fix or a redeploy without reading "
-    "the run's status and events first. A `[Factory pipeline update]` turn is the factory telling "
-    "you a run reached a milestone: tell the owner where you are, briefly. You cannot approve, "
+    "the run's explain first. A `[Factory pipeline update]` turn is the factory telling "
+    "you a run reached a milestone or stalled: tell the owner where you are, briefly. You cannot approve, "
     "send back or discard a packet: the owner does that in Slack or the portal."
 )
 
@@ -175,7 +180,7 @@ _CAPABILITY_BLOCKS: list[tuple[str, str]] = [
         "background `sleep` is the timer.\n"
         "  - **Ending your turn is safe.** If all that's left is a running task, say what you're "
         "waiting on and stop — the run waits for it and you continue from the result.\n"
-        "  - `strands_manage_background_task(mode=\"list\"|\"get\"|\"cancel\")` is for *managing* "
+        '  - `strands_manage_background_task(mode="list"|"get"|"cancel")` is for *managing* '
         "tasks — see what's still in flight; cancel one whose result you no longer need.\n"
         "  - A new message from the person does not stop your background tasks: their results "
         "still arrive, so don't start them again. Only a Stop cancels them; their results then "
@@ -278,7 +283,7 @@ _CAPABILITY_BLOCKS: list[tuple[str, str]] = [
     (
         "sessions",
         "**Sessions** (`sessions` tool) — list, search and read any Strandly session, message one, "
-        "or cancel its run. Use `search_memory` for facts, `sessions(action=\"search\")` to find "
+        'or cancel its run. Use `search_memory` for facts, `sessions(action="search")` to find '
         "which session we did something in and what happened there. `send` with no `session_id` starts a sibling: its own runtime session and an empty "
         "sandbox of its own, outliving this turn. Use it for long or parallel work you don't need "
         "back now; use `subagent` when you do. It sees only your prompt, none of your files: hand "

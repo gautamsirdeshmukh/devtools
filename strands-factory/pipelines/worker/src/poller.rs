@@ -40,6 +40,21 @@ use tokio::task::JoinSet;
 /// Every time an agent's model hop was throttled, in this process: what [`Adaptive`] backs off on.
 pub static THROTTLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// How fast the worker runs, as the heartbeat reports it: the current and configured limits,
+/// how often throttling took the limit down, and when it last did (seconds since the epoch).
+pub mod pace {
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
+
+    /// The current limit.
+    pub static LIMIT: AtomicUsize = AtomicUsize::new(0);
+    /// The configured concurrency.
+    pub static MAX: AtomicUsize = AtomicUsize::new(0);
+    /// How many times throttling took the limit down.
+    pub static BACKOFFS: AtomicU64 = AtomicU64::new(0);
+    /// When it last did, in seconds since the epoch; 0 for never.
+    pub static LAST_BACKOFF: AtomicU64 = AtomicU64::new(0);
+}
+
 /// How many jobs run at once, adapting to throttling of the shared model accounts: each check
 /// that saw throttling drops the limit by [`Adaptive::STEP`] (to [`Adaptive::MIN`] at least);
 /// each [`Adaptive::CALM`] without any raises it by one, back up to the configured concurrency.
@@ -65,6 +80,8 @@ impl Adaptive {
     /// A controller of `slots`, which starts with `max` permits.
     #[must_use]
     pub fn new(slots: Arc<Semaphore>, max: usize) -> Self {
+        pace::LIMIT.store(max, Ordering::Relaxed);
+        pace::MAX.store(max, Ordering::Relaxed);
         Self {
             slots,
             max,
@@ -107,6 +124,12 @@ impl Adaptive {
                 );
                 self.debt += self.limit - lower;
                 self.limit = lower;
+                pace::LIMIT.store(lower, Ordering::Relaxed);
+                pace::BACKOFFS.fetch_add(1, Ordering::Relaxed);
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                pace::LAST_BACKOFF.store(now, Ordering::Relaxed);
             }
         } else if self.limit < self.max && now.duration_since(self.calm_since) >= Self::CALM {
             self.calm_since = now;
@@ -116,6 +139,7 @@ impl Adaptive {
                 self.slots.add_permits(1);
             }
             self.limit += 1;
+            pace::LIMIT.store(self.limit, Ordering::Relaxed);
             tracing::info!(
                 to = self.limit,
                 "no throttling for a while: running one more job at once"

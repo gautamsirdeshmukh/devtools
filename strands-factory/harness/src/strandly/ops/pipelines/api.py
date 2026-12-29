@@ -43,6 +43,7 @@ from urllib.parse import quote
 from strandly.ops.people import PEOPLE_TABLE_ENV, PeopleDirectory
 from strandly.ops.pipelines import model
 from strandly.ops.pipelines.decisions import Decisions, NotFound
+from strandly.ops.pipelines.explain import Explainer
 from strandly.ops.pipelines.runs import Runs, RunStartFailed
 from strandly.ops.pipelines.store import Store
 from strandly.ops.pipelines.tokens import InvalidToken, Tokens
@@ -86,6 +87,9 @@ class Settings:
     owner_slack_user: str
     portal_url: str | None
     artifacts_bucket: str | None
+    #: The desktop worker's job queue and id, which explain reads the worker's state from.
+    desktop_queue_url: str | None = None
+    worker_id: str = "desktop"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -98,6 +102,8 @@ class Settings:
             owner_slack_user=os.environ.get("PIPELINES_OWNER_SLACK_USER", ""),
             portal_url=os.environ.get("PIPELINES_PORTAL_URL") or None,
             artifacts_bucket=os.environ.get("PIPELINES_ARTIFACTS_BUCKET") or None,
+            desktop_queue_url=os.environ.get("PIPELINES_DESKTOP_QUEUE_URL") or None,
+            worker_id=os.environ.get("PIPELINES_WORKER_ID") or "desktop",
         )
 
 
@@ -111,6 +117,7 @@ class Api:
         *,
         tokens: Tokens | None = None,
         s3: Any = None,
+        sqs: Any = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._store = store
@@ -120,6 +127,16 @@ class Api:
         self._tokens = tokens
         self._s3 = s3
         self._clock = clock
+        self._explainer = Explainer(
+            store,
+            runs,
+            s3=s3,
+            sqs=sqs,
+            bucket=settings.artifacts_bucket,
+            queue_url=settings.desktop_queue_url,
+            worker=settings.worker_id,
+            clock=clock,
+        )
 
     def handle(
         self, method: str, segments: list[str], query: dict[str, str], body: Any, caller: Caller
@@ -156,6 +173,8 @@ class Api:
             return 200, self._artifact(run_id, query.get("uri"))
         if rest == ["digest"] and method == "GET":
             return 200, self._digest(run_id)
+        if rest == ["explain"] and method == "GET":
+            return 200, self._explain(run_id)
         if rest == ["retry"] and method == "POST":
             return self._retry(run_id, caller)
         if len(rest) >= 2 and rest[0] == "notices" and _SEQ_RE.match(rest[1]):
@@ -286,6 +305,13 @@ class Api:
             "packets": [_packet_summary(p) for p in packets],
             "digest": json.loads(digest["digest"]) if digest else None,
         }
+
+    def _explain(self, run_id: str) -> dict[str, Any]:
+        """Where the run is, what it waits on and what went wrong: deterministic, from the records."""
+        run = self._store.get_run(run_id)
+        if run is None:
+            raise HttpError(404, "no such run")
+        return self._explainer.explain(run)
 
     def _digest(self, run_id: str) -> dict[str, Any]:
         item = self._store.get_digest(run_id)
@@ -610,6 +636,7 @@ def _api(*, with_tokens: bool) -> Api:
         settings,
         tokens=Tokens(_boto("kms"), os.environ["PIPELINES_TOKEN_KEY"]) if with_tokens else None,
         s3=_boto("s3") if settings.artifacts_bucket else None,
+        sqs=_boto("sqs") if settings.desktop_queue_url else None,
     )
 
 
