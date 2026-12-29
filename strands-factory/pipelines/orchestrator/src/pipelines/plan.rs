@@ -338,6 +338,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
     /// check a bug the planner couldn't confirm. With `epic`, an epic's own planning, units start
     /// between rounds as they become ready, and a revision that changes a started unit ends
     /// planning as [`Planned::Changed`].
+    #[expect(clippy::too_many_lines, reason = "one planning round, step by step")]
     pub(crate) async fn plan(
         &mut self,
         brief: &Brief,
