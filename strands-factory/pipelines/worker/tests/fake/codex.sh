@@ -37,6 +37,7 @@ case "$behavior" in
   429) failed "exceeded retry limit, last status: 429 Too Many Requests. Try again later." ;;
   expired) failed "unexpected status 403 Forbidden: The security token included in the request is expired" ;;
   fail) failed "stream disconnected" ;;
+  foreign) failed "encrypted summary was created for a different account or provider" ;;
   hang) sleep 300 & echo $! > "$dir/child.pid"; wait ;;
   *)
     act

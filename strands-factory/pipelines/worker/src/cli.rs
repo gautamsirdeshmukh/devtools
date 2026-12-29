@@ -297,6 +297,13 @@ const CREDENTIAL_SIGNS: &[&str] = &[
     "error getting aws credentials",
 ];
 
+/// Whether `text` says a resumed session was made on another account or provider: its
+/// encrypted reasoning can only be read back where it was made.
+#[must_use]
+pub fn is_foreign_session(text: &str) -> bool {
+    text.contains("created for a different account or provider")
+}
+
 /// Whether `text` reports failed credentials, by the AWS messages above or by `extra`.
 #[must_use]
 pub fn is_credential_failure(text: &str, extra: &[String]) -> bool {
