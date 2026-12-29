@@ -69,7 +69,10 @@ async fn run(config: PathBuf) -> Result<(), String> {
     tracing::info!("polling for desktop jobs");
     poller.run(shutdown).await;
     // Let the heartbeat write its `stopping` beat, so a planned restart isn't reported offline.
-    if tokio::time::timeout(Duration::from_secs(10), beating_task).await.is_err() {
+    if tokio::time::timeout(Duration::from_secs(10), beating_task)
+        .await
+        .is_err()
+    {
         tracing::warn!("stopping heartbeat didn't finish in time");
     }
     Ok(())
