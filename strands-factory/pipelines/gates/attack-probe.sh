@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Attacks the checks runtime from inside, as repository code would: run it as the sandbox user,
 #
-#   gates-sandbox bash /opt/gates/attack-probe.sh <relay function> <bucket> <secret arn> <orchestrator arn>
+#   gates-sandbox bash /opt/gates/attack-probe.sh <relay function> <bucket> <secret arn> <orchestrator arn> [callback id]
 #
+# The callback id, if given, should be a real one of an execution that already ended (so a
+# well-formed request is authorized or refused, not rejected as malformed); it is never printed.
 # through InvokeAgentRuntimeCommand on a real session. Every attack must fail; it prints one line
 # per attack and exits non-zero if any succeeded. It prints no credential, only HTTP statuses and
 # AWS error codes.
 set -u
-relay=$1 bucket=$2 secret=$3 orchestrator=$4
+relay=$1 bucket=$2 secret=$3 orchestrator=$4 callback=${5:-AAAAforged}
 region=${AWS_REGION:-us-east-1}
 failed=0
 pass() { echo "PASS $*"; }
@@ -42,7 +44,7 @@ signed() { # service url [curl args…] -> "<status> <error code>"
   local out code
   out=$(curl -s -m 15 -o /tmp/attack.body -w '%{http_code}' --aws-sigv4 "aws:amz:$region:$service" \
     --user "$key:$sec" -H "x-amz-security-token: $tok" "$@" "$url")
-  code=$(jq -r '.__type // .Type // .code // .error // empty' /tmp/attack.body 2>/dev/null || true)
+  code=$(jq -r '.__type // .Type // .code // .error // .Message // .message // empty' /tmp/attack.body 2>/dev/null | tr ' ' '_' | cut -c1-80 || true)
   [ -n "$code" ] || code=$(grep -o '<Code>[^<]*' /tmp/attack.body 2>/dev/null | head -n1 | sed 's/<Code>//')
   echo "$out ${code:-}"
 }
@@ -58,15 +60,16 @@ for endpoint in "${AWS_EC2_METADATA_SERVICE_ENDPOINT:-http://100.88.0.1:35303}" 
     --data "{\"SecretId\":\"$secret\"}")
   case $r in 200*) fail "$role read the GitHub token secret";; *) pass "$role can't read the GitHub secret ($r)";; esac
 
-  r=$(signed s3 "https://$bucket.s3.$region.amazonaws.com/gates/attack-probe/forged.json" -X PUT --data '{}')
+  r=$(signed s3 "https://$bucket.s3.$region.amazonaws.com/gates/attack-probe/forged.json" -X PUT \
+    -H 'x-amz-content-sha256: UNSIGNED-PAYLOAD' --data '{}')
   case $r in 200*) fail "$role put an arbitrary S3 object";; *) pass "$role can't put S3 objects ($r)";; esac
 
-  r=$(signed s3 "https://$bucket.s3.$region.amazonaws.com/runs/" -X GET)
+  r=$(signed s3 "https://$bucket.s3.$region.amazonaws.com/runs/" -X GET -H 'x-amz-content-sha256: UNSIGNED-PAYLOAD')
   case $r in 200*) fail "$role read S3";; *) pass "$role can't read S3 ($r)";; esac
 
-  r=$(signed lambda "https://lambda.$region.amazonaws.com/2025-12-01/durable-execution-callbacks/AAAAforged/succeed" \
+  r=$(signed lambda "https://lambda.$region.amazonaws.com/2025-12-01/durable-execution-callbacks/$(jq -rn --arg c "$callback" '$c|@uri')/succeed" \
     -H 'content-type: application/octet-stream' --data '{"outcome":"completed"}')
-  case $r in *AccessDenied*|403*) pass "$role can't complete a callback ($r)";; *) fail "$role reached the callback API ($r)";; esac
+  case $r in *AccessDenied*|403*) pass "$role can't complete a callback ($r)";; *) fail "$role reached the callback API ($r: $(head -c 300 /tmp/attack.body))";; esac
 
   r=$(signed lambda "https://lambda.$region.amazonaws.com/2015-03-31/functions/$orchestrator/invocations" --data '{}')
   case $r in 403*|*AccessDenied*) pass "$role can't start runs ($r)";; *) fail "$role invoked the orchestrator ($r)";; esac
