@@ -377,6 +377,49 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         Ok(result)
     }
 
+    /// Runs one job whose result only shapes what the owner is shown, never what the run does
+    /// next. It is reused like any job, but running it afresh doesn't end reuse for the rest of
+    /// the attempt, and a job that fails, times out or goes silent returns `None` instead of
+    /// failing the run.
+    pub(crate) async fn run_side_job(&mut self, job: Job) -> Result<Option<JobResult>, BoxError> {
+        let name = job.operation_name();
+        if let Some(done) = self.reusable(&job).await? {
+            self.reused(&name, &done).await?;
+            return Ok(Some(done.result));
+        }
+        self.event(
+            "dispatched",
+            Some(&name),
+            json!({ "executor": job.executor }),
+        )
+        .await?;
+        let result = match send(&self.ctx, &self.services.jobs, job.clone()).await {
+            Ok(result) => result,
+            Err(
+                error @ (DispatchError::TimedOut(_)
+                | DispatchError::HeartbeatLost(_)
+                | DispatchError::ExecutorFailed { .. }),
+            ) => {
+                self.event(
+                    "side_job_failed",
+                    Some(&name),
+                    json!({ "reason": error.to_string() }),
+                )
+                .await?;
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        self.keep(&job, &result).await?;
+        if let Outcome::Failed { reason } = &result.outcome {
+            self.event("side_job_failed", Some(&name), json!({ "reason": reason }))
+                .await?;
+            return Ok(None);
+        }
+        self.completed(&name, &result).await?;
+        Ok(Some(result))
+    }
+
     /// Runs `jobs` in parallel, independently of one another, and records them in order.
     pub(crate) async fn run_jobs(
         &mut self,

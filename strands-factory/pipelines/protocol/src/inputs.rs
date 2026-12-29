@@ -185,6 +185,15 @@ pub enum RoleInput {
         /// The gates to run.
         gates: Vec<Gate>,
     },
+    /// Shorten faces that broke the [`face`](crate::face) limits, once, as the agent that wrote
+    /// them. Runs on the writing role's definition and session (the job's `role`), with the
+    /// `shorten` skill. Output: [`ShortFaces`](crate::roles::ShortFaces).
+    Shorten {
+        /// The code the faces are about.
+        workspace: Workspace,
+        /// The faces to shorten.
+        faces: Vec<FaceDraft>,
+    },
     /// Publish an approved packet's actions, as the owner. Output: none beyond the result.
     Publish {
         /// The approved packet.
@@ -209,6 +218,7 @@ impl RoleInput {
             Self::PortValidator { .. } => "port-validation.json",
             Self::ReviewDrafter { .. } => "review-draft.json",
             Self::Gates { .. } => "gates.json",
+            Self::Shorten { .. } => "faces.json",
             Self::Publish { .. } => return None,
         })
     }
@@ -237,7 +247,8 @@ impl RoleInput {
             | Self::Arbiter { workspace, .. }
             | Self::PortValidator { workspace, .. }
             | Self::ReviewDrafter { workspace, .. }
-            | Self::Gates { workspace, .. } => Some(workspace),
+            | Self::Gates { workspace, .. }
+            | Self::Shorten { workspace, .. } => Some(workspace),
             Self::Intake { .. } | Self::Publish { .. } => None,
         }
     }
@@ -251,6 +262,21 @@ impl RoleInput {
             _ => None,
         }
     }
+}
+
+/// A face to shorten, with the full text it stands for and what broke the limits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FaceDraft {
+    /// Names the face in the output.
+    pub id: String,
+    /// The full question.
+    pub question: String,
+    /// The full recommended answer.
+    pub recommendation: String,
+    /// The face as written, if one was.
+    pub face: Option<crate::face::Face>,
+    /// What broke the limits; empty when no face was written.
+    pub violations: Vec<crate::face::Violation>,
 }
 
 /// Which plan critique a critic gives.

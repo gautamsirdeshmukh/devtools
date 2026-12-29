@@ -97,6 +97,97 @@
         }
       ]
     },
+    "Face": {
+      "description": "A design question as the owner answers it, on one screen.",
+      "properties": {
+        "options": {
+          "description": "Two to four answers, each at most 30 characters. Exactly one is recommended.",
+          "items": {
+            "$ref": "#/$defs/FaceOption"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "The question as one plain sentence: at most 140 characters, no file paths or code.",
+          "type": "string"
+        },
+        "topic": {
+          "description": "What the question is about, in a few plain words: at most 30 characters, such as\n\"MCP progress\".",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why the recommended answer, as one plain line: at most 140 characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "topic",
+        "question",
+        "options",
+        "why"
+      ],
+      "type": "object"
+    },
+    "FaceDraft": {
+      "description": "A face to shorten, with the full text it stands for and what broke the limits.",
+      "properties": {
+        "face": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Face"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The face as written, if one was."
+        },
+        "id": {
+          "description": "Names the face in the output.",
+          "type": "string"
+        },
+        "question": {
+          "description": "The full question.",
+          "type": "string"
+        },
+        "recommendation": {
+          "description": "The full recommended answer.",
+          "type": "string"
+        },
+        "violations": {
+          "description": "What broke the limits; empty when no face was written.",
+          "items": {
+            "$ref": "#/$defs/Violation"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "question",
+        "recommendation",
+        "violations"
+      ],
+      "type": "object"
+    },
+    "FaceOption": {
+      "description": "One answer to a design question.",
+      "properties": {
+        "label": {
+          "description": "The answer, at most 30 characters.",
+          "type": "string"
+        },
+        "recommended": {
+          "default": false,
+          "description": "Whether this is the recommended answer.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
     "FixItem": {
       "description": "One item for the fixer.",
       "properties": {
@@ -360,6 +451,24 @@
         "repo",
         "number",
         "pull_request"
+      ],
+      "type": "object"
+    },
+    "Violation": {
+      "description": "One way a face doesn't fit its limits.",
+      "properties": {
+        "field": {
+          "description": "The field: `topic`, `question`, `why`, `options`, or `options[<n>]`.",
+          "type": "string"
+        },
+        "problem": {
+          "description": "What is wrong, in a few words, such as \"141 characters; at most 140\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "problem"
       ],
       "type": "object"
     },
@@ -862,6 +971,32 @@
         "role",
         "workspace",
         "gates"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Shorten faces that broke the [`face`](crate::face) limits, once, as the agent that wrote\nthem. Runs on the writing role's definition and session (the job's `role`), with the\n`shorten` skill. Output: [`ShortFaces`](crate::roles::ShortFaces).",
+      "properties": {
+        "faces": {
+          "description": "The faces to shorten.",
+          "items": {
+            "$ref": "#/$defs/FaceDraft"
+          },
+          "type": "array"
+        },
+        "role": {
+          "const": "shorten",
+          "type": "string"
+        },
+        "workspace": {
+          "$ref": "#/$defs/Workspace",
+          "description": "The code the faces are about."
+        }
+      },
+      "required": [
+        "role",
+        "workspace",
+        "faces"
       ],
       "type": "object"
     },

@@ -7,6 +7,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::face::Face;
+
 use crate::inputs::{PortInput, Workspace};
 
 /// A place in the code.
@@ -483,6 +485,28 @@ pub struct OpenQuestion {
     pub blocks_design: bool,
     /// The planner's recommended answer.
     pub recommendation: String,
+    /// For a design-changing question: the question as the owner answers it, on one screen,
+    /// within the [`face`](crate::face) limits. The full question and recommendation above stay
+    /// the detail behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<Face>,
+}
+
+/// Faces shortened by the agent that wrote them, after they broke the [`face`](crate::face)
+/// limits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ShortFaces {
+    /// One per face the input asked to shorten, by its id.
+    pub faces: Vec<ShortFace>,
+}
+
+/// One shortened face.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ShortFace {
+    /// The id the input gave it.
+    pub id: String,
+    /// The face, within every limit.
+    pub face: Face,
 }
 
 // ---------------------------------------------------------------------------------------------

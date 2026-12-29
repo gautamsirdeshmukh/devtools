@@ -173,6 +173,18 @@ leaves alone. If the same defect exists there, say so in `risks`, because it is 
 and recommend an answer either way. Design-changing ambiguity blocks implementation, so don't
 paper over it with a guess.
 
+Every question with `blocks_design: true` also gets a `face`: the question as the owner answers it
+on one phone screen. `question` and `recommendation` keep the full reasoning; the face is what the
+owner reads first. Code enforces the limits, and a face over them comes back to you to shorten.
+
+- `topic`: a few plain words, at most 30 characters ("MCP progress", "Browser sign-in").
+- `question`: one plain sentence, at most 140 characters, ending in "?".
+- `options`: 2 to 4 answers, each at most 30 characters, with exactly one `recommended: true`.
+  Make them distinct choices the owner can pick between, not "yes" plus a paragraph.
+- `why`: one line, at most 140 characters: why the recommended answer.
+- No file paths, code identifiers, backticks or line numbers anywhere in the face. Say what the
+  thing does ("the MCP loader", "the approval prompt"), not its name in code.
+
 ## Ports
 
 When `port_target` is set, `subject` is the merged source feature, and the source tests are the

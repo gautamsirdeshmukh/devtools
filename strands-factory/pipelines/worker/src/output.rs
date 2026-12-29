@@ -3,7 +3,7 @@
 use pipelines_protocol::inputs::RoleInput;
 use pipelines_protocol::roles::{
     Critique, FixReport, ImplementationReport, LensReport, PlanSet, PortValidation, ReviewDraft,
-    Ruling, Verification,
+    Ruling, ShortFaces, Verification,
 };
 use serde::de::DeserializeOwned;
 
@@ -95,6 +95,7 @@ pub fn contract(input: &RoleInput) -> Option<Contract> {
         RoleInput::Arbiter { .. } => (parses::<Ruling>, false, false),
         RoleInput::PortValidator { .. } => (parses::<PortValidation>, false, false),
         RoleInput::ReviewDrafter { .. } => (parses::<ReviewDraft>, false, false),
+        RoleInput::Shorten { .. } => (parses::<ShortFaces>, false, false),
         RoleInput::Intake { .. } | RoleInput::Gates { .. } | RoleInput::Publish { .. } => {
             return None;
         }

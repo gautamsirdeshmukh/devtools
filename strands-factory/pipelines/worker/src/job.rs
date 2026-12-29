@@ -6,7 +6,8 @@
 //!
 //! A job's angle changes how it runs: `other-model-family` runs the role on its alternate
 //! definition, and `fresh-session` starts the role's next session instead of resuming. An
-//! arbiter job runs on the definition of the role that raised the item, with the arbiter skill.
+//! arbiter job runs on the definition of the role that raised the item, with the arbiter skill, and
+//! a shorten job on the definition of the role that wrote the faces, with the shorten skill.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -23,7 +24,7 @@ use tokio::time::Instant;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::agent::{Attempt, OwnSession, Request, Runner, SessionPlan};
-use crate::agents::{ARBITER_SKILL, Agents, Definition, Tool};
+use crate::agents::{ARBITER_SKILL, Agents, Definition, SHORTEN_SKILL, Tool};
 use crate::ask::{self, Asker};
 use crate::aws::{AwsError, BoxFut, RunLog, Store};
 use crate::cli::AskServer;
@@ -336,10 +337,10 @@ impl Worker {
             Some(Angle::OtherModelFamily { .. }) => definition.on_other_family()?,
             _ => definition.clone(),
         };
-        let skill = if matches!(input, RoleInput::Arbiter { .. }) {
-            ARBITER_SKILL.to_owned()
-        } else {
-            definition.skill.clone()
+        let skill = match input {
+            RoleInput::Arbiter { .. } => ARBITER_SKILL.to_owned(),
+            RoleInput::Shorten { .. } => SHORTEN_SKILL.to_owned(),
+            _ => definition.skill.clone(),
         };
         let limits = job.limits.validate().map_err(|e| e.to_string())?;
         let budget = Duration::from_secs(limits.timeout_secs.min(definition.timeout_secs));

@@ -189,12 +189,72 @@
         }
       ]
     },
+    "Face": {
+      "description": "A design question as the owner answers it, on one screen.",
+      "properties": {
+        "options": {
+          "description": "Two to four answers, each at most 30 characters. Exactly one is recommended.",
+          "items": {
+            "$ref": "#/$defs/FaceOption"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "The question as one plain sentence: at most 140 characters, no file paths or code.",
+          "type": "string"
+        },
+        "topic": {
+          "description": "What the question is about, in a few plain words: at most 30 characters, such as\n\"MCP progress\".",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why the recommended answer, as one plain line: at most 140 characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "topic",
+        "question",
+        "options",
+        "why"
+      ],
+      "type": "object"
+    },
+    "FaceOption": {
+      "description": "One answer to a design question.",
+      "properties": {
+        "label": {
+          "description": "The answer, at most 30 characters.",
+          "type": "string"
+        },
+        "recommended": {
+          "default": false,
+          "description": "Whether this is the recommended answer.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
     "OpenQuestion": {
       "description": "A question the planner could not settle.",
       "properties": {
         "blocks_design": {
           "description": "Whether the answer changes the design. A design-changing question blocks implementation.",
           "type": "boolean"
+        },
+        "face": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Face"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a design-changing question: the question as the owner answers it, on one screen,\nwithin the [`face`](crate::face) limits. The full question and recommendation above stay\nthe detail behind it."
         },
         "question": {
           "description": "The question.",

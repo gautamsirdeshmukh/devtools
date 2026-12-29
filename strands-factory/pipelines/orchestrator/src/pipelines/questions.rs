@@ -10,19 +10,26 @@
 //!
 //! A redriven run replays the rounds an earlier attempt finished as that attempt ran them, and
 //! asks at the first plan set of a round no earlier attempt finished.
+//!
+//! Each question reaches the owner as a [`Face`]: one screen under hard limits. A face the
+//! planner didn't write, or wrote over the limits, goes back to it once to shorten; whatever is
+//! still over is cut cleanly, and the full question and recommendation stay its detail.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
 use aws_durable_execution_sdk::builders::callback::Callback;
 use aws_durable_execution_sdk::{BoxError, CallbackErrorKind, OperationErrorKind};
-use pipelines_protocol::inputs::{Decision, OwnerDecision};
+use pipelines_protocol::face::{Face, FaceOption};
+use pipelines_protocol::inputs::{Decision, FaceDraft, OwnerDecision, RoleInput, Workspace};
+use pipelines_protocol::job::{Executor, Limits};
 use pipelines_protocol::packet::{Details, NeedsYou, NeedsYouKind, Verdict};
+use pipelines_protocol::roles::ShortFaces;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::Brief;
-use crate::artifacts::ArtifactStore;
+use crate::artifacts::{ArtifactStore, output, read};
 use crate::owner::PacketStore;
 use crate::packet::{LINE, line};
 use crate::run::{Run, RunOutcome};
@@ -38,6 +45,9 @@ pub(crate) struct UnitQuestion {
     pub question: String,
     /// The planner's recommended answer.
     pub recommendation: String,
+    /// The question as the owner answers it, when the planner wrote one.
+    #[serde(default)]
+    pub face: Option<Face>,
 }
 
 /// One question as the owner is asked it: once, with every unit it affects.
@@ -47,7 +57,14 @@ struct Asked {
     question: String,
     recommendation: String,
     units: Vec<String>,
+    face: Option<Face>,
 }
+
+/// How long the planner may take to shorten faces.
+const SHORTEN: Limits = Limits {
+    timeout_secs: 3600,
+    heartbeat_secs: 15 * 60,
+};
 
 /// The open packet of questions.
 struct Open {
@@ -160,6 +177,9 @@ impl Questions {
                 if !item.units.contains(&ask.unit) {
                     item.units.push(ask.unit.clone());
                 }
+                if item.face.is_none() {
+                    item.face.clone_from(&ask.face);
+                }
                 continue;
             }
             out.push(Asked {
@@ -167,6 +187,7 @@ impl Questions {
                 question: ask.question.clone(),
                 recommendation: ask.recommendation.clone(),
                 units: vec![ask.unit.clone()],
+                face: ask.face.clone(),
             });
         }
         out
@@ -189,8 +210,13 @@ impl Questions {
                 .iter()
                 .find(|choice| choice.id == item.id)
                 .map(|choice| choice.choice.clone());
+            let recommended = item.face.as_ref().and_then(Face::recommended);
             let answer = match (&decision.decision, chosen, notes) {
                 (Decision::Approve, _, _) => item.recommendation.clone(),
+                // The recommended option stands for the full recommendation.
+                (_, Some(choice), _) if recommended == Some(choice.as_str()) => {
+                    item.recommendation.clone()
+                }
                 (_, Some(choice), _) => choice,
                 (_, None, Some(_)) => "as the owner's notes say".to_owned(),
                 // Unanswered: asked again in the next packet.
@@ -210,26 +236,64 @@ impl Questions {
     }
 }
 
-/// The owner's packet of `items`: every question with its recommendation as its choice, and
-/// Approve accepting them all.
+/// The face of an item the planner wrote none for, and whose shortening failed: the question and
+/// its recommendation, cut to the limits.
+fn fallback(item: &Asked) -> Face {
+    Face {
+        topic: "Design question".into(),
+        question: item.question.clone(),
+        options: vec![FaceOption {
+            label: item.recommendation.clone(),
+            recommended: true,
+        }],
+        why: String::new(),
+    }
+}
+
+/// The faces of `items` that need shortening: missing, or over the limits.
+fn drafts(items: &[Asked]) -> Vec<FaceDraft> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let violations = item.face.as_ref().map(Face::violations);
+            if violations.as_ref().is_some_and(Vec::is_empty) {
+                return None;
+            }
+            Some(FaceDraft {
+                id: item.id.clone(),
+                question: item.question.clone(),
+                recommendation: item.recommendation.clone(),
+                face: item.face.clone(),
+                violations: violations.unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// The owner's packet of `items`: every question on one screen, its options as its choices, and
+/// Approve accepting every recommendation.
 fn needs_you(items: &[Asked]) -> Vec<NeedsYou> {
     items
         .iter()
-        .map(|item| NeedsYou {
-            id: item.id.clone(),
-            kind: NeedsYouKind::OpenQuestion,
-            summary: line(&item.question, LINE),
-            detail: format!(
-                "Units: {}\nRecommendation: {}\n\nApprove accepts every recommendation. Send \
-                 back with a choice answers that question; with notes, the notes answer every \
-                 question you didn't choose for. Only the units a question affects re-plan.",
-                item.units.join(", "),
-                item.recommendation
-            )
-            .chars()
-            .take(1500)
-            .collect(),
-            choices: vec![line(&item.recommendation, LINE)],
+        .map(|item| {
+            let face = item.face.clone().unwrap_or_else(|| fallback(item)).fitted();
+            NeedsYou {
+                id: item.id.clone(),
+                kind: NeedsYouKind::OpenQuestion,
+                summary: line(&item.question, LINE),
+                detail: format!(
+                    "Question: {}\nRecommendation: {}\nParts: {}",
+                    item.question,
+                    item.recommendation,
+                    item.units.join(", "),
+                )
+                .chars()
+                .take(1500)
+                .collect(),
+                choices: face.options.iter().map(|o| o.label.clone()).collect(),
+                face: Some(face),
+                parts: item.units.clone(),
+            }
         })
         .collect()
 }
@@ -243,6 +307,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
     pub(crate) async fn ask(
         &mut self,
         brief: &Brief,
+        workspace: &Workspace,
         p: u32,
         asks: &[UnitQuestion],
         ops: Vec<String>,
@@ -251,19 +316,24 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         if questions.open.is_some() {
             return Ok(());
         }
-        let items = questions.new_questions(asks);
+        let mut items = questions.new_questions(asks);
         if items.is_empty() || self.replays(format!("plan-{p}/replays"), ops).await? {
             return Ok(());
+        }
+        let drafts = drafts(&items);
+        if !drafts.is_empty() {
+            let short = self.shorten(workspace, p, drafts).await?;
+            for item in &mut items {
+                if let Some(face) = short.iter().find(|f| f.id == item.id) {
+                    item.face = Some(face.face.clone());
+                }
+            }
         }
         let units: BTreeSet<&str> = items
             .iter()
             .flat_map(|i| i.units.iter().map(String::as_str))
             .collect();
-        let what = format!(
-            "{} design questions on {} units; Approve accepts every recommendation",
-            items.len(),
-            units.len()
-        );
+        let what = format!("{} design questions on {} parts", items.len(), units.len());
         let header = brief.header.clone();
         let asked = needs_you(&items);
         let packet = self
@@ -293,6 +363,34 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             items,
         });
         Ok(())
+    }
+
+    /// Sends `drafts` back to the planner once, in its own session, to shorten. Returns the faces
+    /// it wrote; none when it failed, so the caller cuts the faces as they are.
+    async fn shorten(
+        &mut self,
+        workspace: &Workspace,
+        p: u32,
+        drafts: Vec<FaceDraft>,
+    ) -> Result<Vec<pipelines_protocol::roles::ShortFace>, BoxError> {
+        let input = RoleInput::Shorten {
+            workspace: workspace.clone(),
+            faces: drafts,
+        };
+        let mut job = self.job(&format!("faces-{p}"), "planner", Executor::Desktop, &input)?;
+        job.limits = SHORTEN;
+        let Some(result) = self.run_side_job(job.clone()).await? else {
+            return Ok(Vec::new());
+        };
+        let Ok(uri) = output(&job, &result) else {
+            return Ok(Vec::new());
+        };
+        let faces: Option<ShortFaces> = self
+            .read(format!("faces-{p}/read"), move |store| async move {
+                Ok(read::<ShortFaces, _>(&store, &uri).await.ok())
+            })
+            .await?;
+        Ok(faces.map(|f| f.faces).unwrap_or_default())
     }
 
     /// After round `p`: applies the owner's answers once they are in. When planning has nothing

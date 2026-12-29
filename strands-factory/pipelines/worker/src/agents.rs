@@ -197,6 +197,8 @@ pub enum DefinitionError {
 
 /// The skill arbiter jobs run, on the raising role's definition.
 pub const ARBITER_SKILL: &str = "arbiter";
+/// The skill shorten jobs run, on the definition of the role that wrote the faces.
+pub const SHORTEN_SKILL: &str = "shorten";
 
 const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const CODEX_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh"];
@@ -269,6 +271,11 @@ fn parse(path: &Path, text: &str, skills: &Path) -> Result<Definition, String> {
     if definition.role == ARBITER_SKILL {
         return Err(
             "the arbiter has no definition: it runs on the raising role's definition".into(),
+        );
+    }
+    if definition.role == SHORTEN_SKILL {
+        return Err(
+            "the shorten role has no definition: it runs on the writing role's definition".into(),
         );
     }
     check_chain(definition.harness, &definition.chain)?;

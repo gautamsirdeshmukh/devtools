@@ -6,6 +6,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::face::Face;
 use crate::roles::{IssueDraft, ReviewDraft, Tier};
 
 /// A review packet.
@@ -19,7 +20,8 @@ pub struct Packet {
     pub subject: Subject,
     /// The verdict.
     pub verdict: Verdict,
-    /// One line, such as "Ready to merge: retries timeouts in the Bedrock model (#123)".
+    /// One line of at most [`HEADLINE`](crate::face::HEADLINE) characters, such as "Ready to
+    /// merge: retries timeouts in the Bedrock model (#123)".
     pub headline: String,
     /// What needs the owner's judgment. Empty when nothing does.
     pub needs_you: Vec<NeedsYou>,
@@ -147,6 +149,14 @@ pub struct NeedsYou {
     pub detail: String,
     /// The choices offered, such as `side with reviewer` / `side with fixer`.
     pub choices: Vec<String>,
+    /// For a design question: the question as the owner answers it, on one screen, within the
+    /// [`face`](crate::face) limits. Its option labels are `choices`, in order; `summary` and
+    /// `detail` keep the full text behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<Face>,
+    /// The parts (units of an epic) the item affects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
 }
 
 /// The kinds of decisions a packet can ask for.

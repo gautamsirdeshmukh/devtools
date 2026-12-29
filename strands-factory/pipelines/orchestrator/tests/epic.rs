@@ -814,6 +814,7 @@ async fn a_unit_with_a_design_question_does_not_start_early() {
             question: "Which image formats besides PNG?".into(),
             blocks_design: true,
             recommendation: "PNG only".into(),
+            face: Some(face(FORMATS, "PNG only")),
         });
     h.planner_set("plan-1/planner", &set);
     critics(&mut h, "critique-1", &accept(), &accept());
@@ -1014,8 +1015,29 @@ fn asking(
             question: question.into(),
             blocks_design: true,
             recommendation: recommendation.into(),
+            face: Some(face(question, recommendation)),
         });
     plan
+}
+
+/// A face within the limits for `question`, recommending `recommendation`.
+fn face(question: &str, recommendation: &str) -> pipelines_protocol::face::Face {
+    use pipelines_protocol::face::{Face, FaceOption};
+    Face {
+        topic: "Design".into(),
+        question: question.into(),
+        options: vec![
+            FaceOption {
+                label: recommendation.into(),
+                recommended: true,
+            },
+            FaceOption {
+                label: "Something else".into(),
+                recommended: false,
+            },
+        ],
+        why: "It is the smallest change.".into(),
+    }
 }
 
 /// `three()` with a design question on a.
@@ -1084,15 +1106,18 @@ async fn design_questions_go_to_the_owner_once_while_the_rest_plans_on() {
     );
     assert_eq!(
         packet.headline,
-        "Needs your call: 1 design questions on 1 units; Approve accepts every recommendation (#6037)"
+        "Needs your call: 1 design questions on 1 parts (#6037)"
     );
     assert_eq!(packet.needs_you[0].summary, FORMATS);
-    assert_eq!(packet.needs_you[0].choices, ["PNG only"]);
-    assert!(
-        packet.needs_you[0]
-            .detail
-            .starts_with("Units: a\nRecommendation: PNG only")
+    assert_eq!(packet.needs_you[0].choices, ["PNG only", "Something else"]);
+    assert_eq!(packet.needs_you[0].face, Some(face(FORMATS, "PNG only")));
+    assert_eq!(packet.needs_you[0].parts, ["a"]);
+    assert_eq!(
+        packet.needs_you[0].detail,
+        format!("Question: {FORMATS}\nRecommendation: PNG only\nParts: a")
     );
+    // A face within the limits goes straight to the owner.
+    assert!(!run.sent().iter().any(|s| s.starts_with("faces-")));
     assert!(
         position(&run, "questions", Some("plan-1"), None)
             < position(
@@ -1134,6 +1159,126 @@ async fn design_questions_go_to_the_owner_once_while_the_rest_plans_on() {
             .contains(&"critique-3-a/plan-critic-correctness".to_owned())
     );
     assert!(run.notices().contains(&"needs_you".to_owned()));
+}
+
+/// `three()` with a design question on a whose face is `face`.
+fn three_asking_with(face: Option<pipelines_protocol::face::Face>) -> PlanSet {
+    let mut set = three();
+    let mut plan = asking(set.units[0].plan.clone(), FORMATS, "PNG only");
+    plan.open_questions[0].face = face;
+    set.units[0].plan = plan;
+    set
+}
+
+/// The run of `three_asking_with(face)` up to the packet, with `faces` as the shortening's reply.
+async fn asked_with(face: Option<pipelines_protocol::face::Face>, faces: CallbackReply) -> Run {
+    let mut h = Harness::default();
+    intake_issue(&mut h);
+    h.planner_set("plan-1/planner", &three_asking_with(face));
+    h.reply("faces-1/planner", faces);
+    critics(&mut h, "critique-1", &accept(), &accept());
+    critics(&mut h, "critique-1-b", &accept(), &accept());
+    critics(&mut h, "critique-1-c", &accept(), &accept());
+    h.run(implement()).await
+}
+
+#[tokio::test]
+async fn an_overlong_face_goes_back_to_the_planner_once_and_what_is_still_over_is_cut() {
+    use pipelines_protocol::face::{Face, FaceOption};
+    use pipelines_protocol::roles::{ShortFace, ShortFaces};
+    let long = Face {
+        topic: "Image formats for the clipboard paste path".into(),
+        question: format!("{FORMATS} See src/paste/images.ts for the encoder."),
+        options: vec![FaceOption {
+            label: "PNG only".into(),
+            recommended: true,
+        }],
+        why: "Smallest.".into(),
+    };
+    let still_long = Face {
+        topic: "Image formats".into(),
+        question: FORMATS.into(),
+        options: vec![
+            FaceOption {
+                label: "PNG only".into(),
+                recommended: true,
+            },
+            FaceOption {
+                label: "PNG, JPEG, GIF, WebP, AVIF and HEIC".into(),
+                recommended: false,
+            },
+        ],
+        why: "Every terminal we support renders PNG.".into(),
+    };
+    let mut h = Harness::default();
+    let output = ShortFaces {
+        faces: vec![ShortFace {
+            id: "question-1".into(),
+            face: still_long.clone(),
+        }],
+    };
+    h.job("faces-1/planner", "faces.json", &output);
+    intake_issue(&mut h);
+    h.planner_set("plan-1/planner", &three_asking_with(Some(long)));
+    critics(&mut h, "critique-1", &accept(), &accept());
+    critics(&mut h, "critique-1-b", &accept(), &accept());
+    critics(&mut h, "critique-1-c", &accept(), &accept());
+    let run = h.run(implement()).await;
+
+    let RoleInput::Shorten { faces, .. } = run.input("faces-1/planner") else {
+        panic!("a shorten job");
+    };
+    assert_eq!(faces.len(), 1);
+    assert_eq!(faces[0].id, "question-1");
+    assert_eq!(faces[0].recommendation, "PNG only");
+    let problems: Vec<(String, String)> = faces[0]
+        .violations
+        .iter()
+        .map(|v| (v.field.clone(), v.problem.clone()))
+        .collect();
+    assert!(problems.contains(&("topic".into(), "42 characters; at most 30".into())));
+    assert!(problems.contains(&("question".into(), "contains a file path".into())));
+    assert!(problems.contains(&("question".into(), "more than one sentence".into())));
+    assert!(problems.contains(&("options".into(), "1 options; offer 2 to 4".into())));
+    let packet = run.packet(1);
+    let face = packet.needs_you[0].face.clone().expect("a face");
+    assert_eq!(face.options[1].label, "PNG, JPEG, GIF, WebP, AVIF…");
+    assert_eq!(face, still_long.fitted());
+    assert_eq!(
+        packet.needs_you[0].choices,
+        ["PNG only", "PNG, JPEG, GIF, WebP, AVIF…"]
+    );
+    // Shortening is for the owner's eyes only: the critics' jobs still run.
+    assert!(
+        run.sent()
+            .iter()
+            .any(|s| s == "critique-1/plan-critic-correctness")
+    );
+}
+
+#[tokio::test]
+async fn a_failed_shortening_cuts_the_question_as_the_planner_wrote_it() {
+    let run = asked_with(
+        None,
+        CallbackReply::failure(aws_durable_execution_sdk::test_util::CallbackFailure::new(
+            "Failed",
+            "the planner's session is gone",
+        )),
+    )
+    .await;
+    let RoleInput::Shorten { faces, .. } = run.input("faces-1/planner") else {
+        panic!("a shorten job");
+    };
+    assert_eq!(
+        (faces[0].face.clone(), faces[0].violations.len()),
+        (None, 0)
+    );
+    let packet = run.packet(1);
+    let face = packet.needs_you[0].face.clone().expect("a face");
+    assert_eq!(face.question, FORMATS);
+    assert_eq!(face.recommended(), Some("PNG only"));
+    assert_eq!(packet.needs_you[0].choices, ["PNG only"]);
+    assert!(run.kinds().iter().any(|k| k == "side_job_failed"));
 }
 
 #[tokio::test]
