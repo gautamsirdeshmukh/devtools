@@ -46,6 +46,14 @@ class MemoryStore:
     def update_run(self, run_id: str, **values: Any) -> None:
         self.runs[run_id].update(values)
 
+    def advance_attempt(self, run_id: str, attempt: int, previous: dict[str, Any]) -> bool:
+        run = self.runs[run_id]
+        if run.get("attempt", 0) != attempt:
+            return False
+        run["attempt"] = attempt + 1
+        run.setdefault("attempts", []).append(copy.deepcopy(previous))
+        return True
+
     def list_runs(self, limit: int, cursor: str | None) -> tuple[list[dict[str, Any]], str | None]:
         ordered = sorted(self.runs.values(), key=lambda r: r["created_at"], reverse=True)
         start = int(cursor or 0)

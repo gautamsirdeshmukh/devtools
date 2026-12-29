@@ -69,6 +69,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         if start.pipeline == Pipeline::Port && start.port_target.is_none() {
             return Err("a port run needs port_target".into());
         }
+        self.resume().await?;
         self.event(
             "started",
             None,

@@ -17,6 +17,10 @@ impl RunLog for MemoryLog {
         self.0.lock().expect("lock").push(event);
         Ok(())
     }
+
+    async fn next_seq(&self, _run_id: &str) -> Result<u32, BoxError> {
+        Ok(0)
+    }
 }
 
 fn event(seq: u32, kind: &str) -> RunEvent {
