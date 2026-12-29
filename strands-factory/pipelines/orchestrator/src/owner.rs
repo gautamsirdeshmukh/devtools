@@ -51,6 +51,13 @@ pub trait PacketStore: Clone + Send + Sync + 'static {
     /// Stores `packet`. Storing the same `(run_id, seq)` with the same callback twice keeps one.
     fn put(&self, packet: StoredPacket) -> impl Future<Output = Result<(), BoxError>> + Send;
 
+    /// Whether the owner has decided packet `seq` of `run_id`.
+    fn decided(
+        &self,
+        run_id: String,
+        seq: u32,
+    ) -> impl Future<Output = Result<bool, BoxError>> + Send;
+
     /// Stores the latest `digest` of an epic, which delivery keeps the owner's message in step
     /// with.
     fn put_digest(&self, digest: Digest) -> impl Future<Output = Result<(), BoxError>> + Send;
@@ -540,6 +547,24 @@ impl PacketStore for DynamoPacketStore {
             }
             Err(error) => Err(error.into()),
         }
+    }
+
+    async fn decided(&self, run_id: String, seq: u32) -> Result<bool, BoxError> {
+        let item = self
+            .client
+            .get_item()
+            .table_name(&self.table)
+            .consistent_read(true)
+            .key("pk", AttributeValue::S(format!("run#{run_id}")))
+            .key("sk", AttributeValue::S(format!("packet#{seq:010}")))
+            .projection_expression("#state")
+            .expression_attribute_names("#state", "state")
+            .send()
+            .await?;
+        Ok(matches!(
+            item.item().and_then(|i| i.get("state")),
+            Some(AttributeValue::S(state)) if state == "decided"
+        ))
     }
 
     async fn put_digest(&self, digest: Digest) -> Result<(), BoxError> {

@@ -33,6 +33,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::Brief;
 use super::plan::UnitRef;
+use super::questions::Questions;
 use crate::artifacts::{ArtifactStore, read};
 use crate::owner::{PacketStore, UnitReport};
 use crate::packet::{LINE, line};
@@ -68,7 +69,7 @@ fn now() -> Result<u64, BoxError> {
 
 /// Where an epic's units stand, from planning, when the first units may start, to the epic's
 /// end.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Units {
     /// Each unit of the latest plan set, and each started unit.
     status: BTreeMap<String, UnitStatus>,
@@ -82,6 +83,8 @@ pub(crate) struct Units {
     known: usize,
     /// The latest plan set planning wrote.
     latest: Option<Artifact>,
+    /// The design questions its plans raised.
+    pub(crate) questions: Questions,
 }
 
 impl Units {
@@ -102,14 +105,19 @@ impl Units {
 
     /// For the planner, once units have started: which ones, and that they stay as they are.
     pub(crate) fn planner_note(&self) -> Option<String> {
-        self.any_started().then(|| {
+        let running = self.any_started().then(|| {
             format!(
                 "Already running from their accepted plans: {}. Keep each of these units as it \
                  is (id, scope, change map and dependencies); a change one of them needs goes in \
                  a new unit.",
                 self.started_ids().join(", ")
             )
-        })
+        });
+        let parts: Vec<String> = running
+            .into_iter()
+            .chain(self.questions.planner_note())
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 
     /// After the owner sends planning back once units have started: revise the latest plan set,

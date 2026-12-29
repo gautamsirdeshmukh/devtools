@@ -384,6 +384,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                     units,
                     blocked: false,
                 } => break (set, units),
+                Planned::Ended(outcome) => return Ok(outcome),
                 planned => self.planning_packet(brief, planned).await?,
             };
             match self.present(&packet).await? {
