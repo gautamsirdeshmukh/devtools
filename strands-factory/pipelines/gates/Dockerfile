@@ -180,5 +180,9 @@ COPY --from=build /src/gates/configs /opt/gates/configs
 # The AgentCore Runtime service contract: HTTP on 8080 with /invocations and /ping.
 EXPOSE 8080
 WORKDIR /
+# Non-root, like the factory sandbox: AgentCore's container root holds no capabilities, so it
+# could neither switch to the checks user nor write the caches that user owns. The workspace volume
+# is group-writable (setgid) for the runtime's user.
+USER 1001:1001
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["gates", "serve"]
