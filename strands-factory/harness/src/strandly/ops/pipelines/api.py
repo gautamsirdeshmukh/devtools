@@ -156,6 +156,16 @@ class Api:
             return 200, self._artifact(run_id, query.get("uri"))
         if rest == ["digest"] and method == "GET":
             return 200, self._digest(run_id)
+        if rest == ["retry"] and method == "POST":
+            return self._retry(run_id, caller)
+        if len(rest) >= 2 and rest[0] == "notices" and _SEQ_RE.match(rest[1]):
+            seq = int(rest[1])
+            if rest[2:] == [] and method == "GET":
+                return 200, self._notice(run_id, seq, caller)
+            if rest[2:] == ["wake"] and method == "PUT":
+                return 200, self._notice_wake(run_id, seq, _object(body), caller)
+            if rest[2:] == ["woken"] and method == "PUT":
+                return 200, self._notice_woken(run_id, seq, caller)
         if rest == ["digest", "delivery"] and method == "PUT":
             return 200, self._digest_delivery(run_id, _object(body), caller)
         if len(rest) >= 2 and rest[0] == "packets" and _SEQ_RE.match(rest[1]):
@@ -190,14 +200,70 @@ class Api:
                 dedup_key=f"{caller.trigger}:{request_id}",
                 now=model.now_iso(),
                 port_target=body.get("port_target"),
-                # The agent names the conversation it was asked in; the owner's own calls (Strands
-                # Desktop, scripts) are Desktop unless they say otherwise.
+                # The agent names the conversation it was asked in; the owner's own calls
+                # (Strands Desktop, scripts) are Desktop unless they say otherwise.
                 origin=body.get("origin")
                 or ({"kind": "desktop"} if caller.role == "owner" else None),
             )
         except RunStartFailed as e:
             raise HttpError(502, str(e)) from e
         return (202 if created else 200), {"run_id": run_id, "created": created}
+
+    def _retry(self, run_id: str, caller: Caller) -> tuple[int, dict[str, Any]]:
+        if caller.role not in ("agent", "owner"):
+            raise HttpError(403, "this caller may not retry runs")
+        try:
+            result = self._runs.retry(run_id, model.now_iso())
+        except RunStartFailed as e:
+            raise HttpError(502, str(e)) from e
+        return (200 if result["action"] == "none" else 202), result
+
+    def _notice(self, run_id: str, seq: int, caller: Caller) -> dict[str, Any]:
+        """A milestone and where it goes: the Slack head reads it to wake the agent, and the agent
+        runtime reads it to check a ``pipeline:`` turn really is this notice's."""
+        if caller.role not in ("relay", "agent"):
+            raise HttpError(403, "this caller may not read notices")
+        notice = self._store.get_notice(run_id, seq)
+        run = self._store.get_run(run_id)
+        if notice is None or run is None:
+            raise HttpError(404, "no such notice")
+        facts = notice.get("facts")
+        return {
+            "run_id": run_id,
+            "seq": seq,
+            "notice": notice.get("notice"),
+            "facts": json.loads(facts) if isinstance(facts, str) else facts,
+            "pipeline": run.get("pipeline"),
+            "subject": run.get("subject"),
+            # Where the run was asked for: from the run item, never from a caller.
+            "origin": run.get("origin"),
+            "wake": notice.get("wake"),
+            "woken": notice.get("woken"),
+        }
+
+    def _notice_wake(
+        self, run_id: str, seq: int, body: dict[str, Any], caller: Caller
+    ) -> dict[str, Any]:
+        """The Slack head records where it wakes the agent, once: an origin Slack thread, an origin
+        portal session, or a thread it opened in the owner's DM."""
+        if caller.role != "relay":
+            raise HttpError(403, "only the Slack head records a wake")
+        notice = self._store.get_notice(run_id, seq)
+        run = self._store.get_run(run_id)
+        if notice is None or run is None:
+            raise HttpError(404, "no such notice")
+        wake = model.wake_target(body.get("wake"), run.get("origin"))
+        claimed = self._store.claim_wake(run_id, seq, wake)
+        current = wake if claimed else (self._store.get_notice(run_id, seq) or {}).get("wake")
+        return {"claimed": claimed, "wake": current}
+
+    def _notice_woken(self, run_id: str, seq: int, caller: Caller) -> dict[str, Any]:
+        if caller.role != "relay":
+            raise HttpError(403, "only the Slack head records a wake")
+        if self._store.get_notice(run_id, seq) is None:
+            raise HttpError(404, "no such notice")
+        self._store.mark_woken(run_id, seq, model.now_iso())
+        return {"woken": True}
 
     def _list(self, query: dict[str, str]) -> dict[str, Any]:
         raw_limit = query.get("limit") or str(LIST_DEFAULT)

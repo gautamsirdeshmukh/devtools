@@ -11,6 +11,9 @@ pk                         sk          item
 ``run#<run_id>``           ``packet#`` a packet, written by the orchestrator with its
                            ``<seq>``   ``callback_id``; later the owner's decision (first wins),
                                        the Slack delivery and what publishing did
+``run#<run_id>``           ``notice#`` a milestone (plan ready, needs you, finished), written by the
+                           ``<seq>``   orchestrator; the Slack head records where it woke the agent
+                                       (``wake``) and that it did (``woken``)
 ``watch#<repo>#<number>``  ``watch``   a pull request a pipeline published to, watched for new CI
                                        failures and review comments
 ``poller``                 ``state``   when the GitHub poller first ran: older events never start runs
@@ -30,7 +33,7 @@ from typing import Any
 
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 
-from strandly.ops.pipelines.model import InvalidRequest, packet_sk, run_pk
+from strandly.ops.pipelines.model import InvalidRequest, notice_sk, packet_sk, run_pk
 
 KIND_INDEX = "by_kind"
 _SERIALIZER = TypeSerializer()
@@ -133,6 +136,29 @@ class Store:
                 Key=_attrs({"pk": run_pk(run_id), "sk": "run"}),
                 UpdateExpression=(
                     "SET attempt = :next, attempts = list_append(if_not_exists(attempts, :empty), :prev)"
+                ),
+                ConditionExpression=f"attribute_exists(pk) AND {current}",
+                ExpressionAttributeValues=_attrs(values),
+            )
+        except Exception as e:
+            if _conditional_failed(e):
+                return False
+            raise
+        return True
+
+    def claim_retry(self, run_id: str, retries: int, retry_id: str) -> bool:
+        """Move the run from ``retries`` retries to the next, naming the new run; ``False`` when
+        another retry got there first."""
+        current = "attribute_not_exists(retries)" if retries == 0 else "retries = :n"
+        values: dict[str, Any] = {":next": retries + 1, ":id": [retry_id], ":empty": []}
+        if retries:
+            values[":n"] = retries
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key=_attrs({"pk": run_pk(run_id), "sk": "run"}),
+                UpdateExpression=(
+                    "SET retries = :next, retried_as = list_append(if_not_exists(retried_as, :empty), :id)"
                 ),
                 ConditionExpression=f"attribute_exists(pk) AND {current}",
                 ExpressionAttributeValues=_attrs(values),
@@ -257,6 +283,37 @@ class Store:
                 return False
             raise
         return True
+
+    # ---- notices --------------------------------------------------------------------------
+
+    def get_notice(self, run_id: str, seq: int) -> dict[str, Any] | None:
+        return _item(
+            self._client.get_item(
+                TableName=self._table,
+                Key=_attrs({"pk": run_pk(run_id), "sk": notice_sk(seq)}),
+                ConsistentRead=True,
+            ).get("Item")
+        )
+
+    def claim_wake(self, run_id: str, seq: int, wake: dict[str, Any]) -> bool:
+        """Record where the agent is woken for this notice; ``False`` when another delivery already
+        recorded one (that one is the notice's wake target, kept)."""
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key=_attrs({"pk": run_pk(run_id), "sk": notice_sk(seq)}),
+                UpdateExpression="SET wake = :wake",
+                ConditionExpression="attribute_exists(pk) AND attribute_not_exists(wake)",
+                ExpressionAttributeValues=_attrs({":wake": wake}),
+            )
+        except Exception as e:
+            if _conditional_failed(e):
+                return False
+            raise
+        return True
+
+    def mark_woken(self, run_id: str, seq: int, at: str) -> None:
+        self._update({"pk": run_pk(run_id), "sk": notice_sk(seq)}, {"woken": at})
 
     # ---- checks jobs ----------------------------------------------------------------------
 

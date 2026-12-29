@@ -219,7 +219,7 @@ def test_the_orchestrator_alone_invokes_the_publish_executor_which_only_answers_
     ]
 
 
-def test_delivery_follows_new_packets_and_digests_and_may_invoke_only_the_slack_head(
+def test_delivery_follows_new_packets_notices_and_digests_and_may_invoke_only_the_slack_head(
     template: Template,
 ) -> None:
     delivery, _ = _function(template, "example-agent-dev-pipelines-delivery")
@@ -232,6 +232,9 @@ def test_delivery_follows_new_packets_and_digests_and_may_invoke_only_the_slack_
                 "Filters": [
                     {
                         "Pattern": '{"eventName":["INSERT"],"dynamodb":{"NewImage":{"sk":{"S":[{"prefix":"packet#"}]}}}}'
+                    },
+                    {
+                        "Pattern": '{"eventName":["INSERT"],"dynamodb":{"NewImage":{"sk":{"S":[{"prefix":"notice#"}]}}}}'
                     },
                     {
                         "Pattern": '{"eventName":["INSERT","MODIFY"],"dynamodb":{"NewImage":{"sk":{"S":["digest"]}}}}'

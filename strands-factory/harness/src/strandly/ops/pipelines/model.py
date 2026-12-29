@@ -65,6 +65,14 @@ def packet_sk(seq: int) -> str:
     return f"packet#{seq:010d}"
 
 
+def notice_sk(seq: int) -> str:
+    return f"notice#{seq:010d}"
+
+
+#: The run milestones that wake the agent in the run's origin conversation (``inputs::Notice``).
+NOTICES = ("plan_ready", "needs_you", "finished")
+
+
 def canonical_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -198,7 +206,7 @@ def owner_decision(body: dict[str, Any], packet: dict[str, Any], decided_by: str
     kind = raw.get("kind") if isinstance(raw, dict) else None
     if kind in ("approve", "discard"):
         decision: dict[str, Any] = {"kind": kind}
-    elif kind == "send_back":
+    elif kind == "send_back" and isinstance(raw, dict):
         decision = {"kind": kind, "notes": notes_text(raw.get("notes"), required=True)}
     else:
         raise InvalidRequest("decision.kind must be approve, send_back or discard")
@@ -219,3 +227,40 @@ def owner_decision(body: dict[str, Any], packet: dict[str, Any], decided_by: str
         choice = index(raw_item.get("choice"), "choice", len(entry.get("choices") or []))
         items.append({"id": entry["id"], "choice": entry["choices"][choice]})
     return {"decision": decision, "items": items, "decided_by": decided_by}
+
+
+def wake_target(value: Any, origin: Any) -> dict[str, Any]:
+    """A validated wake target for a run whose origin is ``origin``. Raises :class:`InvalidRequest`.
+
+    A Slack origin is woken in exactly its own thread and session, and a portal origin in exactly its
+    session: the target must match the run's recorded origin. Every other origin (GitHub, Desktop,
+    a schedule, none) is woken in a thread the Slack head opened in the owner's DM: a DM channel
+    (``D…``), the thread it posted, and a session of its own.
+    """
+    if not isinstance(value, dict):
+        raise InvalidRequest("wake must be an object")
+    kind = value.get("kind")
+    origin = origin if isinstance(origin, dict) else {}
+    if origin.get("kind") == "slack":
+        expected = {k: origin.get(k) for k in ("team", "channel", "thread_ts", "session_id")}
+        got = {k: value.get(k) for k in ("team", "channel", "thread_ts", "session_id")}
+        if kind != "slack" or got != expected:
+            raise InvalidRequest("a Slack origin is woken only in its own thread")
+        return {"kind": "slack", **expected}
+    if origin.get("kind") == "portal":
+        if kind != "portal" or value.get("session_id") != origin.get("session_id"):
+            raise InvalidRequest("a portal origin is woken only in its own session")
+        return {"kind": "portal", "session_id": origin["session_id"]}
+    if kind != "dm":
+        raise InvalidRequest("this origin is woken in the owner's DM")
+    channel, thread, team = value.get("channel"), value.get("thread_ts"), value.get("team")
+    session = value.get("session_id")
+    if not (isinstance(channel, str) and channel.startswith("D") and SLACK_ID_RE.match(channel)):
+        raise InvalidRequest("wake.channel must be a DM channel")
+    if not (isinstance(thread, str) and SLACK_TS_RE.match(thread)):
+        raise InvalidRequest("wake.thread_ts is not valid")
+    if not (isinstance(team, str) and SLACK_ID_RE.match(team)):
+        raise InvalidRequest("wake.team is not valid")
+    if not (isinstance(session, str) and SESSION_ID_RE.match(session)):
+        raise InvalidRequest("wake.session_id is not valid")
+    return {"kind": "dm", "team": team, "channel": channel, "thread_ts": thread, "session_id": session}

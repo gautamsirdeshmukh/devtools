@@ -96,6 +96,23 @@ class PipelinesClient:
     def get_run(self, run_id: str) -> dict[str, Any]:
         return self._request("GET", f"/runs/{_run(run_id)}")[1]
 
+    def retry_run(self, run_id: str) -> dict[str, Any]:
+        return self._request("POST", f"/runs/{_run(run_id)}/retry", accept=(200, 202))[1]
+
+    # ---- notices ------------------------------------------------------------------------------
+
+    def get_notice(self, run_id: str, seq: int) -> dict[str, Any]:
+        return self._request("GET", f"/runs/{_run(run_id)}/notices/{_seq(seq)}")[1]
+
+    def claim_wake(self, run_id: str, seq: int, wake: dict[str, Any]) -> dict[str, Any]:
+        """``{"claimed": bool, "wake": the notice's wake target}``."""
+        return self._request(
+            "PUT", f"/runs/{_run(run_id)}/notices/{_seq(seq)}/wake", body={"wake": wake}
+        )[1]
+
+    def record_woken(self, run_id: str, seq: int) -> None:
+        self._request("PUT", f"/runs/{_run(run_id)}/notices/{_seq(seq)}/woken")
+
     # ---- packets and digests --------------------------------------------------------------------
 
     def get_packet(

@@ -520,6 +520,65 @@ def _is_stream(payload: dict[str, Any]) -> bool:
     return payload.get("mode") == "stream" or bool(payload.get("stream"))
 
 
+PIPELINE_TRIGGER_PREFIX = "pipeline:"
+
+
+def verify_pipeline_wake(
+    config: Config, payload: dict[str, Any], client: Any | None = None
+) -> str | None:
+    """``None`` when ``payload`` is not a pipeline milestone turn, or is one the factory recorded;
+    else why it is refused.
+
+    A turn whose ``triggerSource`` is ``pipeline:<run_id>:<notice>`` must name its notice
+    (``pipelineNotice``), and that notice's recorded wake target (written by the Slack head, checked
+    by the Pipelines API against the run's origin) must be exactly where this turn runs: its session,
+    and for Slack its channel and thread. Anything else is refused, so a forged trigger or origin
+    starts nothing. A ``pipelineNotice`` on any other turn is refused too.
+    """
+    source = payload.get("triggerSource")
+    named = payload.get("pipelineNotice")
+    is_pipeline = isinstance(source, str) and source.startswith(PIPELINE_TRIGGER_PREFIX)
+    if not is_pipeline:
+        return None if named is None else "pipelineNotice on a turn that isn't a pipeline wake"
+    if not isinstance(named, dict) or not isinstance(named.get("run_id"), str):
+        return "a pipeline wake must name its notice"
+    run_id, seq = named["run_id"], named.get("seq")
+    if not isinstance(seq, int) or isinstance(seq, bool):
+        return "a pipeline wake must name its notice"
+    from strandly.core.config import PIPELINES_API_URL
+
+    if client is None:
+        url = config.get(PIPELINES_API_URL) or ""
+        if not url:
+            return "this deployment has no Pipelines API to check a pipeline wake against"
+        from strandly.ops.pipelines.api_client import PipelinesClient
+
+        client = PipelinesClient(url, session=config.boto_session())
+    try:
+        notice = client.get_notice(run_id, seq)
+    except Exception as e:  # noqa: BLE001 — any failure to confirm the wake refuses it
+        return f"the factory didn't confirm this notice: {type(e).__name__}"
+    wake = notice.get("wake") if isinstance(notice, dict) else None
+    if not isinstance(wake, dict):
+        return "the factory recorded no wake for this notice"
+    if source != f"{PIPELINE_TRIGGER_PREFIX}{run_id}:{notice.get('notice')}":
+        return "the trigger doesn't match the notice"
+    session = payload.get("sessionId") or payload.get("sessionArn")
+    if session != wake.get("session_id"):
+        return "this session isn't the notice's"
+    if wake.get("kind") in ("slack", "dm"):
+        if payload.get("slackChannelId") != wake.get("channel"):
+            return "this channel isn't the notice's"
+        if payload.get("slackThreadTs") != wake.get("thread_ts"):
+            return "this thread isn't the notice's"
+    elif wake.get("kind") == "portal":
+        if payload.get("slackChannelId"):
+            return "a portal notice doesn't post to Slack"
+    else:
+        return "unknown wake target"
+    return None
+
+
 def _trigger_source(payload: dict[str, Any]) -> str | None:
     """HOW this run started, for the ledger's ``trigger_source``.
 
@@ -1509,6 +1568,12 @@ def build_app(source: Config | Callable[[], Config], *, model: Any | None = None
                 sorted(str(k)[:40] for k in payload)[:20],
             )
             return _blank_prompt_response()
+        # A pipeline milestone turn runs only where the factory recorded it should: checked
+        # against the Pipelines API, never taken from the payload.
+        pipeline_refusal = await asyncio.to_thread(verify_pipeline_wake, config, payload)
+        if pipeline_refusal is not None:
+            logger.warning("refused a pipeline wake | reason=<%s>", pipeline_refusal)
+            return {"status": "error", "error": pipeline_refusal}
         # The runtime is the authoritative gate on a caller's model and personality (a direct
         # invoke skips the dashboard API): an unknown preset, or a model the harness model
         # resolution refuses, is answered before any work starts. Off the event loop: building a

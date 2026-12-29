@@ -8,6 +8,10 @@ asynchronously invokes the Slack head's relay with only the packet's address,
 token its buttons carry, from the Pipelines API as itself, so the invoke payload is never trusted
 for content. No Slack credential exists on this side.
 
+A run milestone (plan ready, needs you, finished) is a ``notice#`` item; each insert is handed over as
+``{"__strands_factory_wake": {"run_id", "seq"}}``, and the Slack head wakes the agent in the run's
+origin conversation.
+
 An epic's digest item is written again on every update; each insert or modify is handed over as
 ``{"__strands_factory_digest": {"run_id", "version"}}``, and the relay posts or updates the epic's
 one message. A unit's packets carry the epic's run as their ``thread``, so the relay posts them in
@@ -25,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 PACKET_JOB = "__strands_factory_packet"
 DIGEST_JOB = "__strands_factory_digest"
+WAKE_JOB = "__strands_factory_wake"
 
 
 def packet_address(record: dict[str, Any]) -> tuple[str, int] | None:
@@ -52,12 +57,29 @@ def digest_address(record: dict[str, Any]) -> tuple[str, int] | None:
     return run_id, int(version)
 
 
+def notice_address(record: dict[str, Any]) -> tuple[str, int] | None:
+    """``(run_id, seq)`` of a stream record that inserted a run milestone notice, else ``None``."""
+    if record.get("eventName") != "INSERT":
+        return None
+    image = (record.get("dynamodb") or {}).get("NewImage") or {}
+    sk = (image.get("sk") or {}).get("S") or ""
+    run_id = (image.get("run_id") or {}).get("S")
+    seq = (image.get("seq") or {}).get("N")
+    if not sk.startswith("notice#") or not run_id or seq is None:
+        return None
+    return run_id, int(seq)
+
+
 def _job(record: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     """What to hand the relay for ``record``: its description and payload, or ``None``."""
     packet = packet_address(record)
     if packet is not None:
         run_id, seq = packet
         return f"packet {run_id}/{seq}", {PACKET_JOB: {"run_id": run_id, "seq": seq}}
+    notice = notice_address(record)
+    if notice is not None:
+        run_id, seq = notice
+        return f"notice {run_id}/{seq}", {WAKE_JOB: {"run_id": run_id, "seq": seq}}
     digest = digest_address(record)
     if digest is not None:
         run_id, version = digest

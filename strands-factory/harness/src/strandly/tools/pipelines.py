@@ -94,10 +94,10 @@ def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | Non
         port_target: str = "",
         run_id: str = "",
     ) -> dict[str, Any]:
-        """Start a factory pipeline run, or report on runs.
+        """Start a factory pipeline run, retry one that ended without a result, or report on runs.
 
         Args:
-            action: "start" or "status".
+            action: "start", "retry" or "status".
             pipeline: start: implement, port, review-own or review-others.
             repo: start: the repository, owner/name.
             number: start: the issue or pull request number.
@@ -105,6 +105,7 @@ def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | Non
             notes: start: the owner's notes for the run, optional.
             port_target: start, port only: python, typescript or rust.
             run_id: status: one run (with its packets, and an epic's digest); empty lists recent runs.
+                retry: the run to try again (failed, expired or discarded).
         """
         if not pipelines_owner(config, ctx):
             return _result("error", "Only the owner can use factory pipelines.")
@@ -113,8 +114,12 @@ def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | Non
                 return _result(
                     "success", api.get_run(run_id) if run_id else {"runs": api.list_runs(20)}
                 )
+            if action == "retry":
+                if not run_id:
+                    return _result("error", "retry needs the run_id of the run to try again.")
+                return _result("success", api.retry_run(run_id))
             if action != "start":
-                return _result("error", 'action must be "start" or "status".')
+                return _result("error", 'action must be "start", "retry" or "status".')
             if pipeline not in PIPELINES:
                 return _result("error", f"pipeline must be one of {', '.join(PIPELINES)}.")
             if not repo or repo.count("/") != 1 or number <= 0:
