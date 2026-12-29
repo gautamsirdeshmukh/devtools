@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any
 
 from strandly.core.config import (
@@ -38,6 +39,38 @@ def pipelines_owner(config: Config, ctx: RuntimeContext) -> bool:
         return True
     source = str((ctx.event or {}).get(TRIGGER_SOURCE_KEY) or "")
     return bool(github_owner) and source.lower() == f"github:@{github_owner}"
+
+
+_COMMENT_RE = re.compile(r"/comments/(\d+)(?:/|$)")
+
+
+def origin_of(ctx: RuntimeContext, repo: str, number: int) -> dict[str, Any] | None:
+    """Where this run was asked for, from the run's own context (never from the model's
+    arguments): its Slack thread, its portal session, or the GitHub item it was mentioned on.
+    ``None`` lets the API decide."""
+    event = ctx.event if isinstance(ctx.event, dict) else {}
+    source = str(event.get(TRIGGER_SOURCE_KEY) or "")
+    channel = ctx.slack_channel_id
+    team = event.get("slackTeamId")
+    if channel and isinstance(team, str) and team and ctx.session_id:
+        return {
+            "kind": "slack",
+            "team": team,
+            "channel": channel,
+            "thread_ts": ctx.slack_thread_ts,
+            "session_id": ctx.session_id,
+        }
+    if source.startswith("portal:") and ctx.session_id:
+        return {"kind": "portal", "session_id": ctx.session_id}
+    if source.startswith("github:"):
+        match = _COMMENT_RE.search(str(event.get("triggerId") or ""))
+        return {
+            "kind": "github",
+            "repo": repo,
+            "number": number,
+            "comment_id": int(match.group(1)) if match else None,
+        }
+    return None
 
 
 def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | None = None) -> Any:
@@ -106,6 +139,7 @@ def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | Non
                     "notes": notes or None,
                     "port_target": port_target or None,
                     "request_id": request_id,
+                    "origin": origin_of(ctx, repo, number),
                 }
             )
             return _result("success", started)
@@ -122,4 +156,4 @@ def _result(status: str, value: Any) -> dict[str, Any]:
     return {"status": status, "content": [{"text": text}]}
 
 
-__all__ = ["FACTORY_PIPELINE_TOOL", "make_factory_pipeline", "pipelines_owner"]
+__all__ = ["FACTORY_PIPELINE_TOOL", "make_factory_pipeline", "origin_of", "pipelines_owner"]

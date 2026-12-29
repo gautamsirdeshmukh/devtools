@@ -189,6 +189,9 @@ class Api:
             dedup_key=f"{caller.trigger}:{request_id}",
             now=model.now_iso(),
             port_target=body.get("port_target"),
+            # The agent names the conversation it was asked in; the owner's own calls (Strands
+            # Desktop, scripts) are Desktop unless they say otherwise.
+            origin=body.get("origin") or ({"kind": "desktop"} if caller.role == "owner" else None),
         )
         return (202 if created else 200), {"run_id": run_id, "created": created}
 

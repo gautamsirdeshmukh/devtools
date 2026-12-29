@@ -30,6 +30,14 @@ DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 NOTES_MAX = 4000
 
 
+#: ``inputs::Origin`` kinds.
+ORIGIN_KINDS = ("slack", "github", "portal", "desktop", "schedule")
+SLACK_ID_RE = re.compile(r"^[A-Z0-9]{2,32}$")
+SLACK_TS_RE = re.compile(r"^\d{6,12}\.\d{1,9}$")
+SESSION_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,256}$")
+JOB_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+
 class InvalidRequest(ValueError):
     """A request the edges refuse: the message is safe to return to the caller."""
 
@@ -96,6 +104,48 @@ def notes_text(value: Any, *, required: bool) -> str | None:
     return value.strip()
 
 
+def parse_origin(value: Any) -> dict[str, Any] | None:
+    """A validated ``inputs::Origin``, or ``None``. Raises :class:`InvalidRequest`.
+
+    Only the fields of its kind are kept, so nothing unvalidated reaches the run record.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict) or value.get("kind") not in ORIGIN_KINDS:
+        raise InvalidRequest(f"origin.kind must be one of {', '.join(ORIGIN_KINDS)}")
+    kind = value["kind"]
+
+    def text(name: str, pattern: re.Pattern[str], *, optional: bool = False) -> str | None:
+        raw = value.get(name)
+        if raw is None and optional:
+            return None
+        if not isinstance(raw, str) or not pattern.match(raw):
+            raise InvalidRequest(f"origin.{name} is not valid")
+        return raw
+
+    if kind == "slack":
+        return {
+            "kind": kind,
+            "team": text("team", SLACK_ID_RE),
+            "channel": text("channel", SLACK_ID_RE),
+            "thread_ts": text("thread_ts", SLACK_TS_RE, optional=True),
+            "session_id": text("session_id", SESSION_ID_RE),
+        }
+    if kind == "github":
+        comment = value.get("comment_id")
+        return {
+            "kind": kind,
+            "repo": repo_name(value.get("repo")),
+            "number": positive_int(value.get("number"), "origin.number"),
+            "comment_id": None if comment is None else positive_int(comment, "origin.comment_id"),
+        }
+    if kind == "portal":
+        return {"kind": kind, "session_id": text("session_id", SESSION_ID_RE)}
+    if kind == "schedule":
+        return {"kind": kind, "job_id": text("job_id", JOB_ID_RE)}
+    return {"kind": kind}
+
+
 def start_run(
     *,
     pipeline: Any,
@@ -104,6 +154,7 @@ def start_run(
     trigger: str,
     dedup_key: str,
     port_target: Any = None,
+    origin: Any = None,
 ) -> dict[str, Any]:
     """A validated ``inputs::StartRun``. Raises :class:`InvalidRequest`."""
     if pipeline not in PIPELINES:
@@ -133,6 +184,7 @@ def start_run(
         "trigger": trigger,
         "dedup_key": dedup_key,
         "port_target": port_target,
+        "origin": parse_origin(origin),
     }
 
 

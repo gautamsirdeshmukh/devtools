@@ -12,7 +12,9 @@ use std::collections::BTreeSet;
 
 use aws_durable_execution_sdk::BoxError;
 use pipelines_protocol::gates::{Gate, GatesReport};
-use pipelines_protocol::inputs::{Angle, ParentRef, Pipeline, Revision, RoleInput, Workspace};
+use pipelines_protocol::inputs::{
+    Angle, Notice, ParentRef, Pipeline, Revision, RoleInput, Workspace,
+};
 use pipelines_protocol::job::{Executor, Job};
 use pipelines_protocol::packet::{Details, FindingStatus, Packet, PacketFinding, PublishAction};
 use pipelines_protocol::roles::{
@@ -378,6 +380,12 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                 }
             }
         };
+        let titles: Vec<&str> = units.iter().map(|u| u.title.as_str()).collect();
+        self.notify(
+            Notice::PlanReady,
+            json!({ "units": units.len(), "titles": titles }),
+        )
+        .await?;
         if units.len() > 1 {
             return self.epic(brief, set, units).await;
         }

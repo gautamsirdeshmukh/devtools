@@ -39,6 +39,7 @@ pub async fn run<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore>(
 ) -> Result<RunOutcome, BoxError> {
     let parent = request.parent.clone();
     let mut run = Run::new(ctx, services, request.run_id.clone());
+    run.unit = parent.is_some();
     let outcome = run.pipeline(request).await;
     if let Err(error) = &outcome {
         // The alternate form carries a failed step's own error, not only "step failed".

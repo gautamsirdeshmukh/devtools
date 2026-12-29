@@ -9,12 +9,22 @@ use aws_durable_execution_sdk::test_util::CallbackReply;
 use common::*;
 use pipelines_orchestrator::RunOutcome;
 use pipelines_orchestrator::owner::UnitReport;
-use pipelines_protocol::inputs::{BranchRef, Decision, ParentRef, Pipeline, RoleInput, StartRun};
+use pipelines_protocol::inputs::{
+    BranchRef, Decision, Origin, ParentRef, Pipeline, RoleInput, StartRun,
+};
 use pipelines_protocol::packet::{PublishAction, UnitStatus};
 use pipelines_protocol::roles::{Critique, PlanSet};
 
 fn implement() -> StartRun {
-    request(Pipeline::Implement, 6037, None)
+    StartRun {
+        origin: Some(Origin::Slack {
+            team: "T1".into(),
+            channel: "D1".into(),
+            thread_ts: Some("1798495420.345359".into()),
+            session_id: "slack-T1-D1-1798495420-345359".into(),
+        }),
+        ..request(Pipeline::Implement, 6037, None)
+    }
 }
 
 /// Three units: `a` and `b` independent, `c` building on `a`.
@@ -145,6 +155,14 @@ async fn units_run_in_parallel_dependents_start_from_published_work_and_the_dige
     assert!(starts[0].run_id.starts_with("u-"));
 
     assert_digests(&run, &starts);
+    // One plan-ready for the whole breakdown and one finished for the whole epic; the units
+    // report to the epic, not to the owner.
+    assert_eq!(run.notices(), ["plan_ready", "finished"]);
+    assert_eq!(run.notice_facts(0)["units"], 3);
+    assert_eq!(run.notice_facts(1)["published"], 3);
+    assert_eq!(run.notice_facts(1)["units"], 3);
+    // Each unit run carries the epic's origin, so its own needs-you notices go back there.
+    assert!(starts.iter().all(|s| s.origin == implement().origin));
 }
 
 /// The digests of the three-unit epic: c waiting, then running, then everything published, and
@@ -501,6 +519,8 @@ async fn a_unit_run_skips_planning_threads_its_packet_and_reports_its_publish() 
         )]
     );
     assert_eq!(*run.fake.woken.lock().expect("lock"), ["run-0"]);
+    // A unit publishes on its own but never tells the owner it finished: the epic does, once.
+    assert!(run.notices().is_empty(), "{:?}", run.notices());
 }
 
 #[tokio::test]

@@ -86,6 +86,7 @@ fn a_unit_run_item_has_the_shape_the_pipelines_api_reads() -> Result<(), BoxErro
         dedup_key: "r-1/png".into(),
         port_target: None,
         parent: None,
+        origin: None,
     };
     let item: HashMap<_, _> = run_item(&start, "r-1", UNIX_EPOCH + Duration::from_secs(60))?
         .into_iter()

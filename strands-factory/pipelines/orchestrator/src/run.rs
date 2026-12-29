@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_durable_execution_sdk::{BoxError, Branch, DurableContext};
-use pipelines_protocol::inputs::{Decision, ItemChoice, PacketRef, RoleInput};
+use pipelines_protocol::inputs::{Decision, ItemChoice, Notice, PacketRef, RoleInput};
 use pipelines_protocol::job::{Executor, Job, JobResult, Limits, Outcome};
-use pipelines_protocol::packet::Packet;
+use pipelines_protocol::packet::{Packet, Verdict};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -131,6 +131,9 @@ pub(crate) struct Run<T, L, A, P> {
     pub(crate) reported: Reported,
     /// Where Approve pushes the run's work, once intake found it.
     pub push: Option<pipelines_protocol::roles::PushTarget>,
+    /// Whether this run is a unit of an epic, which reports its end to the epic rather than
+    /// the owner.
+    pub unit: bool,
 }
 
 impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> {
@@ -147,6 +150,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             packets: 0,
             reported: Reported::new(),
             push: None,
+            unit: false,
         }
     }
 
@@ -185,6 +189,13 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
     ) -> Result<(), BoxError> {
         let event = self.next_event(kind, job, detail);
         Ok(record(&self.ctx, &self.services.log, event).await?)
+    }
+
+    /// Records a milestone that wakes the agent in the run's origin conversation. The notifier
+    /// reads `notify` events from the run record; each is delivered once.
+    pub(crate) async fn notify(&mut self, notice: Notice, facts: Value) -> Result<(), BoxError> {
+        self.event("notify", None, json!({ "notice": notice, "facts": facts }))
+            .await
     }
 
     /// A job for `role` in `step`, with the limits of its executor.
@@ -290,6 +301,19 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         let now = self.clock(format!("clock/owner-{n}")).await?;
         let timeout = owner_timeout(Duration::from_secs(now.saturating_sub(self.started)));
         let name = format!("owner-{n}");
+        if needs_owner(packet) {
+            let items: Vec<&str> = packet
+                .needs_you
+                .iter()
+                .take(5)
+                .map(|item| item.summary.as_str())
+                .collect();
+            self.notify(
+                Notice::NeedsYou,
+                json!({ "headline": packet.headline, "verdict": packet.verdict, "items": items }),
+            )
+            .await?;
+        }
         self.event(
             "awaiting_owner",
             Some(&name),
@@ -371,8 +395,21 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             json!({ "end": "approved", "published": count }),
         )
         .await?;
+        if !self.unit {
+            self.notify(
+                Notice::Finished,
+                json!({ "headline": packet.headline, "published": count }),
+            )
+            .await?;
+        }
         Ok(RunOutcome::Approved { published: count })
     }
+}
+
+/// Whether a packet needs the owner's judgment rather than a routine approval.
+fn needs_owner(packet: &Packet) -> bool {
+    !packet.needs_you.is_empty()
+        || matches!(packet.verdict, Verdict::NeedsDecision | Verdict::Stopped)
 }
 
 /// Dispatches `job`, and sends it again when its executor stops heartbeating: each resend is

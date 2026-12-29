@@ -372,6 +372,61 @@ pub struct StartRun {
     /// run skips planning and implements the unit.
     #[serde(default)]
     pub parent: Option<ParentRef>,
+    /// Where the run was asked for: the conversation its notifications go back to. `None` is
+    /// the owner's Slack DM.
+    #[serde(default)]
+    pub origin: Option<Origin>,
+}
+
+/// Where a run was asked for, recorded so its notifications return to that conversation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Origin {
+    /// A Slack conversation with the agent.
+    Slack {
+        /// The Slack team.
+        team: String,
+        /// The channel, a DM for the owner.
+        channel: String,
+        /// The thread the request was made in.
+        thread_ts: Option<String>,
+        /// The agent session of that thread.
+        session_id: String,
+    },
+    /// A GitHub issue or pull request. Notifications go to the owner's Slack DM; nothing is
+    /// written to GitHub.
+    Github {
+        /// `owner/repo`.
+        repo: String,
+        /// The issue or pull request.
+        number: u64,
+        /// The comment that asked, when a mention asked.
+        comment_id: Option<u64>,
+    },
+    /// A portal chat session.
+    Portal {
+        /// The agent session.
+        session_id: String,
+    },
+    /// Strands Desktop or a direct API call.
+    Desktop,
+    /// A scheduled job.
+    Schedule {
+        /// The job.
+        job_id: String,
+    },
+}
+
+/// A run milestone that wakes the agent in the run's origin conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Notice {
+    /// Both critics accepted the plan, with its units.
+    PlanReady,
+    /// The run needs the owner: a needs-you item, a blocking question, or every angle tried.
+    NeedsYou,
+    /// Everything is published, or every unit of an epic has ended.
+    Finished,
 }
 
 /// A unit run's link to its epic.

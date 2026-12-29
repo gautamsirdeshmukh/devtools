@@ -246,6 +246,8 @@ class Poller:
                 trigger=trigger,
                 dedup_key=key,
                 now=now,
+                # A GitHub event started it: the owner hears in their Slack DM, never on GitHub.
+                origin={"kind": "github", "repo": repo, "number": number, "comment_id": None},
             )
         except Exception:  # noqa: BLE001 — one failed start must not stop the poll; retried next poll
             logger.exception("pipelines: starting %s for %s failed", pipeline, key)
