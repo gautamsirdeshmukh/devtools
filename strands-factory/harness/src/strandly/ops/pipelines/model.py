@@ -200,18 +200,23 @@ def owner_decision(body: dict[str, Any], packet: dict[str, Any], decided_by: str
     """An ``inputs::OwnerDecision`` from a decision request against ``packet``.
 
     ``items`` name needs-you entries and their choices by index into the packet the owner saw
-    (bound by its digest), so the decision carries the exact ids and choice strings.
+    (bound by its digest), so the decision carries the exact ids and choice strings. A send-back
+    with item choices may come without notes.
     """
     raw = body.get("decision")
     kind = raw.get("kind") if isinstance(raw, dict) else None
+    raw_items = body.get("items", [])
     if kind in ("approve", "discard"):
         decision: dict[str, Any] = {"kind": kind}
     elif kind == "send_back" and isinstance(raw, dict):
-        decision = {"kind": kind, "notes": notes_text(raw.get("notes"), required=True)}
+        # Answers chosen one by one are a send-back of their own; notes are then optional.
+        if raw_items and isinstance(raw_items, list) and not str(raw.get("notes") or "").strip():
+            decision = {"kind": kind, "notes": ""}
+        else:
+            decision = {"kind": kind, "notes": notes_text(raw.get("notes"), required=True)}
     else:
         raise InvalidRequest("decision.kind must be approve, send_back or discard")
     needs_you = packet.get("needs_you") or []
-    raw_items = body.get("items", [])
     if not isinstance(raw_items, list) or len(raw_items) > len(needs_you):
         raise InvalidRequest("items must be a list of {item, choice}, one per needs-you item")
     items: list[dict[str, str]] = []
@@ -263,4 +268,10 @@ def wake_target(value: Any, origin: Any) -> dict[str, Any]:
         raise InvalidRequest("wake.team is not valid")
     if not (isinstance(session, str) and SESSION_ID_RE.match(session)):
         raise InvalidRequest("wake.session_id is not valid")
-    return {"kind": "dm", "team": team, "channel": channel, "thread_ts": thread, "session_id": session}
+    return {
+        "kind": "dm",
+        "team": team,
+        "channel": channel,
+        "thread_ts": thread,
+        "session_id": session,
+    }

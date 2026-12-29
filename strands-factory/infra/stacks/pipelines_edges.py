@@ -252,6 +252,20 @@ class Edges(Construct):
                             },
                         }
                     ),
+                    # A packet a redriven run replaced before the owner decided it: the relay
+                    # re-renders the owner's message in place.
+                    lambda_.FilterCriteria.filter(
+                        {
+                            "eventName": lambda_.FilterRule.is_equal("MODIFY"),
+                            "dynamodb": {
+                                "NewImage": {
+                                    "sk": {"S": lambda_.FilterRule.begins_with("packet#")},
+                                    "state": {"S": lambda_.FilterRule.is_equal("awaiting")},
+                                    "revision": {"N": lambda_.FilterRule.exists()},
+                                }
+                            },
+                        }
+                    ),
                     # A run milestone, which wakes the agent in the run's origin conversation.
                     lambda_.FilterCriteria.filter(
                         {

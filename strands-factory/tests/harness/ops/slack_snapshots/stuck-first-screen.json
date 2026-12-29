@@ -1,0 +1,66 @@
+{
+ "blocks": [
+  {
+   "elements": [
+    {
+     "text": "1 of 1",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "text": {
+    "text": "*#6224 stopped* · the plan critics still object after every angle",
+    "type": "mrkdwn",
+    "verbatim": true
+   },
+   "type": "section"
+  },
+  {
+   "elements": [
+    {
+     "text": "Approve publishes nothing.",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "text": {
+    "text": "*Needs you*\n• 3 items still open after every angle",
+    "type": "mrkdwn",
+    "verbatim": true
+   },
+   "type": "section"
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "elements": [
+    {
+     "text": "<https://portal.example.com/pipelines/r-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|Full diff and evidence in the portal ▸>",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  }
+ ],
+ "callback_id": "strands_factory_details",
+ "close": {
+  "emoji": true,
+  "text": "Close",
+  "type": "plain_text"
+ },
+ "private_metadata": "{\"token\":\"v1.eyJydW5faWQiOiAici1hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJzZXEiOiAxfQ.mac\",\"channel\":\"D1\",\"ts\":\"1.2\",\"page\":0}",
+ "title": {
+  "emoji": true,
+  "text": "Details",
+  "type": "plain_text"
+ },
+ "type": "modal"
+}

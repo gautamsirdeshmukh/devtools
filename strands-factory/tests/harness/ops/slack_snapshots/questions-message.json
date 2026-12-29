@@ -1,0 +1,81 @@
+{
+ "blocks": [
+  {
+   "text": {
+    "text": "*#6224 needs 3 decisions* · 5 parts waiting",
+    "type": "mrkdwn",
+    "verbatim": true
+   },
+   "type": "section"
+  },
+  {
+   "elements": [
+    {
+     "text": "<https://github.com/o/sdk/issues/6224|sdk#6224> Epic: agent tooling integration · <https://portal.example.com/pipelines/r-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|Portal ▸>",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "elements": [
+    {
+     "action_id": "strands_factory_approve",
+     "confirm": {
+      "confirm": {
+       "emoji": true,
+       "text": "Accept all",
+       "type": "plain_text"
+      },
+      "deny": {
+       "emoji": true,
+       "text": "Go back",
+       "type": "plain_text"
+      },
+      "text": {
+       "emoji": true,
+       "text": "Each part re-plans with the planner's recommendation.",
+       "type": "plain_text"
+      },
+      "title": {
+       "emoji": true,
+       "text": "Accept all 3?",
+       "type": "plain_text"
+      }
+     },
+     "style": "primary",
+     "text": {
+      "emoji": true,
+      "text": "✅ Accept all recommendations",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "v1.eyJydW5faWQiOiAici1hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJzZXEiOiAxfQ.mac"
+    },
+    {
+     "action_id": "strands_factory_step",
+     "text": {
+      "emoji": true,
+      "text": "Review one by one",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "v1.eyJydW5faWQiOiAici1hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJzZXEiOiAxfQ.mac"
+    },
+    {
+     "action_id": "strands_factory_send_back",
+     "text": {
+      "emoji": true,
+      "text": "Send back",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "v1.eyJydW5faWQiOiAici1hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJzZXEiOiAxfQ.mac"
+    }
+   ],
+   "type": "actions"
+  }
+ ],
+ "text": "#6224 needs 3 decisions · 5 parts waiting"
+}

@@ -1,0 +1,74 @@
+{
+ "blocks": [
+  {
+   "elements": [
+    {
+     "text": "1 of 6",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "text": {
+    "text": "*Review of #7569 drafted* · 2 comments",
+    "type": "mrkdwn",
+    "verbatim": true
+   },
+   "type": "section"
+  },
+  {
+   "elements": [
+    {
+     "text": "Approve posts a review requesting changes on o/sdk#7569.",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "elements": [
+    {
+     "text": "<https://portal.example.com/pipelines/r-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|Full diff and evidence in the portal ▸>",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "block_id": "strands_factory_nav",
+   "elements": [
+    {
+     "action_id": "strands_factory_page_next",
+     "text": {
+      "emoji": true,
+      "text": "Next ▸",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "0"
+    }
+   ],
+   "type": "actions"
+  }
+ ],
+ "callback_id": "strands_factory_details",
+ "close": {
+  "emoji": true,
+  "text": "Close",
+  "type": "plain_text"
+ },
+ "private_metadata": "{\"token\":\"v1.eyJydW5faWQiOiAici1hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJzZXEiOiAxfQ.mac\",\"channel\":\"D1\",\"ts\":\"1.2\",\"page\":0}",
+ "title": {
+  "emoji": true,
+  "text": "Details",
+  "type": "plain_text"
+ },
+ "type": "modal"
+}

@@ -14,11 +14,40 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from strandly.ops.pipelines.api_client import PipelinesClient, token_route
+from strandly.ops.pipelines.slack_blocks import (
+    APPROVE,
+    BUTTON_VALUE_LIMIT,
+    DETAILS,
+    DISCARD,
+    METADATA_LIMIT,
+    NOTES_BLOCK,
+    PAGE_BACK,
+    PAGE_NEXT,
+    PARTS,
+    PORTAL,
+    SEND_BACK,
+    SKIPPED,
+    STEP,
+    STEP_BACK,
+    STEP_CHOOSE,
+    STEP_NEXT,
+    STEP_SKIP,
+    approve_summary,
+    decided_message,
+    details_modal,
+    digest_message,
+    packet_message,
+    parts_modal,
+    sanitize,
+    send_back_modal,
+    step_meta,
+    step_modal,
+)
 
 PACKET_JOB = "__strands_factory_packet"
 DIGEST_JOB = "__strands_factory_digest"
@@ -26,470 +55,11 @@ NOTICE_JOB = "__strands_factory_notice"
 WAKE_JOB = "__strands_factory_wake"
 DECISION_JOB = "__strands_factory_decision"
 
-APPROVE = "strands_factory_approve"
-SEND_BACK = "strands_factory_send_back"
-DISCARD = "strands_factory_discard"
-DETAILS = "strands_factory_details"
-PORTAL = "strands_factory_portal"
-ITEM_BLOCK = "strands_factory_item_"
-DECISION_BLOCK = "strands_factory_decision"
-NOTES_BLOCK = "strands_factory_notes"
-
-BUTTON_VALUE_LIMIT = 2000
-METADATA_LIMIT = 3000
-TEXT_LIMIT = 3000
-LINE_LIMIT = 300
-FACE_NEEDS_YOU = 5
-MODAL_BLOCKS = 100
-RADIO_OPTIONS = 10
-URL_LIMIT = 3000
-NOTES_LIMIT = 3000
 NOTES_MAX = 4000
 #: Slack invalidates a click's trigger_id three seconds after the click.
 TRIGGER_SECONDS = 2.8
-
-VERDICTS = {
-    "ready": "Ready",
-    "needs_decision": "Needs your decision",
-    "stopped": "Stopped",
-    "review_ready": "Review ready",
-}
-PIPELINE_LABELS = {
-    "implement": "Implement",
-    "port": "Port",
-    "review-own": "Own PR to merge-ready",
-    "review-others": "Review draft",
-}
-NEEDS = {
-    "dispute": "Dispute",
-    "open_question": "Open question",
-    "unverified_risk": "Unverified risk",
-    "stuck": "Stuck",
-    "parity_gap": "Parity gap",
-}
-TIERS = {"red": ":red_circle:", "yellow": ":large_yellow_circle:", "white": ":white_circle:"}
-OUTCOMES = {"approve": "Approved", "send_back": "Sent back", "discard": "Discarded"}
-UNIT_STATES = {
-    "waiting": ":hourglass_flowing_sand: waiting",
-    "running": ":gear: running",
-    "published": ":white_check_mark: published",
-    "discarded": ":wastebasket: discarded",
-    "expired": ":alarm_clock: expired",
-    "failed": ":x: failed",
-    "blocked": ":no_entry: blocked",
-}
-_HTTPS_URL = re.compile(r"^https://[^\s<>|]+$")
 _WORKER = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_SLACK_USER = re.compile(r"^[UW][A-Z0-9]{1,20}$")
-
-Card = dict[str, Any]
-
-
-# ---------------------------------------------------------------------------------------------
-# Text helpers. Packet text is agent-written: neutralize mentions and link syntax before mrkdwn.
-
-
-def sanitize(text: str) -> str:
-    return re.sub(r"<([#@!])", "<\u200b\\1", text)
-
-
-def md(text: str) -> str:
-    return sanitize(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-def one_line(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def truncate(text: str, limit: int) -> str:
-    if len(text) <= limit:
-        return text
-    cut = re.sub(r"&[a-z]{0,4}$", "", text[: limit - 1])
-    return f"{cut}…"
-
-
-def _bounded(value: str, limit: int, name: str) -> str:
-    if len(value) > limit:
-        raise ValueError(f"The {name} exceeds Slack's {limit}-character limit.")
-    return value
-
-
-def plain(text: str, limit: int = 75) -> dict[str, str]:
-    return {"type": "plain_text", "text": truncate(sanitize(text), limit)}
-
-
-def section(text: str) -> dict[str, Any]:
-    return {
-        "type": "section",
-        "text": {"type": "mrkdwn", "text": truncate(text, TEXT_LIMIT), "verbatim": True},
-    }
-
-
-def context(text: str) -> dict[str, Any]:
-    return {
-        "type": "context",
-        "elements": [{"type": "mrkdwn", "text": truncate(text, TEXT_LIMIT), "verbatim": True}],
-    }
-
-
-def _option(text: str, value: str) -> dict[str, Any]:
-    return {"text": plain(one_line(text), 75), "value": value}
-
-
-def _link(subject: Mapping[str, Any]) -> str:
-    reference = f"{subject['repo']}#{subject['number']}"
-    url = str(subject.get("url") or "")
-    return f"<{url}|{md(reference)}>" if _HTTPS_URL.match(url) else md(reference)
-
-
-def _list(title: str, lines: Sequence[str], *, escape: bool = True) -> dict[str, Any] | None:
-    if not lines:
-        return None
-    header = f"*{title}*"
-    rendered: list[str] = []
-    for index, line in enumerate(lines):
-        bullet = "• " + (
-            md(truncate(one_line(line), LINE_LIMIT)) if escape else truncate(line, LINE_LIMIT)
-        )
-        rest = len(lines) - index - 1
-        if (
-            len("\n".join([header, *rendered, bullet, *([f"+{rest} more"] if rest else [])]))
-            > TEXT_LIMIT
-        ):
-            rendered.append(f"+{len(lines) - index} more")
-            break
-        rendered.append(bullet)
-    return section("\n".join([header, *rendered]))
-
-
-# ---------------------------------------------------------------------------------------------
-# Rendering
-
-
-def _heading(packet: Mapping[str, Any]) -> list[dict[str, Any]]:
-    subject = packet["subject"]
-    return [
-        section(f"*{VERDICTS[packet['verdict']]}*: {md(one_line(packet['headline']))}"),
-        context(
-            f"{PIPELINE_LABELS[packet['pipeline']]} · {_link(subject)} {md(one_line(subject.get('title', '')))}"
-        ),
-    ]
-
-
-def _needs_you(packet: Mapping[str, Any]) -> list[dict[str, Any]]:
-    items = packet.get("needs_you") or []
-    if not items:
-        return []
-    lines = [
-        f"• *{NEEDS[item['kind']]}*: {md(truncate(one_line(item['summary']), LINE_LIMIT))}"
-        for item in items[:FACE_NEEDS_YOU]
-    ]
-    if len(items) > FACE_NEEDS_YOU:
-        lines.append(f"+{len(items) - FACE_NEEDS_YOU} more")
-    return [section("*Needs you*\n" + "\n".join(lines))]
-
-
-def _review_words(packet: Mapping[str, Any]) -> str:
-    for effect in packet.get("on_approve") or []:
-        if effect.get("kind") == "post_review":
-            event = (effect.get("review") or {}).get("event")
-            return {
-                "approve": "an approving review",
-                "request_changes": "a review requesting changes",
-                "comment": "a review comment",
-            }.get(str(event), "a review")
-    return "a review"
-
-
-def _targets(targets: list[str]) -> str:
-    unique = list(dict.fromkeys(targets))
-    return (
-        f"{', '.join(unique[:3])} and {len(unique) - 3} more"
-        if len(unique) > 3
-        else ", ".join(unique)
-    )
-
-
-def approve_summary(packet: Mapping[str, Any]) -> str:
-    """Plain words for every effect Approve publishes, so the owner never approves blind."""
-    groups: dict[str, list[str]] = {}
-    for effect in packet.get("on_approve") or []:
-        kind = effect.get("kind", "")
-        if kind == "file_issue":
-            target = (effect.get("issue") or {}).get("repo", "")
-        elif "number" in effect:
-            target = f"{effect.get('repo')}#{effect.get('number')}"
-        else:
-            target = str(effect.get("repo", ""))
-        groups.setdefault(kind, []).append(target)
-    verbs: list[tuple[str, Callable[[int], str]]] = [
-        ("open_pull_request", lambda n: "opens a PR on" if n == 1 else f"opens {n} PRs on"),
-        ("push_branch", lambda n: f"pushes {n} {'branch' if n == 1 else 'branches'} to"),
-        (
-            "post_review",
-            lambda n: f"posts {_review_words(packet)} on" if n == 1 else f"posts {n} reviews on",
-        ),
-        (
-            "reply_to_thread",
-            lambda n: f"replies to {n} review {'thread' if n == 1 else 'threads'} on",
-        ),
-        ("comment", lambda n: f"posts {n} {'comment' if n == 1 else 'comments'} on"),
-        ("file_issue", lambda n: f"files {n} {'issue' if n == 1 else 'issues'} on"),
-    ]
-    phrases = [
-        f"{verb(len(groups[kind]))} {md(_targets(groups[kind]))}"
-        for kind, verb in verbs
-        if kind in groups
-    ]
-    if not phrases:
-        return "Approve publishes nothing."
-    joined = phrases[0] if len(phrases) == 1 else f"{', '.join(phrases[:-1])} and {phrases[-1]}"
-    return f"Approve {joined}."
-
-
-def _fallback(packet: Mapping[str, Any]) -> str:
-    subject = packet["subject"]
-    return sanitize(
-        truncate(
-            f"{VERDICTS[packet['verdict']]}: {one_line(packet['headline'])} ({subject['repo']}#{subject['number']})",
-            TEXT_LIMIT,
-        )
-    )
-
-
-def packet_message(record: Mapping[str, Any], token: str) -> Card:
-    """The packet's face, posted to the owner's DM; every button carries the API's token."""
-    packet = record["packet"]
-    value = _bounded(token, BUTTON_VALUE_LIMIT, "factory token")
-    approves = approve_summary(packet)
-
-    def button(action_id: str, text: str, **extra: Any) -> dict[str, Any]:
-        return {
-            "type": "button",
-            "action_id": action_id,
-            "text": plain(text),
-            "value": value,
-            **extra,
-        }
-
-    elements = [
-        button(
-            APPROVE,
-            "Approve",
-            style="primary",
-            confirm={
-                "title": plain("Approve this packet?"),
-                "text": plain(approves, 300),
-                "confirm": plain("Approve"),
-                "deny": plain("Go back"),
-            },
-        ),
-        button(SEND_BACK, "Send back"),
-        button(
-            DISCARD,
-            "Discard",
-            style="danger",
-            confirm={
-                "title": plain("Discard this packet?"),
-                "text": plain("Discard publishes nothing."),
-                "confirm": plain("Discard"),
-                "deny": plain("Go back"),
-            },
-        ),
-        button(DETAILS, "Details"),
-    ]
-    portal = record.get("portal_url")
-    if isinstance(portal, str) and len(portal) <= URL_LIMIT:
-        elements.append(
-            {"type": "button", "action_id": PORTAL, "text": plain("Open in portal"), "url": portal}
-        )
-    return {
-        "text": _fallback(packet),
-        "blocks": [
-            *_heading(packet),
-            *_needs_you(packet),
-            context(approves),
-            {"type": "actions", "elements": elements},
-        ],
-    }
-
-
-def digest_message(digest: Mapping[str, Any]) -> Card:
-    """The one message an epic keeps up to date; each unit's packet goes in its thread."""
-    subject = digest["subject"]
-    reference = f"{subject['repo']}#{subject['number']}"
-    units = []
-    for unit in digest.get("units") or []:
-        status = unit["status"]
-        why = f" ({md(one_line(status['reason']))})" if status.get("reason") else ""
-        waits = (
-            f" after {md(', '.join(unit['depends_on']))}"
-            if status["state"] == "waiting" and unit.get("depends_on")
-            else ""
-        )
-        units.append(
-            f"{UNIT_STATES[status['state']]}{waits}{why} · *{md(one_line(unit['id']))}* {md(one_line(unit['title']))}"
-        )
-    blocks = [
-        section(f"*Epic*: {md(one_line(digest['headline']))}"),
-        context(f"Implement · {_link(subject)} {md(one_line(subject.get('title', '')))}"),
-        section(md(truncate(one_line(digest.get("summary") or ""), LINE_LIMIT))),
-        _list("Units", units, escape=False),
-        _list("Out of scope", digest.get("out_of_scope") or []),
-        context("Each unit posts its packet in this thread; approve each on its own."),
-    ]
-    return {
-        "text": sanitize(
-            truncate(f"Epic: {one_line(digest['headline'])} ({reference})", TEXT_LIMIT)
-        ),
-        "blocks": [b for b in blocks if b is not None],
-    }
-
-
-def _decider(value: str) -> str:
-    source, _, ident = value.partition(":")
-    if source == "slack" and _SLACK_USER.match(ident):
-        return f"<@{ident}>"
-    if source == "portal" and ident:
-        return f"{md(ident)} in the portal"
-    if source == "iam" and ident:
-        return f"{md(ident)} (IAM)"
-    return md(value)
-
-
-def _decision_text(decision: Mapping[str, Any]) -> str:
-    return f"{OUTCOMES[decision['decision']['kind']]} by {_decider(str(decision.get('decided_by', '')))}"
-
-
-def decided_message(packet: Mapping[str, Any], outcome: Mapping[str, Any]) -> Card:
-    """The face without buttons, plus who decided or why the packet no longer takes a decision."""
-    if outcome["status"] == "not_waiting":
-        line = "The run is no longer waiting on this packet."
-    elif outcome["status"] == "accepted":
-        line = f"{_decision_text(outcome['decision'])}."
-    else:
-        text = _decision_text(outcome["decision"])
-        line = f"Already decided: {text[:1].lower()}{text[1:]}."
-    return {
-        "text": f"{_fallback(packet)}\n{line}",
-        "blocks": [*_heading(packet), *_needs_you(packet), context(line)],
-    }
-
-
-def _metadata(token: str, channel: str, ts: str) -> str:
-    return _bounded(
-        json.dumps({"token": token, "channel": channel, "ts": ts}), METADATA_LIMIT, "modal metadata"
-    )
-
-
-def _notes_input(optional: bool, label: str, hint: str | None = None) -> dict[str, Any]:
-    block: dict[str, Any] = {
-        "type": "input",
-        "block_id": NOTES_BLOCK,
-        "optional": optional,
-        "label": plain(label),
-        "element": {
-            "type": "plain_text_input",
-            "action_id": "notes",
-            "multiline": True,
-            "max_length": NOTES_LIMIT,
-        },
-    }
-    if hint:
-        block["hint"] = plain(hint)
-    return block
-
-
-def send_back_modal(token: str, channel: str, ts: str) -> dict[str, Any]:
-    return {
-        "type": "modal",
-        "callback_id": SEND_BACK,
-        "private_metadata": _metadata(token, channel, ts),
-        "title": plain("Send back"),
-        "submit": plain("Send back"),
-        "close": plain("Cancel"),
-        "blocks": [_notes_input(False, "What should change?")],
-    }
-
-
-def details_modal(packet: Mapping[str, Any], token: str, channel: str, ts: str) -> dict[str, Any]:
-    details = packet.get("details") or {}
-    findings = [
-        f"{TIERS[f['tier']]} {md(one_line(f['title']))} ({f['status']})"
-        for f in details.get("findings") or []
-    ]
-    blocks: list[dict[str, Any]] = [
-        b
-        for b in (
-            *_heading(packet),
-            context(approve_summary(packet)),
-            _list("Changes", details.get("changes") or []),
-            _list("Checks", details.get("checks") or []),
-            _list("Findings", findings, escape=False),
-        )
-        if b is not None
-    ]
-    closing = [
-        {
-            "type": "input",
-            "block_id": DECISION_BLOCK,
-            "label": plain("Decision"),
-            "element": {
-                "type": "radio_buttons",
-                "action_id": "decision",
-                "options": [
-                    _option("Approve", "approve"),
-                    _option("Send back", "send_back"),
-                    _option("Discard", "discard"),
-                ],
-            },
-        },
-        _notes_input(True, "Notes", "Required for Send back; not sent with Approve or Discard."),
-    ]
-    room = MODAL_BLOCKS - len(blocks) - len(closing) - 1
-    used = shown = 0
-    items = packet.get("needs_you") or []
-    for index, item in enumerate(items):
-        choices = list(item.get("choices") or [])[:RADIO_OPTIONS]
-        item_blocks: list[dict[str, Any]] = [
-            section(
-                f"*{NEEDS[item['kind']]}: {md(one_line(item['summary']))}*\n{md(item.get('detail') or '')}"
-            )
-        ]
-        if choices:
-            item_blocks.append(
-                {
-                    "type": "input",
-                    "block_id": f"{ITEM_BLOCK}{index}",
-                    "optional": True,
-                    "label": plain("Your choice"),
-                    "element": {
-                        "type": "radio_buttons",
-                        "action_id": "choice",
-                        "options": [_option(choice, str(at)) for at, choice in enumerate(choices)],
-                    },
-                }
-            )
-        if len(item.get("choices") or []) > RADIO_OPTIONS:
-            item_blocks.append(
-                context(f"{len(item['choices']) - RADIO_OPTIONS} more choices are not shown here.")
-            )
-        if used + len(item_blocks) > room:
-            break
-        blocks.extend(item_blocks)
-        used += len(item_blocks)
-        shown += 1
-    if shown < len(items):
-        blocks.append(context(f"{len(items) - shown} more items are not shown here."))
-    return {
-        "type": "modal",
-        "callback_id": DETAILS,
-        "private_metadata": _metadata(token, channel, ts),
-        "title": plain("Packet details"),
-        "submit": plain("Submit"),
-        "close": plain("Cancel"),
-        "blocks": [*blocks, *closing],
-    }
+_RUN = re.compile(r"^r-[A-Za-z0-9-]{1,80}$")
 
 
 def notice_text(job: Mapping[str, Any]) -> str:
@@ -551,10 +121,20 @@ class Target:
 
 @dataclass(frozen=True)
 class Interaction:
-    kind: str  # portal | invalid | open | decide
+    """What a click or submission asks for.
+
+    ``kind``: ``portal`` (a link, nothing to do), ``invalid`` (a submission to refuse with
+    ``errors``), ``open`` (open the ``view`` modal), ``update`` (show another screen of the open
+    modal), or ``decide``.
+    """
+
+    kind: str
     target: Target | None = None
     view: str = ""
     trigger_id: str = ""
+    view_id: str = ""
+    hash: str = ""
+    meta: dict[str, Any] = field(default_factory=dict)
     modal: bool = False
     decision: dict[str, Any] = field(default_factory=dict)
     items: list[dict[str, int]] = field(default_factory=list)
@@ -576,6 +156,166 @@ def _target(user: str, token: Any, channel: Any, ts: Any) -> Target:
     return Target(user, token, _text(channel, 128), _text(ts, 128), run_id, seq)
 
 
+def _int(value: Any, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise Unauthorized("malformed modal metadata")
+    return value
+
+
+def _meta(view: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        meta = json.loads(_text(view.get("private_metadata"), METADATA_LIMIT))
+    except json.JSONDecodeError as e:
+        raise Unauthorized("malformed metadata") from e
+    if not isinstance(meta, dict):
+        raise Unauthorized("malformed metadata")
+    return meta
+
+
+def _step(meta: dict[str, Any]) -> dict[str, Any]:
+    """A step-through's metadata, checked: where it is, and the answers so far."""
+    if set(meta) != {"token", "channel", "ts", "at", "answers", "accept", "rec"}:
+        raise Unauthorized("malformed step metadata")
+    answers, rec = meta["answers"], meta["rec"]
+    if not isinstance(answers, list) or not isinstance(rec, list) or len(answers) != len(rec):
+        raise Unauthorized("malformed step metadata")
+    for answer in answers:
+        if answer is not None:
+            _int(answer, SKIPPED, 99)
+    for k in rec:
+        _int(k, -1, 99)
+    _int(meta["at"], 0, len(answers))
+    if not isinstance(meta["accept"], bool):
+        raise Unauthorized("malformed step metadata")
+    return meta
+
+
+def _step_decision(meta: Mapping[str, Any], notes: str) -> tuple[str | None, list[dict[str, int]]]:
+    """What a finished step-through decides: every recommendation accepted is Approve, for a
+    packet whose Approve means that; any other answers, or notes, are a send-back."""
+    chosen = [
+        {"item": i, "choice": answer}
+        for i, answer in enumerate(meta["answers"])
+        if answer is not None and answer != SKIPPED
+    ]
+    every = len(chosen) == len(meta["answers"]) and all(
+        c["choice"] == meta["rec"][c["item"]] for c in chosen
+    )
+    if meta["accept"] and every and not notes:
+        return "approve", []
+    if chosen or notes:
+        return "send_back", chosen
+    return None, []
+
+
+def _block_action(payload: Mapping[str, Any], user: str) -> Interaction:
+    actions = payload.get("actions") or []
+    if len(actions) != 1 or not isinstance(actions[0], dict):
+        raise Unauthorized("malformed interaction")
+    action = actions[0]
+    action_id = str(action.get("action_id") or "")
+    if action_id == PORTAL:
+        return Interaction("portal")
+    view = payload.get("view") if isinstance(payload.get("view"), dict) else None
+    if view is not None:
+        return _modal_action(payload, view, action_id)
+    if action_id == PARTS:
+        run = _text(action.get("value"), 100)
+        if not _RUN.match(run):
+            raise Unauthorized("malformed run")
+        return Interaction(
+            "open",
+            view="parts",
+            trigger_id=_text(payload.get("trigger_id"), 256),
+            meta={"run": run, "page": 0},
+        )
+    if action_id not in (APPROVE, SEND_BACK, DISCARD, DETAILS, STEP):
+        raise Unauthorized("unknown factory action")
+    container = payload.get("container") or {}
+    target = _target(
+        user, action.get("value"), container.get("channel_id"), container.get("message_ts")
+    )
+    if action_id in (DETAILS, SEND_BACK, STEP):
+        return Interaction(
+            "open",
+            target,
+            view={DETAILS: "details", SEND_BACK: "send_back", STEP: "step"}[action_id],
+            trigger_id=_text(payload.get("trigger_id"), 256),
+        )
+    return Interaction(
+        "decide", target, decision={"kind": "approve" if action_id == APPROVE else "discard"}
+    )
+
+
+def _modal_action(
+    payload: Mapping[str, Any], view: Mapping[str, Any], action_id: str
+) -> Interaction:
+    """A click inside an open modal: another screen of it."""
+    meta = _meta(view)
+    view_id, view_hash = _text(view.get("id"), 128), str(view.get("hash") or "")
+    callback = view.get("callback_id")
+    if callback == PARTS:
+        if set(meta) != {"run", "page"} or not _RUN.match(str(meta["run"])):
+            raise Unauthorized("malformed parts metadata")
+        page = _int(meta["page"], 0, 999)
+        if action_id not in (PAGE_NEXT, PAGE_BACK):
+            raise Unauthorized("unknown factory action")
+        page += 1 if action_id == PAGE_NEXT else -1
+        return Interaction(
+            "update",
+            view="parts",
+            meta={"run": meta["run"], "page": max(page, 0)},
+            view_id=view_id,
+            hash=view_hash,
+        )
+    user = str((payload.get("user") or {}).get("id"))
+    if callback == DETAILS:
+        if set(meta) != {"token", "channel", "ts", "page"}:
+            raise Unauthorized("malformed details metadata")
+        target = _target(user, meta["token"], meta["channel"], meta["ts"])
+        page = _int(meta["page"], 0, 999)
+        if action_id not in (PAGE_NEXT, PAGE_BACK):
+            raise Unauthorized("unknown factory action")
+        page += 1 if action_id == PAGE_NEXT else -1
+        return Interaction(
+            "update",
+            target,
+            view="details",
+            meta={**meta, "page": max(page, 0)},
+            view_id=view_id,
+            hash=view_hash,
+        )
+    if callback != STEP:
+        raise Unauthorized("unknown factory view")
+    meta = _step(meta)
+    target = _target(user, meta["token"], meta["channel"], meta["ts"])
+    at, answers = meta["at"], list(meta["answers"])
+    last = len(answers)
+    if action_id.startswith(STEP_CHOOSE) and at < last:
+        choice = action_id[len(STEP_CHOOSE) :]
+        if not re.fullmatch(r"\d{1,2}", choice):
+            raise Unauthorized("Invalid factory item choice.")
+        answers[at] = int(choice)
+        at += 1
+    elif action_id == STEP_SKIP and at < last:
+        answers[at] = SKIPPED
+        at += 1
+    elif action_id == STEP_NEXT:
+        at = min(at + 1, last)
+    elif action_id == STEP_BACK:
+        at = max(at - 1, 0)
+    else:
+        raise Unauthorized("unknown factory action")
+    return Interaction(
+        "update",
+        target,
+        view="step",
+        meta={**meta, "at": at, "answers": answers},
+        view_id=view_id,
+        hash=view_hash,
+    )
+
+
 def parse_interaction(payload: Mapping[str, Any], owner: str) -> Interaction:
     """Call only after Slack signature verification. Only ``owner`` can act on a packet."""
     user = (
@@ -584,70 +324,38 @@ def parse_interaction(payload: Mapping[str, Any], owner: str) -> Interaction:
     if not owner or user != owner:
         raise Unauthorized("Only the configured owner can decide factory packets.")
     if payload.get("type") == "block_actions":
-        actions = payload.get("actions") or []
-        if len(actions) != 1 or not isinstance(actions[0], dict):
-            raise Unauthorized("malformed interaction")
-        action_id = actions[0].get("action_id")
-        if action_id == PORTAL:
-            return Interaction("portal")
-        if action_id not in (APPROVE, SEND_BACK, DISCARD, DETAILS):
-            raise Unauthorized("unknown factory action")
-        container = payload.get("container") or {}
-        target = _target(
-            user, actions[0].get("value"), container.get("channel_id"), container.get("message_ts")
-        )
-        if action_id in (DETAILS, SEND_BACK):
-            return Interaction(
-                "open",
-                target,
-                view="details" if action_id == DETAILS else "send_back",
-                trigger_id=_text(payload.get("trigger_id"), 256),
-            )
-        return Interaction(
-            "decide", target, decision={"kind": "approve" if action_id == APPROVE else "discard"}
-        )
+        return _block_action(payload, user)
     if payload.get("type") != "view_submission":
         raise Unauthorized("malformed interaction")
     view = payload.get("view") or {}
     callback = view.get("callback_id")
-    if callback not in (SEND_BACK, DETAILS):
+    if callback not in (SEND_BACK, STEP):
         raise Unauthorized("unknown factory view")
-    try:
-        meta = json.loads(_text(view.get("private_metadata"), METADATA_LIMIT))
-    except json.JSONDecodeError as e:
-        raise Unauthorized("malformed metadata") from e
-    if not isinstance(meta, dict) or set(meta) != {"token", "channel", "ts"}:
-        raise Unauthorized("malformed metadata")
-    target = _target(user, meta["token"], meta["channel"], meta["ts"])
+    meta = _meta(view)
     values = ((view.get("state") or {}).get("values")) or {}
     notes = str(((values.get(NOTES_BLOCK) or {}).get("notes") or {}).get("value") or "").strip()
-    if callback == SEND_BACK:
-        kind: str | None = "send_back"
-    else:
-        selected = ((values.get(DECISION_BLOCK) or {}).get("decision") or {}).get(
-            "selected_option"
-        ) or {}
-        kind = selected.get("value") if selected.get("value") in OUTCOMES else None
-    errors: dict[str, str] = {}
-    if not kind:
-        errors[DECISION_BLOCK] = "Choose a decision."
-    elif kind == "send_back" and not notes:
-        errors[NOTES_BLOCK] = "Add notes so the factory knows what to change."
-    elif kind != "send_back" and notes:
-        errors[NOTES_BLOCK] = "Notes are sent only with Send back. Clear them or choose Send back."
     if len(notes) > NOTES_MAX:
-        errors[NOTES_BLOCK] = f"Keep notes to at most {NOTES_MAX} characters."
-    if errors:
-        return Interaction("invalid", errors=errors)
-    items: list[dict[str, int]] = []
-    for block, inputs in values.items():
-        match = re.fullmatch(rf"{ITEM_BLOCK}(\d+)", block)
-        choice = ((inputs or {}).get("choice") or {}).get("selected_option") or {}
-        if match and choice.get("value") is not None:
-            if not re.fullmatch(r"\d+", str(choice["value"])):
-                raise Unauthorized("Invalid factory item choice.")
-            items.append({"item": int(match.group(1)), "choice": int(choice["value"])})
-    items.sort(key=lambda i: i["item"])
+        return Interaction(
+            "invalid", errors={NOTES_BLOCK: f"Keep notes to at most {NOTES_MAX} characters."}
+        )
+    if callback == SEND_BACK:
+        if set(meta) != {"token", "channel", "ts"}:
+            raise Unauthorized("malformed metadata")
+        target = _target(user, meta["token"], meta["channel"], meta["ts"])
+        if not notes:
+            return Interaction(
+                "invalid", errors={NOTES_BLOCK: "Add notes so the factory knows what to change."}
+            )
+        return Interaction(
+            "decide", target, modal=True, decision={"kind": "send_back", "notes": notes}
+        )
+    meta = _step(meta)
+    target = _target(user, meta["token"], meta["channel"], meta["ts"])
+    kind, items = _step_decision(meta, notes)
+    if kind is None:
+        return Interaction(
+            "invalid", errors={NOTES_BLOCK: "Answer at least one question, or add notes."}
+        )
     decision = {"kind": "send_back", "notes": notes} if kind == "send_back" else {"kind": kind}
     return Interaction("decide", target, modal=True, decision=decision, items=items)
 
@@ -686,8 +394,9 @@ def wake_prompt(notice: Mapping[str, Any]) -> str:
         "[Factory pipeline update: from the factory, not a message from the owner]\n"
         f"Run {notice.get('run_id')} ({notice.get('pipeline')} on {item}): {event}.\n"
         f"Facts: {facts}\n"
-        "Tell the owner in this conversation, in a few lines and your own voice: what happened and "
-        "what, if anything, they need to do. Approvals happen on the packet's buttons, not here. "
+        "Tell the owner in this conversation, in your own voice and at most 5 short lines (lead "
+        "with what happened, then what, if anything, they need to do; bullets over paragraphs). "
+        "Approvals happen on the packet's buttons, not here. "
         "Use factory_pipeline explain for details before claiming anything beyond these facts."
     )
 
@@ -718,12 +427,22 @@ class SlackHead:
         record = self._api.get_packet(run_id, seq)
         if record.get("run_id") != run_id or record.get("seq") != seq:
             raise RuntimeError("The factory returned a different packet.")
-        if record.get("delivery") or record.get("state") == "decided":
+        if record.get("state") == "decided":
             return "already_delivered"
         token = record.get("token")
         if not token:
             raise RuntimeError("The factory returned this packet without a decision token.")
         card = packet_message(record, token)
+        where = record.get("delivery")
+        if where:
+            if not record.get("revision"):
+                return "already_delivered"
+            # A redriven run replaced the packet the owner hasn't decided: show the new one in
+            # the same message, with buttons for it.
+            self._slack.call(
+                "chat.update", {"channel": where["channel"], "ts": where["ts"], **card}
+            )
+            return "updated"
         epic = record["packet"].get("thread")
         if epic:
             digest = self._api.get_digest(epic)
@@ -854,19 +573,45 @@ class SlackHead:
         if action.kind == "decide":
             queue()
             return 200, ({"response_action": "clear"} if action.modal else {})
+        try:
+            view = self._view(action)
+            if action.kind == "open":
+                self._slack.call("views.open", {"trigger_id": action.trigger_id, "view": view})
+            else:
+                update: dict[str, Any] = {"view_id": action.view_id, "view": view}
+                if action.hash:
+                    update["hash"] = action.hash
+                self._slack.call("views.update", update)
+        except Exception as e:  # noqa: BLE001 — tell the owner in the thread instead of failing the click
+            if action.target is not None:
+                what = {"send_back": "Send back", "step": "the questions"}.get(
+                    action.view, "the details"
+                )
+                self._reply(action.target, f"Could not open {what}: {str(e)[:500]}. Try again.")
+        return 200, {}
+
+    def _view(self, action: Interaction) -> dict[str, Any]:
+        """The modal screen ``action`` asks for, from the packet or digest the API holds now."""
+        if action.view == "parts":
+            record = self._api.get_digest(str(action.meta["run"]))
+            return parts_modal(record.get("digest") or {}, int(action.meta["page"]))
         target = action.target
         assert target is not None
-        try:
-            if action.view == "send_back":
-                view = send_back_modal(target.token, target.channel, target.ts)
-            else:
-                record = self._api.get_packet(target.run_id, target.seq, timeout=TRIGGER_SECONDS)
-                view = details_modal(record["packet"], target.token, target.channel, target.ts)
-            self._slack.call("views.open", {"trigger_id": action.trigger_id, "view": view})
-        except Exception as e:  # noqa: BLE001 — tell the owner in the thread instead of failing the click
-            what = "the details" if action.view == "details" else "Send back"
-            self._reply(target, f"Could not open {what}: {str(e)[:500]}. Try again.")
-        return 200, {}
+        if action.view == "send_back":
+            return send_back_modal(target.token, target.channel, target.ts)
+        record = self._api.get_packet(target.run_id, target.seq, timeout=TRIGGER_SECONDS)
+        if action.view == "step":
+            meta = action.meta or step_meta(record, target.token, target.channel, target.ts)
+            if len(meta["answers"]) != len(record["packet"].get("needs_you") or []):
+                raise RuntimeError("the packet changed; open it again from its message")
+            return step_modal(record, meta)
+        meta = action.meta or {
+            "token": target.token,
+            "channel": target.channel,
+            "ts": target.ts,
+            "page": 0,
+        }
+        return details_modal(record, meta)
 
     def decide(self, payload: Mapping[str, Any]) -> str:
         """The asynchronous phase: the caller re-verified Slack's original signature."""
@@ -907,6 +652,11 @@ class SlackHead:
 
 
 __all__ = [
+    "APPROVE",
+    "DETAILS",
+    "DISCARD",
+    "SEND_BACK",
+    "STEP",
     "DECISION_JOB",
     "DIGEST_JOB",
     "NOTICE_JOB",
@@ -923,5 +673,7 @@ __all__ = [
     "notice_text",
     "packet_message",
     "parse_interaction",
+    "parts_modal",
     "send_back_modal",
+    "step_modal",
 ]

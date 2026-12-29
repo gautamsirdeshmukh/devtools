@@ -2,7 +2,9 @@
 them with its own bot.
 
 The orchestrator writes a packet item (with its callback id) to the control table; the table's
-stream delivers new packet items here, filtered to inserts of ``packet#`` items. For each, this
+stream delivers new packet items here, filtered to inserts of ``packet#`` items, and to changes of
+a packet a redriven run replaced before the owner decided it (it carries a ``revision``), which
+the relay re-renders in place. For each, this
 asynchronously invokes the Slack head's relay with only the packet's address,
 ``{"__strands_factory_packet": {"run_id", "seq"}}``. The relay fetches the packet, and the decision
 token its buttons carry, from the Pipelines API as itself, so the invoke payload is never trusted
@@ -33,10 +35,16 @@ WAKE_JOB = "__strands_factory_wake"
 
 
 def packet_address(record: dict[str, Any]) -> tuple[str, int] | None:
-    """``(run_id, seq)`` of a stream record that inserted a packet, else ``None``."""
-    if record.get("eventName") != "INSERT":
-        return None
+    """``(run_id, seq)`` of a stream record that inserted a packet, or changed one a redriven run
+    replaced (it has a ``revision``) while it still awaits the owner, else ``None``."""
     image = (record.get("dynamodb") or {}).get("NewImage") or {}
+    revised = (
+        record.get("eventName") == "MODIFY"
+        and "revision" in image
+        and (image.get("state") or {}).get("S") == "awaiting"
+    )
+    if record.get("eventName") != "INSERT" and not revised:
+        return None
     sk = (image.get("sk") or {}).get("S") or ""
     run_id = (image.get("run_id") or {}).get("S")
     seq = (image.get("seq") or {}).get("N")
