@@ -134,7 +134,17 @@ def test_the_api_knows_each_principal_by_role_and_the_owner(template: Template) 
     assert env["PIPELINES_RELAY_PRINCIPALS"] == RELAY
     assert env["PIPELINES_OWNER_PRINCIPALS"] == OWNER
     assert env["PIPELINES_OWNER_SLACK_USER"] == "U0OWNER1"
-    assert env["PIPELINES_ORCHESTRATOR"] == "example-agent-dev-pipelines-orchestrator"
+    # The alias, never the bare function: a durable function can't be invoked unqualified.
+    assert env["PIPELINES_ORCHESTRATOR"] == {
+        "Fn::Join": [
+            "",
+            [
+                "arn:",
+                {"Ref": "AWS::Partition"},
+                ":lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-orchestrator:live",
+            ],
+        ]
+    }
     assert env["PIPELINES_PORTAL_URL"] == "https://portal.example.com"
 
 

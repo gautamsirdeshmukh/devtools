@@ -17,6 +17,8 @@ from urllib.parse import parse_qsl, urlsplit
 
 from botocore.exceptions import ClientError
 
+from strandly.ops.pipelines.runs import is_qualified
+
 
 def client_error(code: str, operation: str = "Operation") -> ClientError:
     return ClientError({"Error": {"Code": code, "Message": code}}, operation)
@@ -147,6 +149,10 @@ class MemoryStore:
         return self.started_at
 
 
+#: The orchestrator's alias ARN, as the stack gives it to every invoker.
+ORCHESTRATOR = "arn:aws:lambda:us-east-1:111111111111:function:example-pipelines-orchestrator:live"
+
+
 class FakeLambda:
     """Records invokes and callbacks; ``statuses`` answers ListDurableExecutionsByFunction."""
 
@@ -161,6 +167,9 @@ class FakeLambda:
     def invoke(self, **kwargs: Any) -> dict[str, Any]:
         if self.invoke_error is not None:
             raise self.invoke_error
+        # Like Lambda: a durable function is never invoked through an unqualified ARN.
+        if "DurableExecutionName" in kwargs and not is_qualified(kwargs["FunctionName"]):
+            raise client_error("InvalidParameterValueException", "Invoke")
         self.invokes.append(kwargs)
         return {"StatusCode": 202}
 

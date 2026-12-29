@@ -449,3 +449,50 @@ def test_the_agent_bedrock_role_can_only_call_bedrock(template: Template) -> Non
 def test_the_role_arns_are_outputs(template: Template) -> None:
     outputs = template.to_json()["Outputs"]
     assert {"WorkerRoleArn", "AgentBedrockRoleArn"} <= set(outputs)
+
+
+ORCHESTRATOR_ARN = (
+    "arn:aws:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-orchestrator"
+)
+
+
+def _env_of(t: Template, function_name: str) -> dict[str, Any]:
+    (fn,) = t.find_resources(
+        "AWS::Lambda::Function", {"Properties": {"FunctionName": function_name}}
+    ).values()
+    return {k: _render(v) for k, v in fn["Properties"]["Environment"]["Variables"].items()}
+
+
+def test_every_deploy_moves_the_live_alias_to_a_new_orchestrator_version(
+    template: Template,
+) -> None:
+    (alias,) = template.find_resources("AWS::Lambda::Alias").values()
+    assert alias["Properties"]["Name"] == "live"
+    version_ref = alias["Properties"]["FunctionVersion"]["Fn::GetAtt"]
+    assert version_ref[1] == "Version"
+    (version,) = template.find_resources("AWS::Lambda::Version").values()
+    assert version_ref[0] in template.to_json()["Resources"]
+    assert version["Properties"]["FunctionName"]["Ref"].startswith("Orchestrator")
+
+
+def test_every_invoker_starts_runs_through_the_alias(template: Template) -> None:
+    live = f"{ORCHESTRATOR_ARN}:live"
+    # The orchestrator starts epic units through it, and the API and the trigger poller start
+    # every other run through it: a durable function can't be invoked unqualified.
+    assert (
+        _env_of(template, "example-agent-dev-pipelines-orchestrator")[
+            "PIPELINES_ORCHESTRATOR_ALIAS_ARN"
+        ]
+        == live
+    )
+    for fn in ("example-agent-dev-pipelines-api", "example-agent-dev-pipelines-triggers"):
+        assert _env_of(template, fn)["PIPELINES_ORCHESTRATOR"] == live, fn
+    starts = [
+        st
+        for res in template.find_resources("AWS::IAM::Policy").values()
+        for st in res["Properties"]["PolicyDocument"]["Statement"]
+        if st.get("Sid") == "StartAndReadRuns"
+    ]
+    assert len(starts) == 2
+    for st in starts:
+        assert live in [_render(r) for r in st["Resource"]]
