@@ -194,6 +194,9 @@ class PipelinesStack(Stack):
             encryption=s3.BucketEncryption.S3_MANAGED,
             enforce_ssl=True,
             removal_policy=RemovalPolicy.RETAIN,
+            # Versioned: an artifact overwritten under the same key (as a stopped attempt once
+            # replaced an earlier attempt's transcripts) keeps its earlier version as evidence.
+            versioned=True,
             lifecycle_rules=[
                 s3.LifecycleRule(
                     id="age-out-run-artifacts",
@@ -205,6 +208,14 @@ class PipelinesStack(Stack):
                     ],
                     expiration=ARTIFACT_RETENTION,
                     abort_incomplete_multipart_upload_after=Duration.days(7),
+                    # Earlier versions age out like current ones.
+                    noncurrent_version_transitions=[
+                        s3.NoncurrentVersionTransition(
+                            storage_class=s3.StorageClass.INFREQUENT_ACCESS,
+                            transition_after=ARTIFACT_INFREQUENT_ACCESS,
+                        )
+                    ],
+                    noncurrent_version_expiration=ARTIFACT_RETENTION,
                 )
             ],
         )
