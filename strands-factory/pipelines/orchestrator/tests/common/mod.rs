@@ -411,6 +411,27 @@ impl Run {
         self.events().into_iter().map(|e| e.kind).collect()
     }
 
+    /// The run's notices, in order: the milestones that wake the agent in the origin
+    /// conversation.
+    pub fn notices(&self) -> Vec<String> {
+        self.events()
+            .into_iter()
+            .filter(|e| e.kind == "notify")
+            .map(|e| e.detail["notice"].as_str().expect("a notice").to_owned())
+            .collect()
+    }
+
+    /// The facts of the run's `n`-th notice.
+    pub fn notice_facts(&self, n: usize) -> serde_json::Value {
+        self.events()
+            .into_iter()
+            .filter(|e| e.kind == "notify")
+            .nth(n)
+            .expect("a notice")
+            .detail["facts"]
+            .clone()
+    }
+
     /// Every packet put in front of the owner, in order.
     pub fn packets(&self) -> Vec<Packet> {
         let mut stored = self.fake.packets.lock().expect("lock").clone();
@@ -464,6 +485,7 @@ pub fn request(pipeline: Pipeline, number: u64, notes: Option<&str>) -> StartRun
         dedup_key: "key".into(),
         port_target: matches!(pipeline, Pipeline::Port).then(|| "rust".to_owned()),
         parent: None,
+        origin: None,
     }
 }
 

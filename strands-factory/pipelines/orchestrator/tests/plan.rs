@@ -218,6 +218,12 @@ async fn a_design_question_blocks_implementation_until_the_owner_answers_it() {
         run.sent().last().map(String::as_str),
         Some("build/test-writer")
     );
+    // The blocking question wakes the agent; once answered, the accepted plan does too.
+    assert_eq!(run.notices()[..2], ["needs_you", "plan_ready"]);
+    assert_eq!(
+        run.notice_facts(0)["items"][0],
+        "Should a retry reset the timeout?"
+    );
 }
 
 #[tokio::test]

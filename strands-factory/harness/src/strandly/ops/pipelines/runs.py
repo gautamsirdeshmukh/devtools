@@ -76,6 +76,7 @@ class Runs:
         dedup_key: str,
         now: str,
         port_target: Any = None,
+        origin: Any = None,
     ) -> tuple[str, bool]:
         """Start the run for ``dedup_key`` once; returns its id and whether this call created it.
 
@@ -88,6 +89,7 @@ class Runs:
             trigger=trigger,
             dedup_key=dedup_key,
             port_target=port_target,
+            origin=origin,
         )
         run_id = start["run_id"]
         payload = model.canonical_json(start)
@@ -100,6 +102,8 @@ class Runs:
                 "notes": start["notes"],
                 "trigger": trigger,
                 "dedup_key": dedup_key,
+                # Where notifications go: read by the notifier from here, never from a payload.
+                "origin": start["origin"],
                 "start": payload,
                 "invoked": False,
             }

@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_durable_execution_sdk::{BoxError, CallbackErrorKind, OperationErrorKind};
-use pipelines_protocol::inputs::{BranchRef, ParentRef, StartRun};
+use pipelines_protocol::inputs::{BranchRef, Notice, ParentRef, StartRun};
 use pipelines_protocol::job::Artifact;
 use pipelines_protocol::packet::{Digest, DigestUnit, UnitStatus};
 use pipelines_protocol::roles::{Coverage, PlanSet};
@@ -202,6 +202,13 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             json!({ "end": "epic", "published": published, "units": status.len() }),
         )
         .await?;
+        let ends: BTreeMap<&str, &UnitStatus> =
+            status.iter().map(|(id, s)| (id.as_str(), s)).collect();
+        self.notify(
+            Notice::Finished,
+            json!({ "published": published, "units": status.len(), "ends": ends }),
+        )
+        .await?;
         Ok(RunOutcome::Epic {
             published,
             units: status.len(),
@@ -278,6 +285,8 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                     plan_set: set.clone(),
                     start_from,
                 }),
+                // A unit's needs-you notices go back to where the epic was asked for.
+                origin: brief.start.origin.clone(),
             };
             let packets = self.services.packets.clone();
             let parent = self.id.clone();

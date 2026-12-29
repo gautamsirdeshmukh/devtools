@@ -105,9 +105,14 @@ async fn the_happy_path_plans_tests_first_implements_reviews_and_publishes_on_ap
     assert_eq!(run.published(), [1]);
     let kinds = run.kinds();
     assert_eq!(
-        kinds[kinds.len() - 4..],
-        ["decided", "dispatched", "completed", "ended"]
+        kinds[kinds.len() - 5..],
+        ["decided", "dispatched", "completed", "ended", "notify"]
     );
+    // The origin conversation hears when the plan is accepted and when everything is published;
+    // a routine Ready packet is delivered as a packet, not as a notice.
+    assert_eq!(run.notices(), ["plan_ready", "finished"]);
+    assert_eq!(run.notice_facts(0)["units"], 1);
+    assert_eq!(run.notice_facts(1)["published"], 2);
 }
 
 #[tokio::test]
@@ -406,6 +411,12 @@ async fn a_stall_tries_every_angle_in_order_then_escalates_to_the_owner() {
     let kinds = run.kinds();
     assert_eq!(kinds.iter().filter(|k| *k == "stalled").count(), 3);
     assert_eq!(kinds.iter().filter(|k| *k == "escalated").count(), 1);
+    // Out of angles: the owner is told in the origin conversation, and nothing finished.
+    assert_eq!(run.notices(), ["plan_ready", "needs_you"]);
+    assert_eq!(
+        run.notice_facts(1)["headline"],
+        "Stopped: stuck on 1 open items after every angle (#12)"
+    );
 }
 
 #[tokio::test]
@@ -456,6 +467,8 @@ async fn discard_ends_the_run_without_publishing() {
     assert_eq!(run.outcome(), Some(Ok(RunOutcome::Discarded)));
     assert!(run.published().is_empty());
     assert_eq!(run.kinds().last().map(String::as_str), Some("ended"));
+    // The owner discarded it themselves: nothing was published, so there is no finished notice.
+    assert_eq!(run.notices(), ["plan_ready"]);
 }
 
 #[tokio::test]

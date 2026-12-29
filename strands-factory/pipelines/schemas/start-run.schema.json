@@ -48,6 +48,129 @@
       ],
       "type": "object"
     },
+    "Origin": {
+      "description": "Where a run was asked for, recorded so its notifications return to that conversation.",
+      "oneOf": [
+        {
+          "description": "A Slack conversation with the agent.",
+          "properties": {
+            "channel": {
+              "description": "The channel, a DM for the owner.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "slack",
+              "type": "string"
+            },
+            "session_id": {
+              "description": "The agent session of that thread.",
+              "type": "string"
+            },
+            "team": {
+              "description": "The Slack team.",
+              "type": "string"
+            },
+            "thread_ts": {
+              "description": "The thread the request was made in.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "team",
+            "channel",
+            "session_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A GitHub issue or pull request. Notifications go to the owner's Slack DM; nothing is\nwritten to GitHub.",
+          "properties": {
+            "comment_id": {
+              "description": "The comment that asked, when a mention asked.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "github",
+              "type": "string"
+            },
+            "number": {
+              "description": "The issue or pull request.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "description": "`owner/repo`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "repo",
+            "number"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A portal chat session.",
+          "properties": {
+            "kind": {
+              "const": "portal",
+              "type": "string"
+            },
+            "session_id": {
+              "description": "The agent session.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "session_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Strands Desktop or a direct API call.",
+          "properties": {
+            "kind": {
+              "const": "desktop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A scheduled job.",
+          "properties": {
+            "job_id": {
+              "description": "The job.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "schedule",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "job_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ParentRef": {
       "description": "A unit run's link to its epic.",
       "properties": {
@@ -153,6 +276,18 @@
         "string",
         "null"
       ]
+    },
+    "origin": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Origin"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Where the run was asked for: the conversation its notifications go back to. `None` is\nthe owner's Slack DM."
     },
     "parent": {
       "anyOf": [
