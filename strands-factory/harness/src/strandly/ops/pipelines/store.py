@@ -120,6 +120,29 @@ class Store:
     def update_run(self, run_id: str, **values: Any) -> None:
         self._update({"pk": run_pk(run_id), "sk": "run"}, values)
 
+    def advance_attempt(self, run_id: str, attempt: int, previous: dict[str, Any]) -> bool:
+        """Move the run from ``attempt`` to the next one, keeping ``previous`` in its
+        ``attempts``; ``False`` when the run is no longer at ``attempt`` (another redrive won)."""
+        current = "attribute_not_exists(attempt)" if attempt == 0 else "attempt = :at"
+        values: dict[str, Any] = {":next": attempt + 1, ":prev": [previous], ":empty": []}
+        if attempt:
+            values[":at"] = attempt
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key=_attrs({"pk": run_pk(run_id), "sk": "run"}),
+                UpdateExpression=(
+                    "SET attempt = :next, attempts = list_append(if_not_exists(attempts, :empty), :prev)"
+                ),
+                ConditionExpression=f"attribute_exists(pk) AND {current}",
+                ExpressionAttributeValues=_attrs(values),
+            )
+        except Exception as e:
+            if _conditional_failed(e):
+                return False
+            raise
+        return True
+
     def list_runs(self, limit: int, cursor: str | None) -> tuple[list[dict[str, Any]], str | None]:
         args: dict[str, Any] = {
             "TableName": self._table,

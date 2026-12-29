@@ -33,6 +33,11 @@ pub struct RunEvent {
 pub trait RunLog: Clone + Send + Sync + 'static {
     /// Stores `event`. Storing the same `(run_id, seq)` twice keeps one event.
     fn put(&self, event: RunEvent) -> impl Future<Output = Result<(), BoxError>> + Send;
+
+    /// The sequence number after the last event the pipeline recorded for `run_id` (0 for a
+    /// new run), so a redriven run's next attempt appends to its log instead of overwriting it.
+    /// Executor items, at or above [`pipelines_protocol::EXECUTOR_SEQ_BASE`], don't count.
+    fn next_seq(&self, run_id: &str) -> impl Future<Output = Result<u32, BoxError>> + Send;
 }
 
 /// Stores run events in `DynamoDB`: partition key `run_id`, sort key `seq`, and `at`, when the
@@ -73,6 +78,33 @@ impl RunLog for DynamoRunLog {
         }
         request.send().await?;
         Ok(())
+    }
+
+    async fn next_seq(&self, run_id: &str) -> Result<u32, BoxError> {
+        let last = self
+            .client
+            .query()
+            .table_name(&self.table)
+            .key_condition_expression("run_id = :run AND seq < :executors")
+            .expression_attribute_values(":run", AttributeValue::S(run_id.to_owned()))
+            .expression_attribute_values(
+                ":executors",
+                AttributeValue::N(pipelines_protocol::EXECUTOR_SEQ_BASE.to_string()),
+            )
+            .projection_expression("seq")
+            .scan_index_forward(false)
+            .limit(1)
+            .consistent_read(true)
+            .send()
+            .await?;
+        let Some(seq) = last.items().first().and_then(|item| item.get("seq")) else {
+            return Ok(0);
+        };
+        Ok(seq
+            .as_n()
+            .map_err(|_| "run event seq is not a number")?
+            .parse::<u32>()?
+            + 1)
     }
 }
 

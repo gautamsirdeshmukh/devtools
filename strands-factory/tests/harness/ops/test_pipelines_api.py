@@ -30,7 +30,7 @@ from strandly.ops.pipelines.api import (
     serve,
 )
 from strandly.ops.pipelines.decisions import Decisions
-from strandly.ops.pipelines.runs import Runs
+from strandly.ops.pipelines.runs import Runs, RunStartFailed
 from strandly.ops.pipelines.tokens import TTL_SECONDS, InvalidToken, Tokens
 
 NOW = 1_800_000_000
@@ -47,9 +47,10 @@ class Harness:
         self.lambda_ = FakeLambda()
         self.kms = FakeKms()
         self.tokens = Tokens(self.kms, "key-1")
+        self.runs = Runs(self.store, self.lambda_, ORCHESTRATOR)  # type: ignore[arg-type]
         self.api = Api(
             self.store,  # type: ignore[arg-type]
-            Runs(self.store, self.lambda_, ORCHESTRATOR),  # type: ignore[arg-type]
+            self.runs,
             Decisions(self.store, self.lambda_),  # type: ignore[arg-type]
             Settings(
                 repos=frozenset({"acme/widgets"}),
@@ -277,6 +278,78 @@ def test_an_unqualified_orchestrator_is_refused_at_cold_start() -> None:
     unqualified = ORCHESTRATOR.rsplit(":", 1)[0]
     with pytest.raises(ValueError, match="version or alias"):
         Runs(MemoryStore(), FakeLambda(), unqualified)  # type: ignore[arg-type]
+
+
+LATER = "2026-12-28T00:00:00Z"
+
+
+def _failed_run(h: Harness) -> str:
+    h.call("POST", "runs", OWNER, START)
+    run_id = model.run_id_for("desktop:turn-1")
+    h.lambda_.statuses[run_id] = "FAILED"
+    return run_id
+
+
+def test_a_failed_run_is_redriven_as_a_new_attempt_with_the_stored_request(h: Harness) -> None:
+    run_id = _failed_run(h)
+    runs = h.runs
+    assert runs.status(h.store.runs[run_id]) == "FAILED"
+    assert runs.redrive(run_id, LATER) == 1
+    first, second = h.lambda_.invokes
+    # Lambda answers a name it has seen with that execution, so the attempt gets its own name;
+    # the payload (run id, dedup key) is the stored one, so nothing is duplicated.
+    assert second["DurableExecutionName"] == f"{run_id}-r1"
+    assert second["Payload"] == first["Payload"]
+    assert second["FunctionName"] == ORCHESTRATOR
+    run = h.store.runs[run_id]
+    assert (run["attempt"], run["status"], run["error"]) == (1, "INVOKED", None)
+    assert run["attempts"] == [{"attempt": 0, "status": "FAILED", "error": None, "until": LATER}]
+    # Status now follows the new attempt's execution.
+    assert runs.status(h.store.runs[run_id]) == "PENDING"
+    h.lambda_.statuses[f"{run_id}-r1"] = "RUNNING"
+    assert runs.status(h.store.runs[run_id]) == "RUNNING"
+    # The same dedup key still names the same run, with no new execution.
+    assert h.call("POST", "runs", OWNER, START) == (200, {"run_id": run_id, "created": False})
+    assert len(h.lambda_.invokes) == 2
+
+
+def test_only_a_run_that_ended_badly_is_redriven(h: Harness) -> None:
+    h.call("POST", "runs", OWNER, START)
+    run_id = model.run_id_for("desktop:turn-1")
+    runs = h.runs
+    for status in ("RUNNING", "SUCCEEDED"):
+        h.lambda_.statuses[run_id] = status
+        with pytest.raises(model.InvalidRequest, match=status):
+            runs.redrive(run_id, LATER)
+    h.store.runs[run_id]["status"] = "FAILED"
+    h.store.add_digest(run_id, {"headline": "3 units"})
+    with pytest.raises(model.InvalidRequest, match="reached the owner"):
+        runs.redrive(run_id, LATER)
+    with pytest.raises(model.InvalidRequest, match="no such run"):
+        runs.redrive("r-missing", LATER)
+    assert len(h.lambda_.invokes) == 1
+
+
+def test_a_concurrent_redrive_loses_and_starts_nothing(h: Harness) -> None:
+    run_id = _failed_run(h)
+    runs = h.runs
+    stale = h.store.get_run(run_id)
+    runs.redrive(run_id, LATER)
+    # A second redrive that read the run before the first advanced it is refused.
+    assert not h.store.advance_attempt(run_id, int(stale.get("attempt") or 0), {})
+    assert len(h.lambda_.invokes) == 2
+
+
+def test_a_redrive_that_never_reached_lambda_leaves_the_run_failed(h: Harness) -> None:
+    run_id = _failed_run(h)
+    h.lambda_.invoke_error = client_error("TooManyRequestsException", "Invoke")
+    with pytest.raises(RunStartFailed, match="TooManyRequests"):
+        h.runs.redrive(run_id, LATER)
+    run = h.store.runs[run_id]
+    assert run["status"] == "FAILED" and "TooManyRequests" in run["error"]
+    h.lambda_.invoke_error = None
+    assert h.runs.redrive(run_id, LATER) == 2
+    assert h.lambda_.invokes[-1]["DurableExecutionName"] == f"{run_id}-r2"
 
 
 def test_lambda_already_running_the_execution_counts_as_started(h: Harness) -> None:

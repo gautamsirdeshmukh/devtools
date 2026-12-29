@@ -91,6 +91,16 @@ impl RunLog for Fake {
         }
         Ok(())
     }
+
+    async fn next_seq(&self, run_id: &str) -> Result<u32, BoxError> {
+        let log = self.log.lock().expect("lock");
+        Ok(log
+            .iter()
+            .filter(|e| e.run_id == run_id)
+            .map(|e| e.seq + 1)
+            .max()
+            .unwrap_or(0))
+    }
 }
 
 impl PacketStore for Fake {
@@ -281,6 +291,12 @@ impl Harness {
     /// The publish job of packet `n` completes.
     pub fn publish(&mut self, n: u32) -> &mut Self {
         self.result(&format!("publish-{n}/publish"), None, Vec::new())
+    }
+
+    /// A new execution of the same run against the same services, as a redrive starts.
+    pub fn redrive(&mut self) -> &mut Self {
+        self.runner = Some(LocalRunner::new().max_invocations(5000));
+        self
     }
 
     /// Runs `request` to its end, or to the first callback with no reply.

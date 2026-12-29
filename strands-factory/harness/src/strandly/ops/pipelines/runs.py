@@ -17,6 +17,16 @@ from strandly.ops.pipelines.store import Store
 logger = logging.getLogger(__name__)
 
 TERMINAL = frozenset({"SUCCEEDED", "FAILED", "TIMED_OUT", "STOPPED"})
+#: How a run can end that a redrive may start again.
+REDRIVABLE = frozenset({"FAILED", "TIMED_OUT", "STOPPED"})
+
+
+def execution_name(run_id: str, attempt: int) -> str:
+    """The durable execution of a run's ``attempt``: the run id for the first, then
+    ``<run_id>-r<attempt>`` (Lambda returns an existing execution for a name it has seen)."""
+    return run_id if attempt == 0 else f"{run_id}-r{attempt}"
+
+
 #: Lambda's answer to a name already used with a different payload: the run exists.
 _ALREADY_STARTED = "DurableExecutionAlreadyStartedException"
 
@@ -113,6 +123,40 @@ class Runs:
         logger.info("pipelines: run %s (%s) started by %s", run_id, start["pipeline"], trigger)
         return run_id, created
 
+    def redrive(self, run_id: str, now: str) -> int:
+        """Start a run that ended in failure again, as a new attempt; returns the attempt.
+
+        Lambda answers a durable name it has seen, with the same payload, with that existing
+        execution, so attempt ``n`` runs as execution ``<run_id>-r<n>`` with the stored request:
+        the same run id, payload and dedup key, so nothing is duplicated. Earlier attempts stay
+        in Lambda and on the run item, and the orchestrator appends to the run's log. Only a run
+        that never reached the owner (no packet, no digest) is redriven. Raises :class:`~strandly.ops.pipelines.model.InvalidRequest`
+        for a run that isn't over or didn't fail, and when another redrive got there first.
+        """
+        run = self._store.get_run(run_id)
+        if run is None:
+            raise model.InvalidRequest("no such run")
+        status = self.status(run)
+        if status not in REDRIVABLE:
+            raise model.InvalidRequest(f"only a failed run can be redriven; this one is {status}")
+        if self._store.packets(run_id) or self._store.get_digest(run_id):
+            # A new attempt would number its packets and digest from the start again, over what
+            # the owner was shown; such a run is the owner's to decide on, not to redrive.
+            raise model.InvalidRequest("this run reached the owner; it can't be redriven")
+        attempt = int(run.get("attempt") or 0)
+        previous = {"attempt": attempt, "status": status, "error": run.get("error"), "until": now}
+        if not self._store.advance_attempt(run_id, attempt, previous):
+            raise model.InvalidRequest("this run is already being redriven")
+        try:
+            self._invoke(execution_name(run_id, attempt + 1), run["start"])
+        except Exception as e:
+            error = f"{type(e).__name__}: {e}"[:1000]
+            self._store.update_run(run_id, status="FAILED", error=error)
+            raise RunStartFailed(f"run {run_id} could not be redriven: {error}") from e
+        self._store.update_run(run_id, invoked=True, status="INVOKED", error=None)
+        logger.info("pipelines: run %s redriven as attempt %d", run_id, attempt + 1)
+        return attempt + 1
+
     def status(self, run: dict[str, Any]) -> str:
         """The run's durable execution status; ``PENDING`` until Lambda has the execution."""
         if run.get("status") in TERMINAL:
@@ -120,7 +164,9 @@ class Runs:
         if not run.get("invoked"):
             return "PENDING"
         response = self._lambda.list_durable_executions_by_function(
-            FunctionName=self._function, DurableExecutionName=run["run_id"], MaxItems=1
+            FunctionName=self._function,
+            DurableExecutionName=execution_name(run["run_id"], int(run.get("attempt") or 0)),
+            MaxItems=1,
         )
         executions = response.get("DurableExecutions") or []
         if not executions:

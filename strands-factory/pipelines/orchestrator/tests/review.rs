@@ -4,6 +4,7 @@
 
 mod common;
 
+use aws_durable_execution_sdk::test_util::CallbackReply;
 use common::*;
 use pipelines_orchestrator::RunOutcome;
 use pipelines_protocol::gates::Gate;
@@ -471,4 +472,36 @@ async fn a_dismissed_thread_dispute_still_posts_its_reply() {
         comment_id: 901,
         body: "thread-901 is out of scope".into()
     }));
+}
+
+#[tokio::test]
+async fn a_redriven_run_appends_to_its_log_instead_of_overwriting_it() {
+    let failed = || {
+        CallbackReply::failure(aws_durable_execution_sdk::test_util::CallbackFailure::new(
+            "Failed",
+            "creating /mnt/workspace/gates: Operation not permitted",
+        ))
+    };
+    let mut h = Harness::default();
+    h.reply("intake/intake", failed());
+    let first = h.run(review_own()).await;
+    assert!(matches!(first.outcome(), Some(Err(_))));
+    assert_eq!(first.kinds(), ["started", "dispatched", "failed"]);
+
+    h.redrive().reply("intake/intake", failed());
+    let second = h.run(review_own()).await;
+    assert!(matches!(second.outcome(), Some(Err(_))));
+    let seqs: Vec<u32> = second.events().iter().map(|e| e.seq).collect();
+    assert_eq!(seqs, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(
+        second.kinds(),
+        [
+            "started",
+            "dispatched",
+            "failed",
+            "started",
+            "dispatched",
+            "failed"
+        ]
+    );
 }

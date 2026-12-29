@@ -150,6 +150,19 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         }
     }
 
+    /// Continues the run's log after any earlier attempt's events (a redrive starts a new
+    /// execution of the same run).
+    pub(crate) async fn resume(&mut self) -> Result<(), BoxError> {
+        let log = self.services.log.clone();
+        let id = self.id.clone();
+        self.seq = self
+            .ctx
+            .step(move |_| async move { log.next_seq(&id).await })
+            .name("log/resume")
+            .await?;
+        Ok(())
+    }
+
     /// Records when the run started.
     pub(crate) async fn start(&mut self) -> Result<(), BoxError> {
         self.started = self.clock("clock/start".into()).await?;
