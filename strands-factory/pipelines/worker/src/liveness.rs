@@ -29,16 +29,21 @@ pub struct Heartbeat {
 }
 
 impl Heartbeat {
-    /// Writes the object once; `running` is how many jobs are running now.
+    /// Writes the object once; `running` is how many jobs are running now, and `stopping` says
+    /// the worker is shutting down on purpose (a restart), so the AWS-side check gives it a grace
+    /// period before calling it offline.
     ///
     /// # Errors
     ///
     /// Returns the store's error.
-    pub async fn beat(&self, running: usize) -> Result<(), String> {
+    pub async fn beat(&self, running: usize, stopping: bool) -> Result<(), String> {
         let at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let body = serde_json::json!({ "worker": self.id, "at": at, "running": running });
+        let mut body = serde_json::json!({ "worker": self.id, "at": at, "running": running });
+        if stopping {
+            body["stopping"] = serde_json::Value::Bool(true);
+        }
         self.store
             .put(&heartbeat_key(&self.id), body.to_string().into_bytes())
             .await
@@ -46,17 +51,21 @@ impl Heartbeat {
             .map_err(|e| e.to_string())
     }
 
-    /// Beats until `shutdown` fires. A failed write is logged and retried on the next beat: a
-    /// missing heartbeat is exactly the signal the AWS side watches for.
+    /// Beats until `shutdown` fires, then writes one last `stopping` beat. A failed write is
+    /// logged and retried on the next beat: a missing heartbeat is exactly the signal the AWS side
+    /// watches for.
     pub async fn run(self, running: impl Fn() -> usize + Send, shutdown: CancellationToken) {
         loop {
-            if let Err(error) = self.beat(running()).await {
+            if let Err(error) = self.beat(running(), false).await {
                 tracing::warn!(%error, "heartbeat write failed");
             }
             tokio::select! {
-                () = shutdown.cancelled() => return,
+                () = shutdown.cancelled() => break,
                 () = tokio::time::sleep(self.interval) => {}
             }
+        }
+        if let Err(error) = self.beat(running(), true).await {
+            tracing::warn!(%error, "stopping heartbeat write failed");
         }
     }
 }
@@ -94,7 +103,7 @@ mod tests {
             id: "desktop".into(),
             interval: Duration::from_secs(60),
         };
-        heartbeat.beat(3).await?;
+        heartbeat.beat(3, false).await?;
         let written = store.0.lock().map_err(|e| e.to_string())?.clone();
         assert_eq!(written.len(), 1);
         assert_eq!(written[0].0, "workers/desktop/heartbeat.json");
@@ -103,6 +112,7 @@ mod tests {
         assert_eq!(body["worker"], "desktop");
         assert_eq!(body["running"], 3);
         assert!(body["at"].as_u64().is_some_and(|at| at > 0));
+        assert!(body.get("stopping").is_none());
         Ok(())
     }
 
@@ -120,8 +130,16 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(55)).await;
         stop.cancel();
         task.await.map_err(|e| e.to_string())?;
-        let beats = store.0.lock().map_err(|e| e.to_string())?.len();
-        assert!(beats >= 3, "{beats} beats");
+        let written = store.0.lock().map_err(|e| e.to_string())?.clone();
+        assert!(written.len() >= 3, "{} beats", written.len());
+        let stopping = |bytes: &[u8]| {
+            serde_json::from_slice::<serde_json::Value>(bytes)
+                .ok()
+                .and_then(|body| body.get("stopping").and_then(serde_json::Value::as_bool))
+        };
+        let (last, earlier) = written.split_last().ok_or("no beats")?;
+        assert_eq!(stopping(&last.1), Some(true), "the last beat announces the stop");
+        assert!(earlier.iter().all(|(_, b)| stopping(b).is_none()));
         Ok(())
     }
 }
