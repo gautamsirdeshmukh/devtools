@@ -130,10 +130,15 @@ def test_the_runtime_gets_a_handle_and_a_key_never_the_callback_id(env: Env) -> 
     job = env.store.get_checks_job(RUN, sealed["callback_id"])
     assert job["callback_id"] == CALLBACK and job["state"] == "sent"
     assert job["downloads"] == ["s3://artifacts/runs/r/plan.json"]
-    # The session's deletion moves with every job; the runtime no longer schedules it.
-    (schedule,) = env.scheduler.schedules.values()
-    assert schedule["Name"] == schedule_name("cp-1", invoke["runtimeSessionId"])
-    assert schedule["ScheduleExpression"] == "at(2027-01-16T08:00:00)"
+    # The runner's and the checks-exec session's deletions move with every job; the runtimes
+    # schedule nothing themselves.
+    names = {
+        schedule_name("cp-1", invoke["runtimeSessionId"]),
+        schedule_name("cp-1", session_id(RUN, "exec")),
+    }
+    assert set(env.scheduler.schedules) == names
+    for schedule in env.scheduler.schedules.values():
+        assert schedule["ScheduleExpression"] == "at(2027-01-16T08:00:00)"
 
 
 def test_a_resent_job_keeps_its_handle_key_and_record(env: Env) -> None:

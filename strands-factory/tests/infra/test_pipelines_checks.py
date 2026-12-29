@@ -90,9 +90,48 @@ def template(tmp_path: Path) -> Template:
     return Template.from_stack(_stack(tmp_path))
 
 
-def _runtime(t: Template) -> dict[str, Any]:
-    (runtime,) = t.find_resources("AWS::BedrockAgentCore::Runtime").values()
-    return runtime["Properties"]
+RUNNER = "example_agent_dev_pipeline_checks"
+EXEC = "example_agent_dev_pipeline_checks_exec"
+
+
+def _runtime(t: Template, name: str = RUNNER) -> dict[str, Any]:
+    (runtime,) = [
+        r["Properties"]
+        for r in t.find_resources("AWS::BedrockAgentCore::Runtime").values()
+        if r["Properties"]["AgentRuntimeName"] == name
+    ]
+    return runtime
+
+
+def _runtime_id(t: Template, name: str) -> str:
+    (rid,) = [
+        rid
+        for rid, r in t.find_resources("AWS::BedrockAgentCore::Runtime").items()
+        if r["Properties"]["AgentRuntimeName"] == name
+    ]
+    return rid
+
+
+def _actions(statements: dict[str, dict[str, Any]]) -> set[str]:
+    return {
+        a
+        for st in statements.values()
+        for a in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])
+    }
+
+
+#: What the L2 adds to every runtime role: the image pull, log/metric/trace writes and workload
+#: identity tokens.
+_L2 = ("ecr:", "logs:", "xray:", "cloudwatch:", "bedrock-agentcore:GetWorkloadAccessToken")
+_BEDROCK = {
+    "bedrock:InvokeModel",
+    "bedrock:InvokeModelWithResponseStream",
+    "bedrock:Converse",
+    "bedrock:ConverseStream",
+    "bedrock:CountTokens",
+    "bedrock:ListInferenceProfiles",
+    "bedrock:GetInferenceProfile",
+}
 
 
 def _role_statements(t: Template, role_name: str) -> dict[str, dict[str, Any]]:
@@ -154,9 +193,11 @@ def test_checks_instances_get_an_egress_only_security_group(template: Template) 
     ]
 
 
-def test_runtime_runs_on_the_provider_with_the_workspace_mounted(template: Template) -> None:
-    runtime = _runtime(template)
-    assert runtime["AgentRuntimeName"] == "example_agent_dev_pipeline_checks"
+@pytest.mark.parametrize("name", [RUNNER, EXEC])
+def test_both_runtimes_run_on_the_provider_with_a_workspace_mounted(
+    template: Template, name: str
+) -> None:
+    runtime = _runtime(template, name)
     assert "NetworkConfiguration" not in runtime
     assert runtime["CapacityProviderConfiguration"]["CapacityProviderArn"]["Fn::GetAtt"][1] == "Arn"
     assert runtime["FilesystemConfigurations"] == [
@@ -167,58 +208,51 @@ def test_runtime_runs_on_the_provider_with_the_workspace_mounted(template: Templ
         "MaxLifetime": 1_209_600,
     }
     assert runtime["ProtocolConfiguration"] == "HTTP"
+    # The same image: one asset.
+    assert runtime["AgentRuntimeArtifact"] == _runtime(template)["AgentRuntimeArtifact"]
 
 
-def test_runtime_environment_names_only_the_relay(template: Template) -> None:
+def test_the_runner_names_only_the_relay_and_checks_exec(template: Template) -> None:
     env = _runtime(template)["EnvironmentVariables"]
-    # No bucket, secret or schedule: the runtime reaches none of them.
+    # No bucket, secret or schedule: the runner reaches none of them.
     assert env == {
         "AWS_REGION": "us-east-1",
         "GATES_RELAY_FUNCTION": "example-agent-dev-pipelines-checks-relay",
+        "GATES_EXEC_RUNTIME_ARN": {"Fn::GetAtt": [_runtime_id(template, EXEC), "AgentRuntimeArn"]},
+    }
+    assert _runtime(template, EXEC)["EnvironmentVariables"] == {
+        "AWS_REGION": "us-east-1",
+        "GATES_EXEC_MODE": "1",
     }
 
 
-def test_exec_role_holds_nothing_worth_stealing(template: Template) -> None:
+def test_the_runner_role_holds_the_relay_and_checks_exec_commands_only(template: Template) -> None:
     statements = _exec_statements(template)
-    assert set(statements) >= {"InvokeChecksRelay", "BedrockInvoke", "ReadInferenceProfiles"}
-    actions = {
-        a
-        for st in statements.values()
-        for a in (st["Action"] if isinstance(st["Action"], list) else [st["Action"]])
-    }
-    # The L2 adds the image pull, log/metric/trace writes and workload identity tokens; nothing else.
-    unexpected = {
-        a
-        for a in actions
-        if not a.startswith(
-            ("ecr:", "logs:", "xray:", "cloudwatch:", "bedrock-agentcore:GetWorkloadAccessToken")
-        )
-        and a
-        not in {
-            "lambda:InvokeFunction",
-            "bedrock:InvokeModel",
-            "bedrock:InvokeModelWithResponseStream",
-            "bedrock:Converse",
-            "bedrock:ConverseStream",
-            "bedrock:CountTokens",
-            "bedrock:ListInferenceProfiles",
-            "bedrock:GetInferenceProfile",
-            "sts:GetCallerIdentity",
-        }
+    actions = _actions(statements)
+    unexpected = {a for a in actions if not a.startswith(_L2)} - {
+        "lambda:InvokeFunction",
+        "bedrock-agentcore:InvokeAgentRuntimeCommand",
+        "sts:GetCallerIdentity",
     }
     assert unexpected == set()
     assert not any("*" in a for a in actions)
-    # No callbacks, S3, secrets, schedules or role passing.
-    assert not actions & {*CALLBACK_ACTIONS, "iam:PassRole"}
-    assert not any(a.startswith(("s3:", "secretsmanager:", "scheduler:", "kms:")) for a in actions)
-    relay = statements["InvokeChecksRelay"]
-    assert _render(relay["Resource"]) == (
+    # It runs no repository code, so not even model invocation; no callbacks, S3 or secrets.
+    assert not actions & {*_BEDROCK, *CALLBACK_ACTIONS, "iam:PassRole"}
+    assert _render(statements["InvokeChecksRelay"]["Resource"]) == (
         "arn:aws:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-checks-relay"
     )
+    exec_arn = {"Fn::GetAtt": [_runtime_id(template, EXEC), "AgentRuntimeArn"]}
+    assert statements["RunCommandsInChecksExec"]["Resource"] == [
+        exec_arn,
+        {"Fn::Join": ["", [exec_arn, "/*"]]},
+    ]
+
+
+def test_the_checks_exec_role_holds_model_invocation_only(template: Template) -> None:
+    statements = _role_statements(template, "example-agent-dev-pipelines-checks-run")
+    actions = _actions(statements)
+    assert {a for a in actions if not a.startswith(_L2)} == {*_BEDROCK, "sts:GetCallerIdentity"}
     assert statements["BedrockInvoke"]["Resource"][0] == "arn:aws:bedrock:*::foundation-model/*"
-    assert statements["BedrockInvoke"]["Resource"][1] == (
-        "arn:aws:bedrock:*:111111111111:inference-profile/*"
-    )
 
 
 def test_the_dispatcher_schedules_session_ttls_and_passes_only_the_ttl_role(
@@ -277,11 +311,20 @@ def test_ttl_role_may_only_delete_this_providers_sessions(template: Template) ->
     )
 
 
-def test_exec_role_trusts_only_this_runtime_in_this_account(template: Template) -> None:
+@pytest.mark.parametrize(
+    ("role", "runtime"),
+    [
+        ("example-agent-dev-pipelines-checks-exec", RUNNER),
+        ("example-agent-dev-pipelines-checks-run", EXEC),
+    ],
+)
+def test_each_role_trusts_only_its_runtime_in_this_account(
+    template: Template, role: str, runtime: str
+) -> None:
     template.has_resource_properties(
         "AWS::IAM::Role",
         {
-            "RoleName": "example-agent-dev-pipelines-checks-exec",
+            "RoleName": role,
             "AssumeRolePolicyDocument": {
                 "Statement": [
                     {
@@ -292,7 +335,7 @@ def test_exec_role_trusts_only_this_runtime_in_this_account(template: Template) 
                             "StringEquals": {"aws:SourceAccount": "111111111111"},
                             "ArnLike": {
                                 "aws:SourceArn": "arn:aws:bedrock-agentcore:us-east-1:111111111111:"
-                                "runtime/example_agent_dev_pipeline_checks*"
+                                f"runtime/{runtime}-*"
                             },
                         },
                     }
