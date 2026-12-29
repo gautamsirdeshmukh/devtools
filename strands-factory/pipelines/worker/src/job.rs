@@ -221,6 +221,18 @@ impl Worker {
         }
     }
 
+    /// The session a job runs in: its role's, or for a step scoped to a unit of an epic (an
+    /// epic's per-unit critiques, `critique-<n>-<unit>` and `dialogue-<n>-<unit>`) its role's for
+    /// that unit, so an epic's units are critiqued side by side, not one after another through
+    /// one session. Resends of a step keep its session.
+    #[must_use]
+    pub fn session_key(job: &Job) -> String {
+        match session_scope(&job.step) {
+            Some(scope) => format!("{}.{scope}", job.role),
+            None => job.role.clone(),
+        }
+    }
+
     /// The directory of `role` in `run_id`: its checkout, session and logs.
     #[must_use]
     pub fn role_dir(&self, run_id: &str, role: &str) -> PathBuf {
@@ -346,7 +358,7 @@ impl Worker {
         } = &accepted;
         let deadline = *deadline;
         let _claim = loop {
-            if let Some(claim) = self.claim(&job.run_id, &job.role) {
+            if let Some(claim) = self.claim(&job.run_id, &Self::session_key(job)) {
                 break claim;
             }
             tokio::select! {
@@ -367,7 +379,8 @@ impl Worker {
         let (asker, ask_server, _stop_asks) =
             self.start_asks(job, verdict, dirs, deadline, cancel)?;
 
-        let role_dir = self.role_dir(&job.run_id, &job.role);
+        let key = Self::session_key(job);
+        let role_dir = self.role_dir(&job.run_id, &key);
         if matches!(input.angle(), Some(Angle::FreshSession { .. })) {
             OwnSession::rotate(&role_dir)
                 .map_err(|e| format!("could not start a fresh session: {e}"))?;
@@ -375,7 +388,7 @@ impl Worker {
         let writable = [dirs.out.clone(), dirs.cache.clone(), dirs.tmp.clone()];
         let request = Request {
             definition,
-            session: SessionPlan::Own(OwnSession::new(&job.run_id, &job.role, &role_dir)),
+            session: SessionPlan::Own(OwnSession::new(&job.run_id, &key, &role_dir)),
             repo: &dirs.repo,
             writable: &writable,
             output: output.as_ref().map(|(path, _)| path.as_path()),
@@ -430,7 +443,7 @@ impl Worker {
 
     /// Prepares the role's directories and checks out the job's code.
     async fn checkout(&self, job: &Job, input: &RoleInput) -> Result<Checkout, String> {
-        let role_dir = self.role_dir(&job.run_id, &job.role);
+        let role_dir = self.role_dir(&job.run_id, &Self::session_key(job));
         let dirs = Dirs::new(&role_dir);
         dirs.prepare()
             .map_err(|e| format!("could not prepare {}: {e}", role_dir.display()))?;
@@ -811,5 +824,48 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert_eq!(stored.bytes, 3);
+    }
+}
+
+/// The unit a step is scoped to: what follows its round in `<name>-<round>-<unit>`, without a
+/// resend suffix (`-resend-<n>`). `None` for an unscoped step such as `plan-1` or `review-draft-2`.
+#[must_use]
+pub fn session_scope(step: &str) -> Option<String> {
+    let step = match step.rsplit_once("-resend-") {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => step,
+    };
+    let parts: Vec<&str> = step.split('-').collect();
+    let round = parts
+        .iter()
+        .position(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))?;
+    (round + 1 < parts.len()).then(|| parts[round + 1..].join("-"))
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::session_scope;
+
+    #[test]
+    fn per_unit_steps_have_their_own_session_and_resends_keep_it() {
+        for (step, scope) in [
+            ("plan-1", None),
+            ("critique-1", None),
+            ("review-draft-2", None),
+            ("round-3", None),
+            (
+                "critique-1-acp-cancel-pending-approval",
+                Some("acp-cancel-pending-approval"),
+            ),
+            (
+                "dialogue-1-acp-cancel-pending-approval",
+                Some("acp-cancel-pending-approval"),
+            ),
+            ("critique-2-u-3", Some("u-3")),
+            ("critique-1-acp-steering-resend-2", Some("acp-steering")),
+            ("plan-1-resend-3", None),
+        ] {
+            assert_eq!(session_scope(step).as_deref(), scope, "{step}");
+        }
     }
 }
