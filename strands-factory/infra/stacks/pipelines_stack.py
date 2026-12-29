@@ -245,6 +245,9 @@ class PipelinesStack(Stack):
                 "PIPELINES_SANDBOX_RUNTIME_ARN": checks_arn,
             },
             log_retention=logs.RetentionDays.ONE_YEAR,
+            # A run waits on its owner for days, pinned to the version it started on: a deploy
+            # that deleted the previous version would strand every run in flight.
+            current_version_options=lambda_.VersionOptions(removal_policy=RemovalPolicy.RETAIN),
         )
         own_arn = self.format_arn(
             service="lambda",
@@ -256,7 +259,7 @@ class PipelinesStack(Stack):
         # Durable functions are invoked only through a version or alias. Every deploy publishes
         # a version and moves the `live` alias to it; every invoker starts runs through the
         # alias. An execution stays pinned to the version it started on, so a redeploy never
-        # changes the code a running execution replays.
+        # changes the code a running execution replays, and old versions are kept.
         self.orchestrator_alias = lambda_.Alias(
             self,
             "OrchestratorLive",

@@ -473,6 +473,9 @@ def test_every_deploy_moves_the_live_alias_to_a_new_orchestrator_version(
     (version,) = template.find_resources("AWS::Lambda::Version").values()
     assert version_ref[0] in template.to_json()["Resources"]
     assert version["Properties"]["FunctionName"]["Ref"].startswith("Orchestrator")
+    # Executions in flight keep replaying on their version after the next deploy.
+    assert version["DeletionPolicy"] == "Retain"
+    assert version["UpdateReplacePolicy"] == "Retain"
 
 
 def test_every_invoker_starts_runs_through_the_alias(template: Template) -> None:
