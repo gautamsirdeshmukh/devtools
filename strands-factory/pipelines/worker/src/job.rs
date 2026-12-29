@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pipelines_protocol::ask::{AskAnswer, AskRequest};
 use pipelines_protocol::inputs::{Angle, RoleInput, Workspace};
@@ -193,6 +193,9 @@ fn truncate(mut text: String, max: usize) -> String {
 /// What a job has measured and stored so far, kept when it fails part way.
 #[derive(Default)]
 struct Report {
+    /// This execution of the job, in its artifacts' keys, so no later execution of the same step
+    /// (a resend, a redrive's new attempt) overwrites what this one stored.
+    instance: String,
     measured: Measured,
     claim: Option<String>,
     artifacts: Vec<Artifact>,
@@ -287,7 +290,15 @@ impl Worker {
     /// Runs `job` and reports what happened. Never fails: every failure is a
     /// [`Outcome::Failed`] result with whatever was measured before it.
     pub async fn run_job(self: &Arc<Self>, job: &Job, cancel: &CancellationToken) -> JobResult {
-        let mut report = Report::default();
+        let mut report = Report {
+            instance: format!(
+                "{:x}",
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_micros())
+            ),
+            ..Report::default()
+        };
         let outcome = match self.execute(job, cancel, &mut report).await {
             Ok(()) => Outcome::Completed,
             Err(reason) => Outcome::Failed { reason },
@@ -417,11 +428,13 @@ impl Worker {
                 let derived = kind
                     .derived(&bytes)
                     .map_err(|e| format!("could not split the output: {e}"))?;
-                report
-                    .artifacts
-                    .push(self.put(job, kind.file.to_owned(), bytes).await?);
+                report.artifacts.push(
+                    self.put(job, &report.instance, kind.file.to_owned(), bytes)
+                        .await?,
+                );
                 for (name, bytes) in derived {
-                    report.artifacts.push(self.put(job, name, bytes).await?);
+                    let stored = self.put(job, &report.instance, name, bytes).await?;
+                    report.artifacts.push(stored);
                 }
             }
             self.finish_git(
@@ -593,7 +606,10 @@ impl Worker {
                 .transcript
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            match self.put(job, format!("transcript-{name}"), bytes).await {
+            match self
+                .put(job, &report.instance, format!("transcript-{name}"), bytes)
+                .await
+            {
                 Ok(stored) => report.artifacts.push(stored),
                 Err(error) => tracing::error!(%error, "could not store a transcript"),
             }
@@ -601,14 +617,26 @@ impl Worker {
         let Ok(bytes) = serde_json::to_vec_pretty(attempts) else {
             return;
         };
-        match self.put(job, "attempts.json".into(), bytes).await {
+        match self
+            .put(job, &report.instance, "attempts.json".into(), bytes)
+            .await
+        {
             Ok(stored) => report.artifacts.push(stored),
             Err(error) => tracing::error!(%error, "could not store the attempts"),
         }
     }
 
-    async fn put(&self, job: &Job, name: String, bytes: Vec<u8>) -> Result<Artifact, String> {
-        let key = format!("runs/{}/{}/{}/{name}", job.run_id, job.step, job.role);
+    async fn put(
+        &self,
+        job: &Job,
+        instance: &str,
+        name: String,
+        bytes: Vec<u8>,
+    ) -> Result<Artifact, String> {
+        let key = format!(
+            "runs/{}/{}/{}/{instance}/{name}",
+            job.run_id, job.step, job.role
+        );
         let uri = self
             .store
             .put(&key, bytes.clone())

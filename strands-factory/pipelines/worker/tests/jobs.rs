@@ -60,12 +60,21 @@ async fn a_planner_job_measures_its_result_and_stores_its_output() -> TestResult
             "attempts.json"
         ]
     );
-    assert_eq!(
-        result.artifacts[1].uri,
-        "s3://artifacts/runs/run-1/plan/planner/plan-change.json"
+    // Under this execution's own prefix, so no later execution of the step overwrites it.
+    let uri = &result.artifacts[1].uri;
+    assert!(
+        uri.starts_with("s3://artifacts/runs/run-1/plan/planner/")
+            && uri.ends_with("/plan-change.json"),
+        "{uri}"
     );
     let plan = &result.artifacts[0];
-    assert_eq!(plan.uri, "s3://artifacts/runs/run-1/plan/planner/plan.json");
+    assert!(
+        plan.uri
+            .starts_with("s3://artifacts/runs/run-1/plan/planner/")
+            && plan.uri.ends_with("/plan.json"),
+        "{}",
+        plan.uri
+    );
     let stored = lock(&kit.store.objects)
         .get(&plan.uri)
         .cloned()
@@ -180,8 +189,9 @@ async fn a_spent_throttle_budget_jumps_to_the_last_hop() -> TestResult {
     );
     let attempts: serde_json::Value = serde_json::from_slice(
         &lock(&kit.store.objects)
-            .get("s3://artifacts/runs/run-1/plan/planner/attempts.json")
-            .cloned()
+            .iter()
+            .find(|(k, _)| k.ends_with("/plan/planner/") || k.ends_with("/attempts.json"))
+            .map(|(_, v)| v.clone())
             .unwrap_or_default(),
     )?;
     let waited: Vec<_> = attempts
@@ -572,5 +582,20 @@ async fn an_arbiter_job_runs_the_arbiter_skill_on_the_raising_role_s_definition(
     );
     assert_eq!(calls[0][3], "THE ARBITER SKILL");
     assert!(names(&result).contains(&"ruling.json".to_owned()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_later_execution_of_a_step_never_overwrites_what_an_earlier_one_stored() -> TestResult {
+    let kit = Kit::new()?;
+    kit.plan("claude", &["ok", "ok"])?;
+    let first = run(&kit, "planner", kit.planner_input(), LIMITS).await;
+    let second = run(&kit, "planner", kit.planner_input(), LIMITS).await;
+    let uris = |r: &pipelines_protocol::job::JobResult| -> Vec<String> {
+        r.artifacts.iter().map(|a| a.uri.clone()).collect()
+    };
+    for uri in uris(&first) {
+        assert!(!uris(&second).contains(&uri), "{uri} written twice");
+    }
     Ok(())
 }
