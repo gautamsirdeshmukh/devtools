@@ -5,8 +5,9 @@ variant outputs. Every agent definition is well-formed and names an existing ski
 the desktop worker loads.
 
 The skills define the role names: a skill's role is its name, or `<name>-<focus>` for each focus a
-skill declares (`plan-critic-correctness`). The arbiter is the exception: it has no definition and
-runs on the definition of the role that raised the disputed item.
+skill declares (`plan-critic-correctness`). The arbiter and the shortener are the exceptions: they
+have no definition, and run on the definition of the role that raised the disputed item or wrote
+the face.
 
     python check_skills.py [--agents DIR ...] [--fresh]
 
@@ -44,8 +45,10 @@ EFFORTS = {
 ACCOUNTS = {"shared", "byoa"}
 TOOLS = {"read", "shell", "edit", "ask", "search_memory", "web"}
 KEYS = {"role", "harness", "chain", "skill", "tools", "timeout_secs", "heartbeat_secs", "alternate"}
-# The arbiter runs on the definition of the role that raised the disputed item.
+# The arbiter runs on the definition of the role that raised the disputed item, and the shortener
+# on the definition of the role that wrote the face.
 ARBITER = "arbiter"
+BORROWED = {ARBITER: "the raising role's", "shorten": "the writing role's"}
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
@@ -163,7 +166,7 @@ def roles(skills: dict[str, dict[str, str]]) -> dict[str, str]:
     """Every role an agent definition may define, and its skill."""
     out: dict[str, str] = {}
     for skill, meta in skills.items():
-        if skill == ARBITER:
+        if skill in BORROWED:
             continue
         for role in [f"{skill}-{focus}" for focus in focuses(meta)] or [skill]:
             out[role] = skill
@@ -208,9 +211,9 @@ def check_agents(
             problems.append(f"{where}: {error}")
             continue
         role, skill = agent.get("role", ""), agent.get("skill", "")
-        if role == ARBITER:
+        if role in BORROWED:
             problems.append(
-                f"{where}: the arbiter has no definition: it runs on the raising role's definition"
+                f"{where}: the {role} has no definition: it runs on {BORROWED[role]} definition"
             )
             continue
         defined.add(role)

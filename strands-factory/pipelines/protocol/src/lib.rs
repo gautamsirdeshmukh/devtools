@@ -4,9 +4,10 @@
 //! [`job`] is the envelope every executor receives and the result it reports. [`roles`] is the
 //! structured output each agent role writes, which its executor validates and stores as an
 //! artifact before completing the job. [`gates`] is the deterministic checks report. [`packet`]
-//! is what the owner reviews.
+//! is what the owner reviews, and [`face`] the hard limits on what it shows first.
 
 pub mod ask;
+pub mod face;
 pub mod gates;
 pub mod inputs;
 pub mod job;
@@ -54,6 +55,7 @@ pub fn schemas() -> Vec<(&'static str, serde_json::Value)> {
             schema::<inputs::OwnerDecision>(),
         ),
         ("ask-exchange.schema.json", schema::<ask::AskExchange>()),
+        ("faces.schema.json", schema::<roles::ShortFaces>()),
     ]
 }
 
@@ -82,6 +84,7 @@ mod tests {
             serde_json::json!({"role": "port-validator", "workspace": ws, "port": port}),
             serde_json::json!({"role": "review-drafter", "workspace": ws, "subject": subject, "verification": "v", "reports": [], "notes": null}),
             serde_json::json!({"role": "gates", "workspace": ws, "plan": null, "gates": []}),
+            serde_json::json!({"role": "shorten", "workspace": ws, "faces": []}),
         ];
         for value in inputs {
             let input: RoleInput = serde_json::from_value(value)?;
@@ -101,7 +104,7 @@ mod tests {
     #[test]
     fn every_schema_requires_fields_in_each_shape() {
         let schemas = super::schemas();
-        assert_eq!(schemas.len(), 18);
+        assert_eq!(schemas.len(), 19);
         for (name, schema) in schemas {
             let shapes = schema["oneOf"]
                 .as_array()

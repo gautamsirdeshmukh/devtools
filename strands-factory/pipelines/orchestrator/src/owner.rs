@@ -263,6 +263,34 @@ pub fn notice_item(notice: &StoredNotice) -> Result<Vec<(&'static str, Attribute
     ])
 }
 
+/// How a redriven attempt takes over a packet an earlier attempt stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rebind {
+    /// The same packet: it waits on the new attempt's callback.
+    Same,
+    /// A different packet the owner hasn't decided: it replaces the stored one, which delivery
+    /// re-renders in place.
+    Replace,
+}
+
+/// How a redriven attempt's `packet` (JSON) takes over the stored one (`stored`, in `state`,
+/// `decided` or not), or `None` when it can't: the owner decided a different packet.
+#[must_use]
+pub fn rebind(
+    stored: Option<&str>,
+    state: Option<&str>,
+    decided: bool,
+    packet: &str,
+) -> Option<Rebind> {
+    if stored == Some(packet) {
+        Some(Rebind::Same)
+    } else if state == Some("awaiting") && !decided {
+        Some(Rebind::Replace)
+    } else {
+        None
+    }
+}
+
 /// Stores packets in the pipelines control table: partition key `pk` (`run#<run_id>`), sort key
 /// `sk` (`packet#<seq>`, zero-padded to 10 digits).
 #[derive(Clone, Debug)]
@@ -428,6 +456,57 @@ impl DynamoPacketStore {
     }
 }
 
+impl DynamoPacketStore {
+    /// Points the stored packet at `packet`'s callback, `how` [`rebind`] says; for a
+    /// [`Rebind::Replace`], also replaces its content and bumps its revision. Conditional on the
+    /// item still holding the `stored` callback, and for a replacement, still undecided.
+    async fn take_over(
+        &self,
+        packet: &StoredPacket,
+        stored: Option<String>,
+        how: Rebind,
+        json: String,
+    ) -> Result<(), BoxError> {
+        let same = how == Rebind::Same;
+        let mut rebind = self
+            .client
+            .update_item()
+            .table_name(&self.table)
+            .expression_attribute_values(":new", AttributeValue::S(packet.callback_id.clone()));
+        for (name, value) in item_key(packet) {
+            rebind = rebind.key(name, value);
+        }
+        let mut conditions = Vec::new();
+        if let Some(old) = stored {
+            conditions.push("callback_id = :old");
+            rebind = rebind.expression_attribute_values(":old", AttributeValue::S(old));
+        }
+        if same {
+            rebind = rebind.update_expression("SET callback_id = :new");
+        } else {
+            conditions.push("#state = :awaiting AND attribute_not_exists(#decision)");
+            rebind = rebind
+                .update_expression(
+                    "SET callback_id = :new, #packet = :packet, \
+                     #revision = if_not_exists(#revision, :zero) + :one",
+                )
+                .expression_attribute_names("#state", "state")
+                .expression_attribute_names("#decision", "decision")
+                .expression_attribute_names("#packet", "packet")
+                .expression_attribute_names("#revision", "revision")
+                .expression_attribute_values(":awaiting", AttributeValue::S("awaiting".into()))
+                .expression_attribute_values(":packet", AttributeValue::S(json))
+                .expression_attribute_values(":zero", AttributeValue::N("0".into()))
+                .expression_attribute_values(":one", AttributeValue::N("1".into()));
+        }
+        if !conditions.is_empty() {
+            rebind = rebind.condition_expression(conditions.join(" AND "));
+        }
+        rebind.send().await?;
+        Ok(())
+    }
+}
+
 impl PacketStore for DynamoPacketStore {
     async fn completed_job(
         &self,
@@ -538,28 +617,26 @@ impl PacketStore for DynamoPacketStore {
         }
         // A redriven attempt replays to the same packet: the one the owner was shown now waits on
         // this attempt's callback, and a decision already recorded on it completes that callback.
-        if field("packet").as_deref() != Some(serde_json::to_string(&packet.packet)?.as_str()) {
+        // A packet the owner hasn't decided may differ: this attempt asks what it asks, the
+        // stored packet becomes this attempt's, and its bumped revision has delivery re-render
+        // the owner's message in place.
+        let json = serde_json::to_string(&packet.packet)?;
+        let decided = existing
+            .item()
+            .is_none_or(|item| item.contains_key("decision"));
+        let Some(how) = rebind(
+            field("packet").as_deref(),
+            field("state").as_deref(),
+            decided,
+            &json,
+        ) else {
             return Err(format!(
-                "packet {} of run {} already exists for another wait",
+                "packet {} of run {} already exists for another wait, and the owner decided it",
                 packet.seq, packet.run_id
             )
             .into());
-        }
-        let mut rebind = self
-            .client
-            .update_item()
-            .table_name(&self.table)
-            .update_expression("SET callback_id = :new")
-            .expression_attribute_values(":new", AttributeValue::S(packet.callback_id.clone()));
-        for (name, value) in item_key(&packet) {
-            rebind = rebind.key(name, value);
-        }
-        if let Some(old) = stored {
-            rebind = rebind
-                .condition_expression("callback_id = :old")
-                .expression_attribute_values(":old", AttributeValue::S(old));
-        }
-        rebind.send().await?;
+        };
+        self.take_over(&packet, stored, how, json).await?;
         if let Some(decision) = field("decision") {
             self.complete_with(&packet.callback_id, decision).await?;
         }

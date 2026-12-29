@@ -259,3 +259,25 @@ fn a_notice_is_a_control_item_delivery_streams() {
         serde_json::json!({ "headline": "Needs you: a dispute" })
     );
 }
+
+#[test]
+fn a_redrive_takes_over_the_same_packet_or_an_undecided_one() {
+    use pipelines_orchestrator::owner::{Rebind, rebind};
+    let awaiting = Some("awaiting");
+    assert_eq!(
+        rebind(Some("{}"), awaiting, false, "{}"),
+        Some(Rebind::Same)
+    );
+    // A decided packet keeps its decision either way, but only the same packet takes it over.
+    assert_eq!(
+        rebind(Some("{}"), Some("decided"), true, "{}"),
+        Some(Rebind::Same)
+    );
+    assert_eq!(rebind(Some("{\"a\":1}"), Some("decided"), true, "{}"), None);
+    // The owner hasn't decided: the new attempt's packet replaces the one shown.
+    assert_eq!(
+        rebind(Some("{\"a\":1}"), awaiting, false, "{}"),
+        Some(Rebind::Replace)
+    );
+    assert_eq!(rebind(Some("{\"a\":1}"), awaiting, true, "{}"), None);
+}

@@ -376,7 +376,8 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                     return Ok(Planned::Changed { set, changes });
                 }
                 state.questions.planned(applying);
-                self.ask_owner(brief, p, &digest, &accepted, state).await?;
+                self.ask_owner(brief, workspace, p, &digest, &accepted, state)
+                    .await?;
             }
             let bug_check = check_bug && digest.bug_unconfirmed;
             let frozen = epic.as_deref().map(|s| s.questions.frozen());
@@ -489,6 +490,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
     async fn ask_owner(
         &mut self,
         brief: &Brief,
+        workspace: &Workspace,
         p: u32,
         digest: &PlanDigest,
         accepted: &BTreeMap<String, String>,
@@ -508,7 +510,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                     .map(move |(role, _)| format!("{step}/{role}"))
             })
             .collect();
-        self.ask(brief, p, &digest.asks, ops, &mut state.questions)
+        self.ask(brief, workspace, p, &digest.asks, ops, &mut state.questions)
             .await
     }
 
@@ -573,6 +575,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                                 unit: unit.id.clone(),
                                 question: q.question.clone(),
                                 recommendation: q.recommendation.clone(),
+                                face: q.face.clone(),
                             })
                     })
                     .collect(),

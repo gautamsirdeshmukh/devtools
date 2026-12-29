@@ -4,6 +4,7 @@
 //! one line of at most [`LINE`] characters per needs-you item. Everything else is collapsed
 //! detail. No agent writes any of it: every field is built from recorded results.
 
+use pipelines_protocol::face::Face;
 use pipelines_protocol::inputs::Pipeline;
 use pipelines_protocol::packet::{
     Details, NeedsYou, NeedsYouKind, Packet, PublishAction, Subject, Verdict,
@@ -15,7 +16,7 @@ use pipelines_protocol::roles::Intake;
 use crate::items::{Item, kebab};
 
 /// The longest headline.
-pub(crate) const HEADLINE: usize = 100;
+pub(crate) const HEADLINE: usize = pipelines_protocol::face::HEADLINE;
 /// The longest face line, check line or change bullet.
 pub(crate) const LINE: usize = 100;
 /// The most change bullets.
@@ -148,6 +149,8 @@ fn needs_you(
         summary: line(summary, LINE),
         detail: detail.chars().take(DETAIL).collect(),
         choices,
+        face: None,
+        parts: Vec::new(),
     }
 }
 
@@ -201,16 +204,23 @@ pub(crate) fn parity(index: usize, language: &str) -> NeedsYou {
     )
 }
 
-/// A design question that blocks implementation, with the planner's recommendation as the one
-/// choice.
+/// A design question that blocks implementation: its face cut to the limits, with its options as
+/// the choices, or without a face, the planner's recommendation as the one choice.
 pub(crate) fn question(index: usize, question: &OpenQuestion) -> NeedsYou {
-    needs_you(
+    let face = question.face.as_ref().map(Face::fitted);
+    let choices = face.as_ref().map_or_else(
+        || vec![line(&question.recommendation, LINE)],
+        |face| face.options.iter().map(|o| o.label.clone()).collect(),
+    );
+    let mut item = needs_you(
         format!("question-{index}"),
         NeedsYouKind::OpenQuestion,
         &question.question,
         &format!("Recommendation: {}", question.recommendation),
-        vec![line(&question.recommendation, LINE)],
-    )
+        choices,
+    );
+    item.face = face;
+    item
 }
 
 /// The choices on a started unit a revision would change: either way the unit keeps the plan

@@ -180,6 +180,7 @@ fn blocked() -> Plan {
             question: "Should a retry reset the timeout?".into(),
             blocks_design: true,
             recommendation: "Keep the remaining timeout".into(),
+            face: None,
         }],
         ..plan()
     }
