@@ -147,14 +147,19 @@ fn require_isolation(settings: &Settings) -> Result<(), String> {
 async fn serve() -> Result<(), String> {
     let settings = settings()?;
     if let Ok(function) = std::env::var("GATES_RELAY_FUNCTION") {
-        require_isolation(&settings)?;
-        let backend = Relay::new(function).await?;
         let listener = tokio::net::TcpListener::bind("0.0.0.0:8080")
             .await
             .map_err(|e| e.to_string())?;
-        return axum::serve(listener, service::app(backend, settings))
-            .await
-            .map_err(|e| e.to_string());
+        let app = match require_isolation(&settings) {
+            Ok(()) => service::app(Relay::new(function).await?, settings),
+            Err(reason) => {
+                // Fail closed, but stay up: every job is refused with the reason.
+                eprintln!("gates: refusing jobs: {reason}");
+                tracing::error!(%reason, "refusing jobs");
+                service::refusing(reason)
+            }
+        };
+        return axum::serve(listener, app).await.map_err(|e| e.to_string());
     }
     let backend = aws_backend().await?;
     let listener = tokio::net::TcpListener::bind("0.0.0.0:8080")
