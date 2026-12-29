@@ -192,6 +192,7 @@ USER root
 COPY --from=build /out/gates /usr/local/bin/gates
 COPY --from=build /src/gates/configs /opt/gates/configs
 COPY --from=build /out/gates-sandbox /usr/local/bin/gates-sandbox
+COPY --from=build /src/gates/attack-probe.sh /opt/gates/attack-probe.sh
 # The runner's user, whose private directory (job logs) and HOME no repository command can reach;
 # and the switch to `checks`: set-user-ID and set-group-ID (chmod after chown, which clears them).
 RUN groupadd --gid 1000 gates \
