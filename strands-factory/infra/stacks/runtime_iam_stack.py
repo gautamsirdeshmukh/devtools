@@ -199,13 +199,21 @@ class RuntimeIamStack(Stack):
             )
         if image_model_arns:
             statements.append(
-                iam.PolicyStatement(sid="ImageModel", actions=["bedrock:InvokeModel"], resources=sorted(set(image_model_arns)))
+                iam.PolicyStatement(
+                    sid="ImageModel",
+                    actions=["bedrock:InvokeModel"],
+                    resources=sorted(set(image_model_arns)),
+                )
             )
         if redeploy_bucket:
             statements.extend(redeploy_statements(redeploy_bucket))
         if meeting_join_function_arn:
             statements.append(
-                iam.PolicyStatement(sid="MeetingJoin", actions=["lambda:InvokeFunction"], resources=[meeting_join_function_arn])
+                iam.PolicyStatement(
+                    sid="MeetingJoin",
+                    actions=["lambda:InvokeFunction"],
+                    resources=[meeting_join_function_arn],
+                )
             )
 
         # The harness's custom metrics (Invocations, Completed, ToolErrors, SessionWriteFailed, …),

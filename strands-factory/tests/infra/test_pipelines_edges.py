@@ -199,7 +199,8 @@ def test_the_orchestrator_alone_invokes_the_publish_executor_which_only_answers_
     orchestrator = _role_statements(template, "example-agent-dev-pipelines-orchestrator")
     assert any(
         "lambda:InvokeFunction" in _actions([st])
-        and {"Fn::GetAtt": [publish, "Arn"]} in st["Resource"]
+        and {"Fn::GetAtt": [publish, "Arn"]}
+        in (st["Resource"] if isinstance(st["Resource"], list) else [st["Resource"]])
         for st in orchestrator
     )
     lambda_actions = {

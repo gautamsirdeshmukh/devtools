@@ -1,5 +1,5 @@
-"""The pipelines checks runtime: an Instances runtime with a workspace volume and a role scoped to
-what code under test may hold (model invocation, artifact reads, report writes, its session TTL)."""
+"""The pipelines checks runtime: an Instances runtime with a workspace volume and a role whose
+credentials code under test may hold: model invocation and the signed relay, nothing else."""
 
 from __future__ import annotations
 
@@ -169,44 +169,18 @@ def test_runtime_runs_on_the_provider_with_the_workspace_mounted(template: Templ
     assert runtime["ProtocolConfiguration"] == "HTTP"
 
 
-def test_runtime_environment_names_the_bucket_prefix_and_session_ttl(template: Template) -> None:
+def test_runtime_environment_names_only_the_relay(template: Template) -> None:
     env = _runtime(template)["EnvironmentVariables"]
-    assert set(env) == {
-        "AWS_REGION",
-        "GATES_ARTIFACTS_BUCKET",
-        "GATES_ARTIFACTS_PREFIX",
-        "GATES_CAPACITY_PROVIDER_ID",
-        "GATES_TTL_SCHEDULE_GROUP",
-        "GATES_TTL_ROLE_ARN",
-        "GATES_SESSION_TTL_SECONDS",
-        "GATES_AGENT_ACCOUNT",
-        "GATES_OWNER_ACCOUNT",
-        "GATES_GITHUB_SECRET_ARN",
-    }
-    assert env["AWS_REGION"] == "us-east-1"
-    assert env["GATES_AGENT_ACCOUNT"] == "example-agent-account"
-    assert env["GATES_OWNER_ACCOUNT"] == "example-owner"
-    assert env["GATES_GITHUB_SECRET_ARN"] == GITHUB_SECRET
-    assert env["GATES_ARTIFACTS_PREFIX"] == "gates/"
-    assert env["GATES_SESSION_TTL_SECONDS"] == "86400"
-    assert env["GATES_ARTIFACTS_BUCKET"] == {
-        "Ref": next(iter(template.find_resources("AWS::S3::Bucket")))
+    # No bucket, secret or schedule: the runtime reaches none of them.
+    assert env == {
+        "AWS_REGION": "us-east-1",
+        "GATES_RELAY_FUNCTION": "example-agent-dev-pipelines-checks-relay",
     }
 
 
-def test_exec_role_holds_only_what_code_under_test_may_hold(template: Template) -> None:
+def test_exec_role_holds_nothing_worth_stealing(template: Template) -> None:
     statements = _exec_statements(template)
-    callbacks = ",".join(sorted(CALLBACK_ACTIONS))
-    assert set(statements) - {callbacks} >= {
-        "ReadArtifacts",
-        "WriteReports",
-        "BedrockInvoke",
-        "ReadInferenceProfiles",
-        "StsWhoami",
-        "SessionTtlSchedules",
-        "PassSessionTtlRole",
-        "ReadGitHubTokens",
-    }
+    assert set(statements) >= {"InvokeChecksRelay", "BedrockInvoke", "ReadInferenceProfiles"}
     actions = {
         a
         for st in statements.values()
@@ -221,8 +195,7 @@ def test_exec_role_holds_only_what_code_under_test_may_hold(template: Template) 
         )
         and a
         not in {
-            "s3:GetObject",
-            "s3:PutObject",
+            "lambda:InvokeFunction",
             "bedrock:InvokeModel",
             "bedrock:InvokeModelWithResponseStream",
             "bedrock:Converse",
@@ -231,31 +204,35 @@ def test_exec_role_holds_only_what_code_under_test_may_hold(template: Template) 
             "bedrock:ListInferenceProfiles",
             "bedrock:GetInferenceProfile",
             "sts:GetCallerIdentity",
-            "scheduler:CreateSchedule",
-            "scheduler:UpdateSchedule",
-            "scheduler:GetSchedule",
-            "iam:PassRole",
-            "secretsmanager:GetSecretValue",
-            *CALLBACK_ACTIONS,
         }
     }
     assert unexpected == set()
     assert not any("*" in a for a in actions)
-    assert statements["WriteReports"]["Action"] == "s3:PutObject"
-    assert statements["WriteReports"]["Resource"]["Fn::Join"][1][-1] == "/gates/*"
-    assert statements["ReadArtifacts"]["Action"] == "s3:GetObject"
-    assert statements["ReadGitHubTokens"]["Action"] == "secretsmanager:GetSecretValue"
-    assert statements["ReadGitHubTokens"]["Resource"] == GITHUB_SECRET
+    # No callbacks, S3, secrets, schedules or role passing.
+    assert not actions & {*CALLBACK_ACTIONS, "iam:PassRole"}
+    assert not any(a.startswith(("s3:", "secretsmanager:", "scheduler:", "kms:")) for a in actions)
+    relay = statements["InvokeChecksRelay"]
+    assert _render(relay["Resource"]) == (
+        "arn:aws:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-checks-relay"
+    )
     assert statements["BedrockInvoke"]["Resource"][0] == "arn:aws:bedrock:*::foundation-model/*"
     assert statements["BedrockInvoke"]["Resource"][1] == (
         "arn:aws:bedrock:*:111111111111:inference-profile/*"
     )
 
 
-def test_exec_role_may_schedule_only_its_session_ttl_and_pass_only_the_ttl_role(
+def test_the_dispatcher_schedules_session_ttls_and_passes_only_the_ttl_role(
     template: Template,
 ) -> None:
-    statements = _exec_statements(template)
+    statements = {}
+    for policy in template.find_resources("AWS::IAM::Policy").values():
+        if any(
+            r.get("Ref", "").startswith("EdgesChecksDispatch")
+            for r in policy["Properties"]["Roles"]
+        ):
+            for st in policy["Properties"]["PolicyDocument"]["Statement"]:
+                if st.get("Sid"):
+                    statements[st["Sid"]] = st
     schedules = statements["SessionTtlSchedules"]
     assert schedules["Action"] == [
         "scheduler:CreateSchedule",
@@ -325,12 +302,8 @@ def test_exec_role_trusts_only_this_runtime_in_this_account(template: Template) 
     )
 
 
-def test_checks_role_may_complete_only_the_orchestrators_callbacks(template: Template) -> None:
-    st = _exec_statements(template)[",".join(sorted(CALLBACK_ACTIONS))]
-    function = (
-        "arn:aws:lambda:us-east-1:111111111111:function:example-agent-dev-pipelines-orchestrator"
-    )
-    assert _render(st["Resource"]) == [function, f"{function}:*"]
+def test_checks_role_may_complete_no_callback(template: Template) -> None:
+    assert ",".join(sorted(CALLBACK_ACTIONS)) not in _exec_statements(template)
 
 
 def test_image_asset_stages_only_the_runners_crates(tmp_path: Path) -> None:
@@ -338,7 +311,10 @@ def test_image_asset_stages_only_the_runners_crates(tmp_path: Path) -> None:
     _stack(tmp_path, app)
     assembly = app.synth()
     manifest = json.loads(Path(assembly.directory, "Pipelines.assets.json").read_text())
-    (image,) = manifest["dockerImages"].values()
+    images = list(manifest["dockerImages"].values())
+    # The checks runtime's image, and the intake function's (the same Dockerfile's intake stage).
+    assert sorted(i["source"].get("dockerBuildTarget", "") for i in images) == ["", "intake"]
+    image = next(i for i in images if "dockerBuildTarget" not in i["source"])
     assert image["source"]["dockerFile"] == CHECKS_DOCKERFILE
     assert image["source"]["platform"] == "linux/arm64"
     staged = Path(assembly.directory, image["source"]["directory"])

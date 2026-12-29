@@ -199,9 +199,13 @@ class SchedulerStack(Stack):
         )
         # Slack DM jobs: each run reads its recipients' rows and the ones that name who scheduled
         # and edited it (GetItem, and the by_cognito Query for a portal user). No Scan, no write.
-        people_arn = dynamodb_table_arn(naming.people_table, region=self.region, account=self.account)
+        people_arn = dynamodb_table_arn(
+            naming.people_table, region=self.region, account=self.account
+        )
         invoker.add_to_role_policy(
-            iam.PolicyStatement(sid="PeopleRecipients", actions=["dynamodb:GetItem"], resources=[people_arn])
+            iam.PolicyStatement(
+                sid="PeopleRecipients", actions=["dynamodb:GetItem"], resources=[people_arn]
+            )
         )
         invoker.add_to_role_policy(
             iam.PolicyStatement(

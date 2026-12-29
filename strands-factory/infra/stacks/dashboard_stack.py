@@ -83,9 +83,9 @@ class ActionsIngress:
     default_branch: str = "main"
 
 
-
 # Strands Desktop's sign-in redirect (``desktop_callback``): a custom-scheme app link, PKCE only.
 DESKTOP_CALLBACK = "strands-desktop://deployments/signed-in"
+
 
 class DashboardStack(Stack):
     def __init__(
@@ -1011,8 +1011,12 @@ _ROOT = Path(__file__).resolve().parents[2]
 # reads, the chat upload contract (core/uploads.py) and the preset personalities
 # (core/personalities.py).
 _SHARED_MODULES = (
-    "strandly/core/constants.py", "strandly/core/personalities.py", "strandly/core/uploads.py",
-    "strandly/ops/__init__.py", "strandly/ops/people.py", "strandly/ops/session_search.py",
+    "strandly/core/constants.py",
+    "strandly/core/personalities.py",
+    "strandly/core/uploads.py",
+    "strandly/ops/__init__.py",
+    "strandly/ops/people.py",
+    "strandly/ops/session_search.py",
     "strandly/ops/session_titles.py",
 )
 

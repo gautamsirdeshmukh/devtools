@@ -432,6 +432,21 @@ class Edges(Construct):
         CfnOutput(stack, "PublishTokenSecretArn", value=self.publish_token.secret_arn)
         CfnOutput(stack, "ReadTokenSecretArn", value=self.read_token.secret_arn)
 
+    def python_function(
+        self,
+        construct_id: str,
+        name: str,
+        handler: str,
+        description: str,
+        *,
+        timeout: Duration,
+        environment: dict[str, str],
+    ) -> lambda_.Function:
+        """A function of the harness package, as the edges' own are built."""
+        return self._function(
+            construct_id, name, handler, description, timeout=timeout, environment=environment
+        )
+
     def _function(
         self,
         construct_id: str,
