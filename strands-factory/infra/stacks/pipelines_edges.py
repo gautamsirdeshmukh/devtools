@@ -375,8 +375,8 @@ class Edges(Construct):
 
         # ---- Worker check ----------------------------------------------------------------
         # The desktop can't report its own outage (its credentials are what failed), so this
-        # notices the worker's heartbeat going stale, or jobs nobody claims, and tells the owner
-        # through the Slack head.
+        # notices the worker's heartbeat going stale and, once confirmed, tells the owner through
+        # the Slack head.
         self.worker_check = self._function(
             "WorkerCheck",
             f"{naming.hyphen}-pipelines-worker-check",
@@ -389,6 +389,8 @@ class Edges(Construct):
                 "PIPELINES_DESKTOP_QUEUE_NAME": desktop_jobs.queue_name,
                 "PIPELINES_WORKER_ID": WORKER_ID,
                 "PIPELINES_RELAY_FUNCTION": edges.relay_function_arn,
+                # A backlog on a live worker is a metric, not a notice.
+                "STRANDLY_METRICS_NAMESPACE": f"{naming.metrics_namespace}/Pipelines",
             },
         )
         control.grant(self.worker_check, "dynamodb:GetItem", "dynamodb:PutItem")

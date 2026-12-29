@@ -112,7 +112,9 @@ def decide(now: datetime, reason: str | None, state: WorkerState) -> tuple[Worke
     stamp = now.isoformat()
     if reason is None:
         notice = "worker_online" if state.offline_notified else None
-        online_since = state.online_since if state.status == "online" and state.online_since else stamp
+        online_since = (
+            state.online_since if state.status == "online" and state.online_since else stamp
+        )
         return (
             WorkerState(
                 status="online",
@@ -123,7 +125,9 @@ def decide(now: datetime, reason: str | None, state: WorkerState) -> tuple[Worke
             notice,
         )
     checks = state.stale_checks + 1
-    offline_since = state.offline_since if state.status == "offline" and state.offline_since else stamp
+    offline_since = (
+        state.offline_since if state.status == "offline" and state.offline_since else stamp
+    )
     stale = replace(
         state, status="offline", stale_checks=checks, offline_since=offline_since, reason=reason
     )
