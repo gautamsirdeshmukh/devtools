@@ -14,9 +14,7 @@ use pipelines_orchestrator::artifacts::S3ArtifactStore;
 use pipelines_orchestrator::owner::DynamoPacketStore;
 use pipelines_orchestrator::pipelines;
 use pipelines_orchestrator::runlog::DynamoRunLog;
-use pipelines_orchestrator::transport::{
-    LambdaTransport, SqsTransport, Transports,
-};
+use pipelines_orchestrator::transport::{LambdaTransport, SqsTransport, Transports};
 use pipelines_protocol::inputs::StartRun;
 
 fn env(name: &str) -> Result<String, lambda_runtime::Error> {
