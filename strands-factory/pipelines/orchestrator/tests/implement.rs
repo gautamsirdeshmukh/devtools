@@ -113,6 +113,8 @@ async fn the_happy_path_plans_tests_first_implements_reviews_and_publishes_on_ap
     assert_eq!(run.notices(), ["plan_ready", "finished"]);
     assert_eq!(run.notice_facts(0)["units"], 1);
     assert_eq!(run.notice_facts(1)["published"], 2);
+    // Each notice is stored once for delivery, under its `notify` event's seq, across replays.
+    assert_eq!(run.stored_notices(), run.notify_events());
 }
 
 #[tokio::test]

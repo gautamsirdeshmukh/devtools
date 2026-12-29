@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use aws_durable_execution_sdk::test_util::{CallbackReply, LocalRunner, TestResult};
 use aws_durable_execution_sdk::{BoxError, DurableContext};
 use pipelines_orchestrator::artifacts::ArtifactStore;
-use pipelines_orchestrator::owner::{PacketStore, StoredPacket, UnitReport};
+use pipelines_orchestrator::owner::{PacketStore, StoredNotice, StoredPacket, UnitReport};
 use pipelines_orchestrator::runlog::{RunEvent, RunLog};
 use pipelines_orchestrator::transport::Transport;
 use pipelines_orchestrator::{RunOutcome, Services, pipelines};
@@ -63,6 +63,8 @@ pub struct Fake {
     pub reported: Arc<Mutex<Vec<(String, UnitReport)>>>,
     /// Every epic a unit run woke.
     pub woken: Arc<Mutex<Vec<String>>>,
+    /// Every notice a run stored, once per (run, seq).
+    pub notices: Arc<Mutex<Vec<StoredNotice>>>,
 }
 
 impl Transport for Fake {
@@ -114,6 +116,17 @@ impl PacketStore for Fake {
 
     async fn put_digest(&self, digest: Digest) -> Result<(), BoxError> {
         self.digests.lock().expect("lock").push(digest);
+        Ok(())
+    }
+
+    async fn put_notice(&self, notice: StoredNotice) -> Result<(), BoxError> {
+        let mut notices = self.notices.lock().expect("lock");
+        if !notices
+            .iter()
+            .any(|n| n.run_id == notice.run_id && n.seq == notice.seq)
+        {
+            notices.push(notice);
+        }
         Ok(())
     }
 
@@ -418,6 +431,36 @@ impl Run {
             .into_iter()
             .filter(|e| e.kind == "notify")
             .map(|e| e.detail["notice"].as_str().expect("a notice").to_owned())
+            .collect()
+    }
+
+    /// The run's `notify` events, as `(seq, notice)`.
+    pub fn notify_events(&self) -> Vec<(u32, String)> {
+        self.events()
+            .into_iter()
+            .filter(|e| e.kind == "notify")
+            .map(|e| {
+                (
+                    e.seq,
+                    e.detail["notice"].as_str().expect("a notice").to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// The notices the run stored for delivery, as `(seq, notice)`: one per `notify` event.
+    pub fn stored_notices(&self) -> Vec<(u32, String)> {
+        self.fake
+            .notices
+            .lock()
+            .expect("lock")
+            .iter()
+            .map(|n| {
+                (
+                    n.seq,
+                    pipelines_orchestrator::owner::notice_name(n.notice).to_owned(),
+                )
+            })
             .collect()
     }
 
