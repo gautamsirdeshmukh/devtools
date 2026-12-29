@@ -213,6 +213,25 @@ pub(crate) fn question(index: usize, question: &OpenQuestion) -> NeedsYou {
     )
 }
 
+/// The choices on a started unit a revision would change: either way the unit keeps the plan
+/// it started from.
+pub(crate) const MOVE_CHANGE: &str = "keep it as started; move the change to a new unit";
+/// See [`MOVE_CHANGE`].
+pub(crate) const DROP_CHANGE: &str = "keep it as started; drop the change";
+
+/// A revision that would change a unit already running from its accepted plan.
+pub(crate) fn started_changed(index: usize, change: &str) -> NeedsYou {
+    needs_you(
+        format!("started-{index}"),
+        NeedsYouKind::OpenQuestion,
+        change,
+        "This unit is already running from the plan both critics accepted, which doesn't change \
+         under it. Send back with a choice and the planner revises around it; Discard ends the \
+         epic's planning, and units already running finish on their own.",
+        vec![MOVE_CHANGE.into(), DROP_CHANGE.into()],
+    )
+}
+
 /// What a plan changes, in at most [`CHANGES`] bullets.
 pub(crate) fn plan_changes(plan: &Plan) -> Vec<String> {
     let mut changes: Vec<String> = plan
