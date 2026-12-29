@@ -300,8 +300,12 @@ mod tests {
     #[test]
     fn only_effective_chown_setgid_and_setuid_allow_switching_users() {
         // A real root, and the AgentCore container's root, which holds no capabilities.
-        assert!(super::can_switch_user("Name:\tgates\nCapEff:\t000001ffffffffff\n"));
-        assert!(!super::can_switch_user("CapInh:\t0\nCapEff:\t0000000000000000\n"));
+        assert!(super::can_switch_user(
+            "Name:\tgates\nCapEff:\t000001ffffffffff\n"
+        ));
+        assert!(!super::can_switch_user(
+            "CapInh:\t0\nCapEff:\t0000000000000000\n"
+        ));
         // CAP_CHOWN without CAP_SETUID is not enough, and an unreadable status is no.
         assert!(!super::can_switch_user("CapEff:\t0000000000000001\n"));
         assert!(!super::can_switch_user(""));
