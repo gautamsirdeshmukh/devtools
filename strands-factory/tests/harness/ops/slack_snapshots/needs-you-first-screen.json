@@ -1,0 +1,100 @@
+{
+ "blocks": [
+  {
+   "elements": [
+    {
+     "text": "1 of 2 · Dispute",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "text": {
+    "text": "*The cleanup races a concurrent save when two agents share a session*",
+    "type": "mrkdwn",
+    "verbatim": true
+   },
+   "type": "section"
+  },
+  {
+   "block_id": "strands_factory_options",
+   "elements": [
+    {
+     "action_id": "strands_factory_step_choose_0",
+     "text": {
+      "emoji": true,
+      "text": "fix",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "0"
+    },
+    {
+     "action_id": "strands_factory_step_choose_1",
+     "text": {
+      "emoji": true,
+      "text": "dismiss",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "1"
+    },
+    {
+     "action_id": "strands_factory_step_skip",
+     "text": {
+      "emoji": true,
+      "text": "Skip",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "skip"
+    }
+   ],
+   "type": "actions"
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "elements": [
+    {
+     "text": "<https://portal.example.com/pipelines/r-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|More details ▸>",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "block_id": "strands_factory_nav",
+   "elements": [
+    {
+     "action_id": "strands_factory_step_next",
+     "text": {
+      "emoji": true,
+      "text": "Next ▸",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "0"
+    }
+   ],
+   "type": "actions"
+  }
+ ],
+ "callback_id": "strands_factory_step",
+ "close": {
+  "emoji": true,
+  "text": "Close",
+  "type": "plain_text"
+ },
+ "private_metadata": "{\"token\":\"v1.eyJydW5faWQiOiAici1hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJzZXEiOiAxfQ.mac\",\"channel\":\"D1\",\"ts\":\"1.2\",\"at\":0,\"answers\":[null,null],\"accept\":false,\"rec\":[-1,-1]}",
+ "title": {
+  "emoji": true,
+  "text": "Needs you",
+  "type": "plain_text"
+ },
+ "type": "modal"
+}

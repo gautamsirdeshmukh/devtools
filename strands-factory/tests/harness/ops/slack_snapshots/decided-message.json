@@ -1,0 +1,23 @@
+{
+ "blocks": [
+  {
+   "text": {
+    "text": "*#6224 needs 3 decisions* · 5 parts waiting",
+    "type": "mrkdwn",
+    "verbatim": true
+   },
+   "type": "section"
+  },
+  {
+   "elements": [
+    {
+     "text": "<https://github.com/o/sdk/issues/6224|sdk#6224> Epic: agent tooling integration · Approved by <@U0OWNER1>",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  }
+ ],
+ "text": "#6224 needs 3 decisions · 5 parts waiting: Approved by <@U0OWNER1>"
+}

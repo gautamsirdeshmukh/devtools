@@ -1,0 +1,61 @@
+{
+ "blocks": [
+  {
+   "elements": [
+    {
+     "text": "1 of 5",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "elements": [
+    {
+     "text": "Split by SDK and feature, so each part is one reviewable PR.",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "text": {
+    "text": "*Parts*\n• :white_check_mark: *part-1* Part 1 of the integration\n• :white_check_mark: *part-2* Part 2 of the integration\n• :gear: *part-3* Part 3 of the integration\n• :gear: *part-4* Part 4 of the integration\n• :gear: *part-5* Part 5 of the integration\n• :hourglass_flowing_sand: *part-6* Part 6 of the integration _after part-1_\n• :hourglass_flowing_sand: *part-7* Part 7 of the integration _after part-1_\n• :hourglass_flowing_sand: *part-8* Part 8 of the integration _after part-1_",
+    "type": "mrkdwn",
+    "verbatim": true
+   },
+   "type": "section"
+  },
+  {
+   "block_id": "strands_factory_nav",
+   "elements": [
+    {
+     "action_id": "strands_factory_page_next",
+     "text": {
+      "emoji": true,
+      "text": "Next ▸",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "0"
+    }
+   ],
+   "type": "actions"
+  }
+ ],
+ "callback_id": "strands_factory_parts",
+ "close": {
+  "emoji": true,
+  "text": "Close",
+  "type": "plain_text"
+ },
+ "private_metadata": "{\"run\":\"r-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"page\":0}",
+ "title": {
+  "emoji": true,
+  "text": "#6224 parts",
+  "type": "plain_text"
+ },
+ "type": "modal"
+}

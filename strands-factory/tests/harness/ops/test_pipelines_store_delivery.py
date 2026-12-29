@@ -231,6 +231,19 @@ def test_delivery_hands_only_new_packets_to_the_slack_head_by_address_alone() ->
     assert b"cb-secret" not in invoke["Payload"]
 
 
+def test_a_packet_a_redrive_replaced_is_handed_over_again_while_it_awaits_the_owner() -> None:
+    def revised(state: str) -> dict[str, Any]:
+        record = _record("MODIFY", "packet#0000000003")
+        image = record["dynamodb"]["NewImage"]
+        image.update({"revision": {"N": "1"}, "state": {"S": state}})
+        return record
+
+    fake = FakeLambda()
+    deliver([revised("awaiting"), revised("decided")], fake, "relay-arn")
+    (invoke,) = fake.invokes
+    assert json.loads(invoke["Payload"]) == {PACKET_JOB: {"run_id": RUN, "seq": 3}}
+
+
 def _digest_record(event: str, version: str) -> dict[str, Any]:
     return {
         "eventName": event,

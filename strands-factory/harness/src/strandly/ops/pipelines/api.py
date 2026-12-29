@@ -355,6 +355,8 @@ class Api:
             "decided_at": item.get("decided_at"),
             "portal_url": self._portal_url(run_id, seq),
             "delivery": item.get("delivery"),
+            # Bumped each time a redriven run replaced the packet before the owner decided it.
+            "revision": int(item.get("revision") or 0),
         }
         if caller.role == "relay":
             view["token"] = self._require_tokens().mint(

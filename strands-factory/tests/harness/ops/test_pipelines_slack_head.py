@@ -15,12 +15,11 @@ import pytest
 from strandly.ops.lambdas.slack_ingress import handler
 from strandly.ops.pipelines import slack_head
 from strandly.ops.pipelines.api_client import PipelinesClient, token_route
+from strandly.ops.pipelines.slack_blocks import NOTES_BLOCK
 from strandly.ops.pipelines.slack_head import (
     APPROVE,
     DETAILS,
     DISCARD,
-    ITEM_BLOCK,
-    NOTES_BLOCK,
     SEND_BACK,
     SlackApi,
     SlackHead,
@@ -144,48 +143,23 @@ def _submission(callback: str, values: dict[str, Any], user: str = OWNER) -> dic
     }
 
 
-# --- rendering ---------------------------------------------------------------------------------
+# --- rendering: every packet type is snapshotted in test_pipelines_slack_blocks.py --------------
 
 
-def test_the_face_neutralizes_mentions_and_says_what_approve_publishes() -> None:
+def test_the_face_neutralizes_mentions_and_approve_says_what_it_publishes() -> None:
     card = slack_head.packet_message({"packet": _packet(), "portal_url": None}, _token())
     text = json.dumps(card)
     assert "<!channel>" not in text
-    assert "Approve opens a PR on o/r." in text
     actions = next(b for b in card["blocks"] if b["type"] == "actions")["elements"]
-    assert [a["action_id"] for a in actions] == [APPROVE, SEND_BACK, DISCARD, DETAILS]
+    assert [a["action_id"] for a in actions] == [APPROVE, DETAILS, SEND_BACK, DISCARD]
+    assert actions[0]["style"] == "primary"
+    assert actions[0]["confirm"]["text"]["text"] == "Approve opens a PR on o/r."
     assert all(a["value"] == _token() for a in actions)
 
 
 def test_an_oversized_token_is_refused_rather_than_truncated() -> None:
     with pytest.raises(ValueError, match="2000"):
         slack_head.packet_message({"packet": _packet()}, "v1." + "x" * 2100 + ".m")
-
-
-def test_the_details_modal_never_exceeds_slacks_block_limit() -> None:
-    needs = [
-        {"kind": "dispute", "summary": f"item {i}", "detail": "d", "choices": ["a", "b"]}
-        for i in range(80)
-    ]
-    modal = slack_head.details_modal(_packet(needs_you=needs), _token(), "D1", "1.2")
-    assert len(modal["blocks"]) <= slack_head.MODAL_BLOCKS
-    assert "more items are not shown here" in json.dumps(modal)
-
-
-def test_a_digest_lists_units_with_their_state_and_dependencies() -> None:
-    digest = {
-        "run_id": EPIC,
-        "subject": {"repo": "o/r", "number": 6037, "title": "Release", "url": "https://x"},
-        "headline": "CLI v0.8.0",
-        "summary": "Split into units",
-        "units": [
-            {"id": "u1", "title": "Scroll", "depends_on": [], "status": {"state": "running"}},
-            {"id": "u2", "title": "Paste", "depends_on": ["u1"], "status": {"state": "waiting"}},
-        ],
-        "out_of_scope": ["Gemini voice: no API yet"],
-    }
-    text = json.dumps(slack_head.digest_message(digest))
-    assert ":gear: running" in text and "after u1" in text and "Gemini voice" in text
 
 
 # --- interactions ------------------------------------------------------------------------------
@@ -202,27 +176,13 @@ def test_a_click_routes_to_the_tokens_run_and_packet() -> None:
     assert (action.target.run_id, action.target.seq) == token_route(_token())  # type: ignore[union-attr]
 
 
-def test_send_back_needs_notes_and_other_decisions_refuse_them() -> None:
+def test_send_back_needs_notes() -> None:
     assert parse_interaction(_submission(SEND_BACK, {}), OWNER).errors == {
         NOTES_BLOCK: "Add notes so the factory knows what to change."
     }
-    with_notes = {
-        slack_head.DECISION_BLOCK: {"decision": {"selected_option": {"value": "approve"}}},
-        NOTES_BLOCK: {"notes": {"value": "please"}},
-    }
-    assert NOTES_BLOCK in parse_interaction(_submission(DETAILS, with_notes), OWNER).errors
-
-
-def test_a_details_submission_carries_item_choices_in_order() -> None:
-    values = {
-        slack_head.DECISION_BLOCK: {"decision": {"selected_option": {"value": "send_back"}}},
-        NOTES_BLOCK: {"notes": {"value": " fix the retry "}},
-        f"{ITEM_BLOCK}2": {"choice": {"selected_option": {"value": "1"}}},
-        f"{ITEM_BLOCK}0": {"choice": {"selected_option": {"value": "0"}}},
-    }
-    action = parse_interaction(_submission(DETAILS, values), OWNER)
+    notes = {NOTES_BLOCK: {"notes": {"value": " fix the retry "}}}
+    action = parse_interaction(_submission(SEND_BACK, notes), OWNER)
     assert action.decision == {"kind": "send_back", "notes": "fix the retry"}
-    assert action.items == [{"item": 0, "choice": 0}, {"item": 2, "choice": 1}]
 
 
 def test_a_click_queues_the_decision_and_answers_at_once() -> None:
@@ -261,6 +221,17 @@ def test_a_packet_is_posted_to_the_owner_once() -> None:
         ("packet", RUN, 3, OWNER, "1700000000.000100")
     ]
     api.record["delivery"] = {"channel": "D1", "ts": "1"}
+    assert _head(api, slack).deliver_packet({"run_id": RUN, "seq": 3}) == "already_delivered"
+
+
+def test_a_packet_a_redrive_replaced_is_re_rendered_in_its_message() -> None:
+    api, slack = FakeApi(), FakeSlack()
+    api.record.update({"delivery": {"channel": "D1", "ts": "1.5"}, "revision": 1})
+    assert _head(api, slack).deliver_packet({"run_id": RUN, "seq": 3}) == "updated"
+    method, payload = slack.calls[0]
+    assert (method, payload["channel"], payload["ts"]) == ("chat.update", "D1", "1.5")
+    assert any(b["type"] == "actions" for b in payload["blocks"]) and api.deliveries == []
+    api.record["state"] = "decided"
     assert _head(api, slack).deliver_packet({"run_id": RUN, "seq": 3}) == "already_delivered"
 
 

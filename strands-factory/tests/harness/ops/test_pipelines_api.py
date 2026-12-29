@@ -739,6 +739,22 @@ def test_a_send_back_carries_the_owners_notes_and_item_choices(h: Harness) -> No
     }
 
 
+def test_answers_chosen_one_by_one_send_back_without_notes(h: Harness) -> None:
+    digest = h.run_with_packet()
+    _, body = h.call(
+        "POST",
+        f"runs/{RUN}/packets/3/decision",
+        OWNER,
+        {
+            "decision": {"kind": "send_back"},
+            "items": [{"item": 1, "choice": 0}],
+            "digest": digest,
+        },
+    )
+    assert body["decision"]["decision"] == {"kind": "send_back", "notes": ""}
+    assert body["decision"]["items"] == [{"id": "question-1", "choice": "3"}]
+
+
 # ---- epic digests ----------------------------------------------------------------------------
 
 

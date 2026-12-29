@@ -1,0 +1,111 @@
+{
+ "blocks": [
+  {
+   "elements": [
+    {
+     "text": "1 of 3 · MCP loader callbacks",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "text": {
+    "text": "*How should the loader take its callbacks?*",
+    "type": "mrkdwn",
+    "verbatim": true
+   },
+   "type": "section"
+  },
+  {
+   "block_id": "strands_factory_options",
+   "elements": [
+    {
+     "action_id": "strands_factory_step_choose_0",
+     "style": "primary",
+     "text": {
+      "emoji": true,
+      "text": "★ Two keyword arguments",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "0"
+    },
+    {
+     "action_id": "strands_factory_step_choose_1",
+     "text": {
+      "emoji": true,
+      "text": "One defaults mapping",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "1"
+    },
+    {
+     "action_id": "strands_factory_step_skip",
+     "text": {
+      "emoji": true,
+      "text": "Skip",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "skip"
+    }
+   ],
+   "type": "actions"
+  },
+  {
+   "elements": [
+    {
+     "text": "_Why ★: They mirror the client's own names and add nothing else to review._",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "type": "divider"
+  },
+  {
+   "elements": [
+    {
+     "text": "Parts: py-mcp-loader-callbacks · <https://portal.example.com/pipelines/r-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|More details ▸>",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "block_id": "strands_factory_nav",
+   "elements": [
+    {
+     "action_id": "strands_factory_step_next",
+     "text": {
+      "emoji": true,
+      "text": "Next ▸",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "0"
+    }
+   ],
+   "type": "actions"
+  }
+ ],
+ "callback_id": "strands_factory_step",
+ "close": {
+  "emoji": true,
+  "text": "Close",
+  "type": "plain_text"
+ },
+ "private_metadata": "{\"token\":\"v1.eyJydW5faWQiOiAici1hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJzZXEiOiAxfQ.mac\",\"channel\":\"D1\",\"ts\":\"1.2\",\"at\":0,\"answers\":[null,null,null],\"accept\":true,\"rec\":[0,0,0]}",
+ "title": {
+  "emoji": true,
+  "text": "Decisions",
+  "type": "plain_text"
+ },
+ "type": "modal"
+}

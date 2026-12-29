@@ -219,7 +219,7 @@ def test_the_orchestrator_alone_invokes_the_publish_executor_which_only_answers_
     ]
 
 
-def test_delivery_follows_new_packets_notices_and_digests_and_may_invoke_only_the_slack_head(
+def test_delivery_follows_new_and_replaced_packets_notices_and_digests_and_may_invoke_only_the_slack_head(
     template: Template,
 ) -> None:
     delivery, _ = _function(template, "example-agent-dev-pipelines-delivery")
@@ -232,6 +232,9 @@ def test_delivery_follows_new_packets_notices_and_digests_and_may_invoke_only_th
                 "Filters": [
                     {
                         "Pattern": '{"eventName":["INSERT"],"dynamodb":{"NewImage":{"sk":{"S":[{"prefix":"packet#"}]}}}}'
+                    },
+                    {
+                        "Pattern": '{"eventName":["MODIFY"],"dynamodb":{"NewImage":{"sk":{"S":[{"prefix":"packet#"}]},"state":{"S":["awaiting"]},"revision":{"N":[{"exists":true}]}}}}'
                     },
                     {
                         "Pattern": '{"eventName":["INSERT"],"dynamodb":{"NewImage":{"sk":{"S":[{"prefix":"notice#"}]}}}}'
@@ -286,12 +289,21 @@ def test_the_worker_check_runs_every_five_minutes_and_may_only_read_and_notify(
         "PIPELINES_WORKER_ID",
         "PIPELINES_RELAY_FUNCTION",
         "STRANDLY_METRICS_NAMESPACE",
+        # The stall check explains every run still going.
+        "PIPELINES_RUN_TABLE",
+        "PIPELINES_ORCHESTRATOR",
+        "PIPELINES_DESKTOP_QUEUE_URL",
     }
     assert env["STRANDLY_METRICS_NAMESPACE"].endswith("/Pipelines")
     statements = _role_statements(template, "example-agent-dev-pipelines-worker-check")
     assert _actions(statements) == {
         "dynamodb:GetItem",
         "dynamodb:PutItem",
+        # A stall alert is recorded on the run (`stall_alerted_at`), and runs are listed by kind.
+        "dynamodb:UpdateItem",
+        "dynamodb:Query",
+        "sqs:GetQueueAttributes",
+        "lambda:ListDurableExecutionsByFunction",
         "s3:GetObject",
         "s3:ListBucket",
         "cloudwatch:GetMetricData",

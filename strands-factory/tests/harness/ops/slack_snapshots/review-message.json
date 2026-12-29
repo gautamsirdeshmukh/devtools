@@ -1,0 +1,114 @@
+{
+ "blocks": [
+  {
+   "text": {
+    "text": "*Review of #7569 drafted* · 2 comments",
+    "type": "mrkdwn",
+    "verbatim": true
+   },
+   "type": "section"
+  },
+  {
+   "elements": [
+    {
+     "text": "<https://github.com/o/sdk/issues/6224|sdk#7569> Add streaming tool results · <https://portal.example.com/pipelines/r-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|Portal ▸>",
+     "type": "mrkdwn",
+     "verbatim": true
+    }
+   ],
+   "type": "context"
+  },
+  {
+   "elements": [
+    {
+     "action_id": "strands_factory_approve",
+     "confirm": {
+      "confirm": {
+       "emoji": true,
+       "text": "Approve",
+       "type": "plain_text"
+      },
+      "deny": {
+       "emoji": true,
+       "text": "Go back",
+       "type": "plain_text"
+      },
+      "text": {
+       "emoji": true,
+       "text": "Approve posts a review requesting changes on o/sdk#7569.",
+       "type": "plain_text"
+      },
+      "title": {
+       "emoji": true,
+       "text": "Approve this packet?",
+       "type": "plain_text"
+      }
+     },
+     "style": "primary",
+     "text": {
+      "emoji": true,
+      "text": "Approve",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "v1.eyJydW5faWQiOiAici1hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJzZXEiOiAxfQ.mac"
+    },
+    {
+     "action_id": "strands_factory_details",
+     "text": {
+      "emoji": true,
+      "text": "Details",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "v1.eyJydW5faWQiOiAici1hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJzZXEiOiAxfQ.mac"
+    },
+    {
+     "action_id": "strands_factory_send_back",
+     "text": {
+      "emoji": true,
+      "text": "Send back",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "v1.eyJydW5faWQiOiAici1hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJzZXEiOiAxfQ.mac"
+    },
+    {
+     "action_id": "strands_factory_discard",
+     "confirm": {
+      "confirm": {
+       "emoji": true,
+       "text": "Discard",
+       "type": "plain_text"
+      },
+      "deny": {
+       "emoji": true,
+       "text": "Go back",
+       "type": "plain_text"
+      },
+      "text": {
+       "emoji": true,
+       "text": "Discard publishes nothing.",
+       "type": "plain_text"
+      },
+      "title": {
+       "emoji": true,
+       "text": "Discard this packet?",
+       "type": "plain_text"
+      }
+     },
+     "style": "danger",
+     "text": {
+      "emoji": true,
+      "text": "Discard",
+      "type": "plain_text"
+     },
+     "type": "button",
+     "value": "v1.eyJydW5faWQiOiAici1hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsICJzZXEiOiAxfQ.mac"
+    }
+   ],
+   "type": "actions"
+  }
+ ],
+ "text": "Review of #7569 drafted · 2 comments"
+}
