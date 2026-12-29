@@ -274,6 +274,15 @@ fn a_redrive_takes_over_the_same_packet_or_an_undecided_one() {
         Some(Rebind::Same)
     );
     assert_eq!(rebind(Some("{\"a\":1}"), Some("decided"), true, "{}"), None);
+    // Decided, and only shown differently: the decision names the same items.
+    let old = r#"{"needs_you":[{"id":"question-1","summary":"long"}]}"#;
+    let new = r#"{"needs_you":[{"id":"question-1","summary":"short","face":{}}]}"#;
+    let other = r#"{"needs_you":[{"id":"question-2"}]}"#;
+    assert_eq!(
+        rebind(Some(old), Some("decided"), true, new),
+        Some(Rebind::Same)
+    );
+    assert_eq!(rebind(Some(old), Some("decided"), true, other), None);
     // The owner hasn't decided: the new attempt's packet replaces the one shown.
     assert_eq!(
         rebind(Some("{\"a\":1}"), awaiting, false, "{}"),

@@ -274,7 +274,11 @@ pub enum Rebind {
 }
 
 /// How a redriven attempt's `packet` (JSON) takes over the stored one (`stored`, in `state`,
-/// `decided` or not), or `None` when it can't: the owner decided a different packet.
+/// `decided` or not), or `None` when it can't: the owner decided a packet that asked something
+/// else.
+///
+/// A decided packet that differs only in how it shows the same items (their ids, in order) is
+/// taken over as it is: the owner's decision names those items.
 #[must_use]
 pub fn rebind(
     stored: Option<&str>,
@@ -282,10 +286,26 @@ pub fn rebind(
     decided: bool,
     packet: &str,
 ) -> Option<Rebind> {
+    fn items(packet: &str) -> Option<Vec<serde_json::Value>> {
+        let value: serde_json::Value = serde_json::from_str(packet).ok()?;
+        Some(
+            value
+                .get("needs_you")?
+                .as_array()?
+                .iter()
+                .map(|item| item.get("id").cloned().unwrap_or_default())
+                .collect(),
+        )
+    }
     if stored == Some(packet) {
         Some(Rebind::Same)
     } else if state == Some("awaiting") && !decided {
         Some(Rebind::Replace)
+    } else if stored
+        .and_then(items)
+        .is_some_and(|ids| Some(ids) == items(packet))
+    {
+        Some(Rebind::Same)
     } else {
         None
     }
