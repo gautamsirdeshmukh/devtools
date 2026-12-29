@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 use aws_durable_execution_sdk::test_util::{CallbackReply, LocalRunner, TestResult};
 use aws_durable_execution_sdk::{BoxError, DurableContext};
 use pipelines_orchestrator::artifacts::ArtifactStore;
-use pipelines_orchestrator::owner::{PacketStore, StoredNotice, StoredPacket, UnitReport};
+use pipelines_orchestrator::owner::{
+    CompletedJob, PacketStore, StoredNotice, StoredPacket, UnitReport,
+};
 use pipelines_orchestrator::runlog::{RunEvent, RunLog};
 use pipelines_orchestrator::transport::Transport;
 use pipelines_orchestrator::{RunOutcome, Services, pipelines};
@@ -63,6 +65,10 @@ pub struct Fake {
     pub reported: Arc<Mutex<Vec<(String, UnitReport)>>>,
     /// Every epic a unit run woke.
     pub woken: Arc<Mutex<Vec<String>>>,
+    /// Completed jobs by run and operation, for later attempts.
+    pub done: Arc<Mutex<HashMap<(String, String), CompletedJob>>>,
+    /// The attempt the next execution is.
+    pub attempt: Arc<Mutex<u32>>,
     /// Every notice a run stored, once per (run, seq).
     pub notices: Arc<Mutex<Vec<StoredNotice>>>,
 }
@@ -160,6 +166,28 @@ impl PacketStore for Fake {
     async fn wake(&self, epic: String) -> Result<(), BoxError> {
         self.woken.lock().expect("lock").push(epic);
         Ok(())
+    }
+
+    async fn completed_job(
+        &self,
+        run_id: String,
+        op: String,
+    ) -> Result<Option<CompletedJob>, BoxError> {
+        Ok(self.done.lock().expect("lock").get(&(run_id, op)).cloned())
+    }
+
+    async fn put_completed_job(
+        &self,
+        run_id: String,
+        op: String,
+        job: CompletedJob,
+    ) -> Result<(), BoxError> {
+        self.done.lock().expect("lock").insert((run_id, op), job);
+        Ok(())
+    }
+
+    async fn attempt(&self, _run_id: String) -> Result<u32, BoxError> {
+        Ok(*self.attempt.lock().expect("lock"))
     }
 }
 
@@ -306,10 +334,17 @@ impl Harness {
         self.result(&format!("publish-{n}/publish"), None, Vec::new())
     }
 
-    /// A new execution of the same run against the same services, as a redrive starts.
+    /// A new execution of the same run against the same services, as a redrive starts: the
+    /// next attempt.
     pub fn redrive(&mut self) -> &mut Self {
         self.runner = Some(LocalRunner::new().max_invocations(5000));
+        *self.fake.attempt.lock().expect("lock") += 1;
         self
+    }
+
+    /// The services, to inspect or tamper with between attempts.
+    pub fn fake(&self) -> &Fake {
+        &self.fake
     }
 
     /// Runs `request` to its end, or to the first callback with no reply.

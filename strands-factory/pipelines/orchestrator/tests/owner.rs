@@ -54,6 +54,27 @@ impl PacketStore for MemoryStore {
     async fn wake(&self, _: String) -> Result<(), BoxError> {
         Err("no epics here".into())
     }
+
+    async fn completed_job(
+        &self,
+        _: String,
+        _: String,
+    ) -> Result<Option<pipelines_orchestrator::owner::CompletedJob>, BoxError> {
+        Ok(None)
+    }
+
+    async fn put_completed_job(
+        &self,
+        _: String,
+        _: String,
+        _: pipelines_orchestrator::owner::CompletedJob,
+    ) -> Result<(), BoxError> {
+        Ok(())
+    }
+
+    async fn attempt(&self, _: String) -> Result<u32, BoxError> {
+        Ok(0)
+    }
 }
 
 fn packet() -> Packet {

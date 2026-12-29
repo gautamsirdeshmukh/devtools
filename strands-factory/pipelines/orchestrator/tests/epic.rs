@@ -557,3 +557,63 @@ async fn a_unit_run_reports_a_discard_and_a_failure() {
     );
     assert_eq!(*run.fake.woken.lock().expect("lock"), ["run-0"]);
 }
+
+#[tokio::test]
+async fn a_redriven_epic_reuses_its_planning_and_carries_on_with_its_units() {
+    let mut h = Harness::default();
+    intake_issue(&mut h);
+    h.planner_set("plan-1/planner", &three());
+    all_accept(&mut h, 1, &["a", "b", "c"]);
+    wake(&mut h, 1);
+    h.reply(
+        "epic/wake-2",
+        CallbackReply::failure(aws_durable_execution_sdk::test_util::CallbackFailure::new(
+            "Failed",
+            "the epic's execution was stopped",
+        )),
+    );
+    h.reports(vec![vec![published("a")]]);
+    let first = h.run(implement()).await;
+    assert!(
+        matches!(first.outcome(), Some(Err(_))),
+        "{:?}",
+        first.outcome()
+    );
+    let before = first.sent().len();
+    let started_before = started(&first).len();
+    assert!(started_before >= 2, "a and b started before the stop");
+
+    // Attempt 1: no planner or critic replies; only the units' reports.
+    h.redrive();
+    wake(&mut h, 1);
+    wake(&mut h, 2);
+    h.reports(vec![
+        vec![published("a")],
+        vec![published("a"), published("b"), published("c")],
+    ]);
+    let second = h.run(implement()).await;
+    assert_eq!(
+        second.outcome(),
+        Some(Ok(RunOutcome::Epic {
+            published: 3,
+            units: 3
+        }))
+    );
+    let resent = second.sent()[before..].to_vec();
+    assert!(
+        resent.is_empty(),
+        "planning is reused, not sent again: {resent:?}"
+    );
+    assert!(
+        second
+            .events()
+            .iter()
+            .any(|e| e.kind == "reused" && e.job.as_deref() == Some("plan-1/planner"))
+    );
+    // Unit runs are started by run id, so starting a started unit again is a no-op.
+    let units: Vec<String> = started(&second)
+        .iter()
+        .map(|s| unit_of(s).unit.clone())
+        .collect();
+    assert!(units.contains(&"c".to_owned()), "{units:?}");
+}
