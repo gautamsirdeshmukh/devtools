@@ -173,11 +173,13 @@ def test_orchestrator_writes_run_events_and_finds_its_last_one_and_packets(
     assert _dynamo_actions_by_table(template) == {
         # Events, and the query for a redriven run's last event (its new attempt appends).
         "example-agent-dev-pipeline-runs": {"dynamodb:PutItem", "dynamodb:Query"},
-        # A packet's conditional put, the read that tells its own retried write apart, and an
-        # epic's query of its unit reports.
+        # A packet's conditional put, the read that tells its own retried write apart, the
+        # update a redriven attempt takes the packet over with, and an epic's query of its unit
+        # reports.
         "example-agent-dev-pipelines-control": {
             "dynamodb:PutItem",
             "dynamodb:GetItem",
+            "dynamodb:UpdateItem",
             "dynamodb:Query",
         },
     }
