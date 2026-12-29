@@ -997,3 +997,342 @@ async fn early_starts_replay_the_same_way_and_survive_a_redrive() {
         steps_reading
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// Design questions go to the owner, once, while the rest of the plan set plans on
+
+const FORMATS: &str = "Which image formats besides PNG?";
+const FLICKER_Q: &str = "Should tmux 3.2 keep the old redraw?";
+
+fn asking(
+    mut plan: pipelines_protocol::roles::Plan,
+    question: &str,
+    recommendation: &str,
+) -> pipelines_protocol::roles::Plan {
+    plan.open_questions
+        .push(pipelines_protocol::roles::OpenQuestion {
+            question: question.into(),
+            blocks_design: true,
+            recommendation: recommendation.into(),
+        });
+    plan
+}
+
+/// `three()` with a design question on a.
+fn three_asking() -> PlanSet {
+    let mut set = three();
+    set.units[0].plan = asking(set.units[0].plan.clone(), FORMATS, "PNG only");
+    set
+}
+
+fn choice(id: &str, choice: &str) -> pipelines_protocol::inputs::ItemChoice {
+    pipelines_protocol::inputs::ItemChoice {
+        id: id.into(),
+        choice: choice.into(),
+    }
+}
+
+#[tokio::test]
+async fn design_questions_go_to_the_owner_once_while_the_rest_plans_on() {
+    let mut h = Harness::default();
+    intake_issue(&mut h);
+    h.planner_set("plan-1/planner", &three_asking());
+    critics(&mut h, "critique-1", &accept(), &accept());
+    critics(&mut h, "critique-1-b", &revise(FLICKER, true), &accept());
+    critics(&mut h, "critique-1-c", &accept(), &accept());
+    critics(&mut h, "dialogue-1-b", &revise(FLICKER, true), &accept());
+    let mut fixed = three_b_fixed();
+    fixed.units[0] = three_asking().units[0].clone();
+    h.planner_set("plan-2/planner", &fixed);
+    critics(&mut h, "critique-2", &accept(), &accept());
+    critics(&mut h, "critique-2-b", &accept(), &accept());
+    // Accept every recommendation.
+    h.owner(1, Decision::Approve);
+    // The planner applies the answer to a.
+    let mut answered = three_b_fixed();
+    answered.units[0]
+        .plan
+        .risks
+        .push("PNG only, as decided".into());
+    h.planner_set("plan-3/planner", &answered);
+    critics(&mut h, "critique-3", &accept(), &accept());
+    critics(&mut h, "critique-3-a", &accept(), &accept());
+    wake(&mut h, 1);
+    wake(&mut h, 2);
+    h.reports(vec![
+        Vec::new(),
+        vec![published("a")],
+        vec![published("a"), published("b"), published("c")],
+    ]);
+
+    let run = h.run(implement()).await;
+
+    assert!(
+        matches!(
+            run.outcome(),
+            Some(Ok(RunOutcome::Epic { published: 3, .. }))
+        ),
+        "{:?}",
+        run.outcome()
+    );
+    // One packet, as soon as plan 1 raised the question, before any critique of it.
+    assert_eq!(run.packets().len(), 1);
+    let packet = run.packet(1);
+    assert_eq!(
+        packet.verdict,
+        pipelines_protocol::packet::Verdict::NeedsDecision
+    );
+    assert_eq!(
+        packet.headline,
+        "Needs your call: 1 design questions on 1 units; Approve accepts every recommendation (#6037)"
+    );
+    assert_eq!(packet.needs_you[0].summary, FORMATS);
+    assert_eq!(packet.needs_you[0].choices, ["PNG only"]);
+    assert!(
+        packet.needs_you[0]
+            .detail
+            .starts_with("Units: a\nRecommendation: PNG only")
+    );
+    assert!(
+        position(&run, "questions", Some("plan-1"), None)
+            < position(
+                &run,
+                "dispatched",
+                Some("critique-1/plan-critic-correctness"),
+                None
+            )
+    );
+    // a doesn't re-plan, and isn't critiqued, while the owner decides; b revises meanwhile.
+    let sent = run.sent();
+    for op in ["critique-1-a/", "critique-2-a/", "dialogue-1-a/"] {
+        assert!(!sent.iter().any(|s| s.starts_with(op)), "{op} in {sent:?}");
+    }
+    assert!(
+        planner_notes(&run, "plan-2/planner")
+            .contains("Waiting for the owner's design decisions, so keep exactly as they are: a.")
+    );
+    // Only a re-plans, with the owner's decision.
+    let notes = planner_notes(&run, "plan-3/planner");
+    assert!(
+        notes.contains(&format!("- {FORMATS} (a): PNG only")),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("Re-plan only these units, applying those decisions: a."),
+        "{notes}"
+    );
+    let RoleInput::Planner {
+        revision: Some(revision),
+        ..
+    } = run.input("plan-3/planner")
+    else {
+        panic!("a revision");
+    };
+    assert!(revision.critiques.is_empty(), "nothing else goes back");
+    assert!(
+        run.sent()
+            .contains(&"critique-3-a/plan-critic-correctness".to_owned())
+    );
+    assert!(run.notices().contains(&"needs_you".to_owned()));
+}
+
+#[tokio::test]
+async fn a_partial_answer_re_plans_only_the_units_it_answers() {
+    let mut h = Harness::default();
+    intake_issue(&mut h);
+    let mut set = three_asking();
+    set.units[1].plan = asking(set.units[1].plan.clone(), FLICKER_Q, "keep it");
+    h.planner_set("plan-1/planner", &set);
+    critics(&mut h, "critique-1", &accept(), &accept());
+    critics(&mut h, "critique-1-c", &accept(), &accept());
+    // The owner answers a's question only.
+    h.owner_items(1, send_back(""), vec![choice("question-1", "PNG only")]);
+    let mut a_done = set.clone();
+    a_done.units[0] = three().units[0].clone();
+    a_done.units[0].plan.risks.push("PNG only".into());
+    h.planner_set("plan-2/planner", &a_done);
+    critics(&mut h, "critique-2", &accept(), &accept());
+    critics(&mut h, "critique-2-a", &accept(), &accept());
+    h.owner(2, Decision::Approve);
+    let mut all_done = a_done.clone();
+    all_done.units[1] = three().units[1].clone();
+    all_done.units[1].plan.risks.push("old redraw kept".into());
+    h.planner_set("plan-3/planner", &all_done);
+    critics(&mut h, "critique-3", &accept(), &accept());
+    critics(&mut h, "critique-3-b", &accept(), &accept());
+    wake(&mut h, 1);
+    wake(&mut h, 2);
+    h.reports(vec![
+        Vec::new(),
+        vec![published("a"), published("b")],
+        vec![published("a"), published("b"), published("c")],
+    ]);
+
+    let run = h.run(implement()).await;
+
+    assert!(
+        matches!(
+            run.outcome(),
+            Some(Ok(RunOutcome::Epic { published: 3, .. }))
+        ),
+        "{:?}",
+        run.outcome()
+    );
+    // Both questions in one packet; the unanswered one is asked again, alone.
+    let first = run.packet(1);
+    assert_eq!(
+        first
+            .needs_you
+            .iter()
+            .map(|n| n.summary.as_str())
+            .collect::<Vec<_>>(),
+        [FORMATS, FLICKER_Q]
+    );
+    let second = run.packet(2);
+    assert_eq!(
+        second
+            .needs_you
+            .iter()
+            .map(|n| n.summary.as_str())
+            .collect::<Vec<_>>(),
+        [FLICKER_Q]
+    );
+    // Only a re-plans after the first answer; b waits, uncritiqued, until its own.
+    let notes = planner_notes(&run, "plan-2/planner");
+    assert!(
+        notes.contains("Re-plan only these units, applying those decisions: a."),
+        "{notes}"
+    );
+    assert!(!notes.contains(FLICKER_Q), "{notes}");
+    assert!(!run.sent().iter().any(|op| op.starts_with("critique-2-b/")));
+    let notes = planner_notes(&run, "plan-3/planner");
+    assert!(
+        notes.contains("Re-plan only these units, applying those decisions: b."),
+        "{notes}"
+    );
+    assert!(
+        notes.contains(&format!("- {FLICKER_Q} (b): keep it")),
+        "{notes}"
+    );
+}
+
+/// Completes `op` with `artifacts` for attempt 0 of the run, as an earlier attempt that ran it
+/// would have kept it.
+fn seed(h: &mut Harness, op: &str, artifacts: Vec<pipelines_protocol::job::Artifact>) {
+    let result = pipelines_protocol::job::JobResult {
+        outcome: pipelines_protocol::job::Outcome::Completed,
+        measured: pipelines_protocol::job::Measured {
+            commit: None,
+            exit_code: Some(0),
+            hop: None,
+            diff: None,
+        },
+        claim: None,
+        artifacts,
+    };
+    h.fake().done.lock().expect("lock").insert(
+        ("run-1".into(), op.into()),
+        pipelines_orchestrator::owner::CompletedJob {
+            digest: None,
+            attempt: 0,
+            result,
+        },
+    );
+}
+
+fn seed_plan(h: &mut Harness, op: &str, set: &PlanSet) {
+    let mut artifacts = vec![h.store(op, PLAN, set)];
+    for unit in &set.units {
+        artifacts.push(h.store(op, &PlanSet::unit_file(&unit.id), &unit.plan));
+    }
+    seed(h, op, artifacts);
+}
+
+fn seed_critics(h: &mut Harness, step: &str, correctness: &Critique, buildability: &Critique) {
+    for (role, critique) in [
+        ("plan-critic-correctness", correctness),
+        ("plan-critic-buildability", buildability),
+    ] {
+        let op = format!("{step}/{role}");
+        let artifact = h.store(&op, CRITIQUE, critique);
+        seed(h, &op, vec![artifact]);
+    }
+}
+
+#[tokio::test]
+async fn a_redrive_replays_finished_rounds_and_asks_at_the_first_unfinished_one() {
+    let mut h = Harness::default();
+    let artifact = h.store("intake/intake", INTAKE, &intake(BASE));
+    seed(&mut h, "intake/intake", vec![artifact]);
+    let ask = set_of(vec![
+        (
+            "a",
+            "A",
+            Vec::new(),
+            asking(plan_on("a.py"), FORMATS, "PNG only"),
+        ),
+        ("b", "B", Vec::new(), plan_on("b.py")),
+    ]);
+    let mut fixed = ask.clone();
+    fixed.units[1].plan.risks.push("fixed".into());
+    // An earlier attempt, before questions went to the owner, finished round 1 and plan 2.
+    seed_plan(&mut h, "plan-1/planner", &ask);
+    seed_critics(&mut h, "critique-1", &accept(), &accept());
+    seed_critics(&mut h, "critique-1-a", &accept(), &accept());
+    seed_critics(&mut h, "critique-1-b", &revise(FLICKER, true), &accept());
+    seed_critics(&mut h, "dialogue-1-b", &revise(FLICKER, true), &accept());
+    seed_plan(&mut h, "plan-2/planner", &fixed);
+    h.redrive();
+    critics(&mut h, "critique-2", &accept(), &accept());
+    critics(&mut h, "critique-2-b", &accept(), &accept());
+    h.owner(1, Decision::Approve);
+    let mut answered = fixed.clone();
+    answered.units[0].plan = plan_on("a.py");
+    h.planner_set("plan-3/planner", &answered);
+    critics(&mut h, "critique-3", &accept(), &accept());
+    critics(&mut h, "critique-3-a", &accept(), &accept());
+    wake(&mut h, 1);
+    h.reports(vec![Vec::new(), vec![published("a"), published("b")]]);
+
+    let run = h.run(implement()).await;
+
+    assert!(
+        matches!(
+            run.outcome(),
+            Some(Ok(RunOutcome::Epic { published: 2, .. }))
+        ),
+        "{:?} {:?}",
+        run.outcome(),
+        run.kinds()
+    );
+    // Everything the earlier attempt finished is reused, round 1 as it ran then.
+    let reused: Vec<String> = run
+        .events()
+        .iter()
+        .filter(|e| e.kind == "reused")
+        .filter_map(|e| e.job.clone())
+        .collect();
+    for op in [
+        "plan-1/planner",
+        "critique-1-a/plan-critic-correctness",
+        "dialogue-1-b/plan-critic-buildability",
+        "plan-2/planner",
+    ] {
+        assert!(reused.contains(&op.to_owned()), "{op} in {reused:?}");
+    }
+    let sent = run.sent();
+    assert!(
+        !sent
+            .iter()
+            .any(|op| op.starts_with("plan-1/") || op.starts_with("plan-2/"))
+    );
+    assert!(
+        !sent.iter().any(|op| op.starts_with("critique-1")),
+        "{sent:?}"
+    );
+    // The questions are asked at plan 2, the first round no attempt finished.
+    let asked = &run.events()[position(&run, "questions", None, None)];
+    assert_eq!(asked.job.as_deref(), Some("plan-2"));
+    assert_eq!(run.packets().len(), 1);
+    assert!(!sent.iter().any(|op| op.starts_with("critique-2-a/")));
+}

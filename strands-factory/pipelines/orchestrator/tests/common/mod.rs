@@ -73,6 +73,8 @@ pub struct Fake {
     pub notices: Arc<Mutex<Vec<StoredNotice>>>,
     /// How many times the unit reports were read.
     pub report_reads: Arc<Mutex<usize>>,
+    /// The packets the owner has decided, as the control table records them.
+    pub decided: Arc<Mutex<Vec<u32>>>,
 }
 
 impl Transport for Fake {
@@ -120,6 +122,10 @@ impl PacketStore for Fake {
             packets.push(packet);
         }
         Ok(())
+    }
+
+    async fn decided(&self, _run_id: String, seq: u32) -> Result<bool, BoxError> {
+        Ok(self.decided.lock().expect("lock").contains(&seq))
     }
 
     async fn put_digest(&self, digest: Digest) -> Result<(), BoxError> {

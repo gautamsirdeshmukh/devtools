@@ -8,8 +8,11 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use aws_durable_execution_sdk::builders::callback::Callback;
 use aws_durable_execution_sdk::{BoxError, Branch, DurableContext};
-use pipelines_protocol::inputs::{Decision, ItemChoice, Notice, PacketRef, RoleInput};
+use pipelines_protocol::inputs::{
+    Decision, ItemChoice, Notice, OwnerDecision, PacketRef, RoleInput,
+};
 use pipelines_protocol::job::{Executor, Job, JobResult, Limits, Outcome};
 use pipelines_protocol::packet::{Packet, Verdict};
 use serde::de::DeserializeOwned;
@@ -18,7 +21,9 @@ use serde_json::{Value, json};
 
 use crate::artifacts::{ArtifactStore, Reported, Verified, remember};
 use crate::dispatch::{DispatchError, dispatch};
-use crate::owner::{AwaitError, CompletedJob, OWNER_TIMEOUT, PacketStore, await_owner};
+use crate::owner::{
+    AwaitError, CompletedJob, OWNER_TIMEOUT, PacketStore, StoredPacket, await_owner,
+};
 use crate::runlog::{RunEvent, RunLog, record};
 use crate::transport::Transport;
 
@@ -533,6 +538,79 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                 Ok(Reply::SendBack(SendBack { notes, choices }))
             }
         }
+    }
+
+    /// Puts the last packet in front of the owner without waiting: returns its number and the
+    /// callback the owner's decision completes, to await when the run needs it.
+    pub(crate) async fn offer(
+        &mut self,
+        packet: &Packet,
+    ) -> Result<(u32, Callback<OwnerDecision>), BoxError> {
+        let n = self.packets;
+        let now = self.clock(format!("clock/owner-{n}")).await?;
+        let timeout = owner_timeout(Duration::from_secs(now.saturating_sub(self.started)));
+        let name = format!("owner-{n}");
+        if needs_owner(packet) {
+            let items: Vec<&str> = packet
+                .needs_you
+                .iter()
+                .take(5)
+                .map(|item| item.summary.as_str())
+                .collect();
+            self.notify(
+                Notice::NeedsYou,
+                json!({ "headline": packet.headline, "verdict": packet.verdict, "items": items }),
+            )
+            .await?;
+        }
+        self.event(
+            "awaiting_owner",
+            Some(&name),
+            json!({ "packet": n, "verdict": packet.verdict, "headline": packet.headline }),
+        )
+        .await?;
+        let callback = self
+            .ctx
+            .create_callback::<OwnerDecision>()
+            .name(crate::owner::operation_name(n))
+            .timeout(timeout.min(OWNER_TIMEOUT))
+            .await?;
+        let stored = StoredPacket {
+            run_id: self.id.clone(),
+            seq: n,
+            callback_id: callback.id().to_owned(),
+            packet: packet.clone(),
+        };
+        let store = self.services.packets.clone();
+        self.ctx
+            .step(move |_| async move { store.put(stored).await })
+            .name(format!("owner/{n}/packet"))
+            .await?;
+        Ok((n, callback))
+    }
+
+    /// Whether an earlier attempt of this run completed every one of `ops`, so a round that
+    /// runs them replays that attempt's. Checked in one step named `name`.
+    pub(crate) async fn replays(&self, name: String, ops: Vec<String>) -> Result<bool, BoxError> {
+        if self.attempt == 0 || self.diverged {
+            return Ok(false);
+        }
+        let (packets, id, attempt) = (self.services.packets.clone(), self.id.clone(), self.attempt);
+        Ok(self
+            .ctx
+            .step(move |_| async move {
+                for op in ops {
+                    let done = packets.completed_job(id.clone(), op).await?;
+                    if !done.is_some_and(|d| {
+                        d.attempt < attempt && d.result.outcome == Outcome::Completed
+                    }) {
+                        return Ok::<_, BoxError>(false);
+                    }
+                }
+                Ok(true)
+            })
+            .name(name)
+            .await?)
     }
 
     /// Publishes the approved packet: one publish job, which reads the packet and its decision

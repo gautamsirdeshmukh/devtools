@@ -14,10 +14,10 @@
 //! reproduce a reported bug or judged it contrived, both critics check the bug independently
 //! instead; when neither finds it real, nothing is implemented.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use aws_durable_execution_sdk::BoxError;
-use pipelines_protocol::inputs::{CriticFocus, Revision, RoleInput, Workspace};
+use pipelines_protocol::inputs::{Angle, CriticFocus, Revision, RoleInput, Workspace};
 use pipelines_protocol::job::{Artifact, Executor, Job, JobResult};
 use pipelines_protocol::packet::{Details, Packet, PublishAction, Verdict};
 use pipelines_protocol::roles::{Critique, CritiqueVerdict, PlanSet};
@@ -26,12 +26,13 @@ use serde_json::json;
 
 use super::Brief;
 use super::epic::Units;
+use super::questions::{Answered, UnitQuestion};
 use crate::artifacts::{ArtifactStore, output, read};
 use crate::items::kebab;
 use crate::owner::PacketStore;
 use crate::packet::{self, LINE, line};
 use crate::progress::{Next, Tracker, fingerprint, normalize};
-use crate::run::Run;
+use crate::run::{Run, RunOutcome};
 use crate::runlog::RunLog;
 use crate::transport::Transport;
 
@@ -74,6 +75,8 @@ pub(crate) enum Planned {
         /// Both critics' bug checks.
         critiques: Vec<String>,
     },
+    /// The owner ended planning on the design questions: discarded them, or let them expire.
+    Ended(RunOutcome),
     /// A revision changes units that already started, which the owner decides on.
     Changed {
         /// The revised plan set.
@@ -100,6 +103,9 @@ struct PlanDigest {
     /// The units with a question that changes the design.
     #[serde(default)]
     questions: Vec<String>,
+    /// Those questions, each with its unit and the planner's recommendation.
+    #[serde(default)]
+    asks: Vec<UnitQuestion>,
 }
 
 /// What the loop keeps of a critique.
@@ -181,11 +187,13 @@ impl Scoped {
 }
 
 /// Whether a unit of a plan round is ready to start on its own: both critics accepted its plan
-/// as it is now, no blocking breakdown objection names it, and it has no design question.
+/// as it is now, no blocking breakdown objection names it, and it has no design question the
+/// owner hasn't answered.
 struct Ready<'a> {
     accepted: &'a BTreeMap<String, String>,
     rounds: &'a [Scoped],
     digest: &'a PlanDigest,
+    open: &'a BTreeSet<String>,
 }
 
 impl Ready<'_> {
@@ -213,7 +221,7 @@ impl Ready<'_> {
             .any(|c| c.holds.contains(&unit.id));
         self.accepted.get(&unit.id) == Some(&unit.plan.sha256)
             && !held
-            && !self.digest.questions.contains(&unit.id)
+            && !self.open.contains(&unit.id)
     }
 }
 
@@ -239,8 +247,13 @@ fn with_running(notes: Option<String>, epic: Option<&Units>) -> Option<String> {
 }
 
 /// The scopes a round critiques: the plan of a one-unit set; otherwise the breakdown and every
-/// unit both critics haven't accepted as it is now.
-fn scopes(units: &[UnitRef], accepted: &BTreeMap<String, String>) -> Vec<Option<String>> {
+/// unit both critics haven't accepted as it is now, except those `frozen` for the owner's
+/// answers.
+fn scopes(
+    units: &[UnitRef],
+    accepted: &BTreeMap<String, String>,
+    frozen: &BTreeSet<String>,
+) -> Vec<Option<String>> {
     if units.len() == 1 {
         return vec![None];
     }
@@ -248,10 +261,19 @@ fn scopes(units: &[UnitRef], accepted: &BTreeMap<String, String>) -> Vec<Option<
         .chain(
             units
                 .iter()
-                .filter(|u| accepted.get(&u.id) != Some(&u.plan.sha256))
+                .filter(|u| accepted.get(&u.id) != Some(&u.plan.sha256) && !frozen.contains(&u.id))
                 .map(|u| Some(u.id.clone())),
         )
         .collect()
+}
+
+/// The units of a plan round with a blocking design question: for an epic, one the owner hasn't
+/// answered.
+fn open_questions(digest: &PlanDigest, epic: Option<&Units>) -> BTreeSet<String> {
+    match epic {
+        Some(state) if digest.units.len() > 1 => state.questions.open_units(&digest.asks),
+        _ => digest.questions.iter().cloned().collect(),
+    }
 }
 
 /// The step of a critique round: `{kind}-{p}`, plus `-{unit}` for a unit's critique.
@@ -333,6 +355,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             self.plans += 1;
             let p = self.plans;
             let step = format!("plan-{p}");
+            let applying = epic.as_deref().is_some_and(|s| s.questions.replanning());
             let input = RoleInput::Planner {
                 workspace: workspace.clone(),
                 subject: brief.start.subject.clone(),
@@ -352,9 +375,12 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                 if !changes.is_empty() {
                     return Ok(Planned::Changed { set, changes });
                 }
+                state.questions.planned(applying);
+                self.ask_owner(brief, p, &digest, &accepted, state).await?;
             }
             let bug_check = check_bug && digest.bug_unconfirmed;
-            let scopes = scopes(&digest.units, &accepted);
+            let frozen = epic.as_deref().map(|s| s.questions.frozen());
+            let scopes = scopes(&digest.units, &accepted, &frozen.unwrap_or_default());
             let rounds = self
                 .critique(brief, workspace, p, &uri, &scopes, bug_check)
                 .await?;
@@ -375,7 +401,8 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                     .unzip()
             };
             accept_units(&mut accepted, &rounds, &digest.units);
-            let blocked = !digest.questions.is_empty();
+            let open = open_questions(&digest, epic.as_deref());
+            let blocked = !open.is_empty();
             // Short of a clean acceptance, which starts every unit at once, start the units that
             // are ready on their own while the rest are revised.
             if let Some(state) = epic.as_deref_mut()
@@ -386,32 +413,29 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                     accepted: &accepted,
                     rounds: &rounds,
                     digest: &digest,
+                    open: &open,
                 };
                 ready.start(self, brief, p, &set, state).await?;
             }
-            if forcing.is_empty() {
+            if let Some(state) = epic.as_deref_mut()
+                && let Answered::Ended(outcome) = self
+                    .answers(p, forcing.is_empty(), &mut state.questions)
+                    .await?
+            {
+                return Ok(Planned::Ended(outcome));
+            }
+            // Answers in hand go back to the planner even when nothing else does.
+            let waiting = epic.as_deref().is_some_and(|s| s.questions.waiting());
+            if forcing.is_empty() && !waiting {
                 return Ok(Planned::Accepted {
                     set,
                     units: digest.units,
                     blocked,
                 });
             }
-            let angle = match tracker.observe(&step, &forcing) {
-                Next::Continue => None,
-                Next::Change(shift) => {
-                    let angle = shift.angle(&tracker.attempts(), &claims.join("; "));
-                    self.event("stalled", Some(&step), json!({ "angle": angle }))
-                        .await?;
-                    Some(angle)
-                }
-                Next::Escalate => {
-                    self.event("escalated", Some(&step), json!({ "open": claims.len() }))
-                        .await?;
-                    return Ok(Planned::Stuck {
-                        objections: claims,
-                        attempts: tracker.attempts(),
-                    });
-                }
+            let angle = match self.angle(&mut tracker, &step, &forcing, claims).await? {
+                Ok(angle) => angle,
+                Err(stuck) => return Ok(stuck),
             };
             tracker.answered(forcing);
             revision = Some(Revision {
@@ -427,6 +451,65 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                 unit: unit.clone(),
             });
         }
+    }
+
+    /// The angle of the next revision, after `step` left `forcing` (`claims`, one line each):
+    /// none while the rounds make progress, another once they stall, and [`Planned::Stuck`]
+    /// after every angle.
+    async fn angle(
+        &mut self,
+        tracker: &mut Tracker,
+        step: &str,
+        forcing: &[String],
+        claims: Vec<String>,
+    ) -> Result<Result<Option<Angle>, Planned>, BoxError> {
+        if forcing.is_empty() {
+            return Ok(Ok(None));
+        }
+        Ok(match tracker.observe(step, forcing) {
+            Next::Continue => Ok(None),
+            Next::Change(shift) => {
+                let angle = shift.angle(&tracker.attempts(), &claims.join("; "));
+                self.event("stalled", Some(step), json!({ "angle": angle }))
+                    .await?;
+                Ok(Some(angle))
+            }
+            Next::Escalate => {
+                self.event("escalated", Some(step), json!({ "open": claims.len() }))
+                    .await?;
+                Err(Planned::Stuck {
+                    objections: claims,
+                    attempts: tracker.attempts(),
+                })
+            }
+        })
+    }
+
+    /// Asks the owner round `p`'s new design questions, for an epic with several units.
+    async fn ask_owner(
+        &mut self,
+        brief: &Brief,
+        p: u32,
+        digest: &PlanDigest,
+        accepted: &BTreeMap<String, String>,
+        state: &mut Units,
+    ) -> Result<(), BoxError> {
+        if digest.units.len() < 2 {
+            return Ok(());
+        }
+        // The jobs the round would run before anything is asked: an earlier attempt that ran
+        // them all is replayed as it ran.
+        let ops = scopes(&digest.units, accepted, &state.questions.frozen())
+            .iter()
+            .flat_map(|scope| {
+                let step = scoped_step("critique", p, scope.as_deref());
+                CRITICS
+                    .iter()
+                    .map(move |(role, _)| format!("{step}/{role}"))
+            })
+            .collect();
+        self.ask(brief, p, &digest.asks, ops, &mut state.questions)
+            .await
     }
 
     /// Records the plan set `set` of `step`, and returns what it changes of the units that
@@ -477,6 +560,21 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                     .iter()
                     .filter(|unit| unit.plan.open_questions.iter().any(|q| q.blocks_design))
                     .map(|unit| unit.id.clone())
+                    .collect(),
+                asks: set
+                    .units
+                    .iter()
+                    .flat_map(|unit| {
+                        unit.plan
+                            .open_questions
+                            .iter()
+                            .filter(|q| q.blocks_design)
+                            .map(|q| UnitQuestion {
+                                unit: unit.id.clone(),
+                                question: q.question.clone(),
+                                recommendation: q.recommendation.clone(),
+                            })
+                    })
                     .collect(),
             })
         })
@@ -658,6 +756,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                         Vec::new(),
                     ))
                 }
+                Planned::Ended(_) => Err("an ended planning has no packet".into()),
                 Planned::Changed { changes, .. } => Ok(header.packet(
                     Verdict::NeedsDecision,
                     &match changes.len() {

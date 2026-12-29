@@ -9,6 +9,7 @@
 mod change;
 mod epic;
 mod plan;
+mod questions;
 mod review_others;
 
 use aws_durable_execution_sdk::{BoxError, DurableContext};

@@ -27,6 +27,10 @@ impl PacketStore for MemoryStore {
         Ok(())
     }
 
+    async fn decided(&self, _run_id: String, _seq: u32) -> Result<bool, BoxError> {
+        Ok(false)
+    }
+
     async fn put_digest(&self, _: Digest) -> Result<(), BoxError> {
         Err("no epics here".into())
     }
