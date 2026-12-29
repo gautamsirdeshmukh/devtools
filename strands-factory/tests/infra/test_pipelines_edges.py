@@ -285,7 +285,9 @@ def test_the_worker_check_runs_every_five_minutes_and_may_only_read_and_notify(
         "PIPELINES_DESKTOP_QUEUE_NAME",
         "PIPELINES_WORKER_ID",
         "PIPELINES_RELAY_FUNCTION",
+        "STRANDLY_METRICS_NAMESPACE",
     }
+    assert env["STRANDLY_METRICS_NAMESPACE"].endswith("/Pipelines")
     statements = _role_statements(template, "example-agent-dev-pipelines-worker-check")
     assert _actions(statements) == {
         "dynamodb:GetItem",

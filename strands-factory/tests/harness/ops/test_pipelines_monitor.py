@@ -190,9 +190,9 @@ def test_flapping_sends_at_most_one_offline_notice_per_cooldown() -> None:
     assert offline <= elapsed // OFFLINE_COOLDOWN + 1
     assert h.kinds().count("worker_online") == offline
     # Every recovery notice answers an offline notice.
-    assert all(
-        k == "worker_online" for k in h.kinds()[1::2]
-    ) and all(k == "worker_offline" for k in h.kinds()[::2])
+    assert all(k == "worker_online" for k in h.kinds()[1::2]) and all(
+        k == "worker_offline" for k in h.kinds()[::2]
+    )
 
 
 def test_a_new_outage_after_a_stable_hour_is_reported_inside_the_cooldown() -> None:
