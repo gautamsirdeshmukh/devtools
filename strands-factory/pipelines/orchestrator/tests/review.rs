@@ -505,3 +505,124 @@ async fn a_redriven_run_appends_to_its_log_instead_of_overwriting_it() {
         ]
     );
 }
+
+fn failed_job() -> CallbackReply {
+    CallbackReply::failure(aws_durable_execution_sdk::test_util::CallbackFailure::new(
+        "Failed",
+        "the agent wrote no output",
+    ))
+}
+
+/// Attempt 0 of a review of the owner's PR: intake and round 1 complete, the fixer fails.
+async fn failed_at_the_fix(h: &mut Harness) -> usize {
+    h.job("intake/intake", INTAKE, &own_pr());
+    clean_round(h, 1);
+    h.reply("fix-1/fixer", failed_job());
+    let first = h.run(review_own()).await;
+    assert!(matches!(first.outcome(), Some(Err(_))));
+    first.sent().len()
+}
+
+fn after_the_fix(h: &mut Harness) {
+    fix(
+        h,
+        1,
+        "own2",
+        vec![fixed("thread-901"), fixed("ci-lint"), fixed("owner-0")],
+    );
+    clean_round(h, 2);
+    h.owner(1, Decision::Approve).publish(1);
+}
+
+#[tokio::test]
+async fn a_redrive_reuses_every_job_an_earlier_attempt_completed_and_resumes_at_the_first_that_didnt()
+ {
+    let mut h = Harness::default();
+    let before = failed_at_the_fix(&mut h).await;
+    // Attempt 1 gets replies only from the fix on: anything sent again would wait forever.
+    h.redrive();
+    after_the_fix(&mut h);
+    let second = h.run(review_own()).await;
+    assert_eq!(
+        second.outcome(),
+        Some(Ok(RunOutcome::Approved { published: 2 }))
+    );
+    let resent = second.sent()[before..].to_vec();
+    assert_eq!(
+        resent.first().map(String::as_str),
+        Some("fix-1/fixer"),
+        "{resent:?}"
+    );
+    assert!(
+        !resent
+            .iter()
+            .any(|op| op == "intake/intake" || op.starts_with("round-1/")),
+        "{resent:?}"
+    );
+    let reused: Vec<_> = second
+        .events()
+        .into_iter()
+        .filter(|e| e.kind == "reused")
+        .collect();
+    assert!(reused.len() >= 2, "{reused:?}");
+    assert!(
+        reused
+            .iter()
+            .all(|e| e.detail["from_attempt"] == 0 && e.detail["attempt"] == 1)
+    );
+}
+
+#[tokio::test]
+async fn a_job_whose_input_changed_runs_again_and_nothing_after_it_is_reused() {
+    let mut h = Harness::default();
+    let before = failed_at_the_fix(&mut h).await;
+    // Round 1's recorded inputs no longer match: it, and everything after it, runs again.
+    for ((_, op), done) in h.fake().done.lock().expect("lock").iter_mut() {
+        if op.starts_with("round-1/") {
+            done.digest = Some("0".repeat(64));
+        }
+    }
+    h.redrive();
+    clean_round(&mut h, 1);
+    after_the_fix(&mut h);
+    let second = h.run(review_own()).await;
+    assert!(
+        matches!(second.outcome(), Some(Ok(_))),
+        "{:?}",
+        second.outcome()
+    );
+    let resent = second.sent()[before..].to_vec();
+    assert!(!resent.contains(&"intake/intake".to_owned()), "{resent:?}");
+    assert!(
+        resent.iter().any(|op| op.starts_with("round-1/")),
+        "{resent:?}"
+    );
+    assert!(resent.contains(&"fix-1/fixer".to_owned()), "{resent:?}");
+}
+
+#[tokio::test]
+async fn a_tampered_artifact_is_never_reused() {
+    let mut h = Harness::default();
+    let before = failed_at_the_fix(&mut h).await;
+    h.tamper(INTAKE);
+    h.redrive();
+    h.job("intake/intake", INTAKE, &own_pr());
+    clean_round(&mut h, 1);
+    after_the_fix(&mut h);
+    let second = h.run(review_own()).await;
+    assert!(
+        matches!(second.outcome(), Some(Ok(_))),
+        "{:?}",
+        second.outcome()
+    );
+    let resent = second.sent()[before..].to_vec();
+    assert_eq!(
+        resent.first().map(String::as_str),
+        Some("intake/intake"),
+        "{resent:?}"
+    );
+    assert!(
+        !second.events().iter().any(|e| e.kind == "reused"),
+        "nothing after a job that ran again is reused"
+    );
+}

@@ -94,6 +94,37 @@ pub trait PacketStore: Clone + Send + Sync + 'static {
     /// Wakes the epic: completes its current wake callback. A callback that is already closed
     /// is fine: the epic reads every report when it wakes.
     fn wake(&self, epic: String) -> impl Future<Output = Result<(), BoxError>> + Send;
+
+    /// The completed job `op` of run `run_id`, from whichever attempt last completed it.
+    fn completed_job(
+        &self,
+        run_id: String,
+        op: String,
+    ) -> impl Future<Output = Result<Option<CompletedJob>, BoxError>> + Send;
+
+    /// Records that job `op` of run `run_id` completed, for later attempts to reuse.
+    fn put_completed_job(
+        &self,
+        run_id: String,
+        op: String,
+        job: CompletedJob,
+    ) -> impl Future<Output = Result<(), BoxError>> + Send;
+
+    /// Which attempt of run `run_id` this is: 0 for its first execution, then one more for each
+    /// redrive or retry (the run item's `attempt`).
+    fn attempt(&self, run_id: String) -> impl Future<Output = Result<u32, BoxError>> + Send;
+}
+
+/// A job a run completed, kept so a later attempt of the same run can reuse it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CompletedJob {
+    /// The SHA-256 of the job's input; `None` for a job recorded from an execution's history
+    /// before inputs were recorded.
+    pub digest: Option<String>,
+    /// The attempt that ran it.
+    pub attempt: u32,
+    /// What its executor returned.
+    pub result: pipelines_protocol::job::JobResult,
 }
 
 /// Why no decision arrived.
@@ -367,7 +398,77 @@ pub fn packet_item(
     ])
 }
 
+impl DynamoPacketStore {
+    fn job_key(run_id: &str, op: &str) -> [(&'static str, AttributeValue); 2] {
+        [
+            ("pk", AttributeValue::S(format!("run#{run_id}"))),
+            ("sk", AttributeValue::S(format!("job#{op}"))),
+        ]
+    }
+}
+
 impl PacketStore for DynamoPacketStore {
+    async fn completed_job(
+        &self,
+        run_id: String,
+        op: String,
+    ) -> Result<Option<CompletedJob>, BoxError> {
+        let mut get = self
+            .client
+            .get_item()
+            .table_name(&self.table)
+            .consistent_read(true);
+        for (name, value) in Self::job_key(&run_id, &op) {
+            get = get.key(name, value);
+        }
+        let item = get.send().await?;
+        let Some(entry) = item
+            .item()
+            .and_then(|i| i.get("entry"))
+            .and_then(|v| v.as_s().ok())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::from_str(entry)?))
+    }
+
+    async fn put_completed_job(
+        &self,
+        run_id: String,
+        op: String,
+        job: CompletedJob,
+    ) -> Result<(), BoxError> {
+        let mut put = self.client.put_item().table_name(&self.table);
+        for (name, value) in Self::job_key(&run_id, &op) {
+            put = put.item(name, value);
+        }
+        put.item("kind", AttributeValue::S("completed_job".into()))
+            .item("run_id", AttributeValue::S(run_id))
+            .item("attempt", AttributeValue::N(job.attempt.to_string()))
+            .item("entry", AttributeValue::S(serde_json::to_string(&job)?))
+            .send()
+            .await?;
+        Ok(())
+    }
+
+    async fn attempt(&self, run_id: String) -> Result<u32, BoxError> {
+        let item = self
+            .client
+            .get_item()
+            .table_name(&self.table)
+            .key("pk", AttributeValue::S(format!("run#{run_id}")))
+            .key("sk", AttributeValue::S("run".into()))
+            .consistent_read(true)
+            .send()
+            .await?;
+        Ok(item
+            .item()
+            .and_then(|i| i.get("attempt"))
+            .and_then(|v| v.as_n().ok())
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0))
+    }
+
     async fn put(&self, packet: StoredPacket) -> Result<(), BoxError> {
         let item = packet_item(&packet, SystemTime::now())?;
         let key: Vec<_> = item

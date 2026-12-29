@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::artifacts::{ArtifactStore, Reported, Verified, remember};
 use crate::dispatch::{DispatchError, dispatch};
-use crate::owner::{AwaitError, OWNER_TIMEOUT, PacketStore, await_owner};
+use crate::owner::{AwaitError, CompletedJob, OWNER_TIMEOUT, PacketStore, await_owner};
 use crate::runlog::{RunEvent, RunLog, record};
 use crate::transport::Transport;
 
@@ -134,6 +134,28 @@ pub(crate) struct Run<T, L, A, P> {
     /// Whether this run is a unit of an epic, which reports its end to the epic rather than
     /// the owner.
     pub unit: bool,
+    /// Which attempt of the run this execution is (0 for the first).
+    pub(crate) attempt: u32,
+    /// Whether this attempt has dispatched a job afresh: from then on nothing is reused, since
+    /// what follows a job that ran again can't be trusted to match an earlier attempt's.
+    diverged: bool,
+}
+
+/// Lowercase hex SHA-256 of `bytes`.
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
+/// The SHA-256 of a job's input, as reuse matches it.
+fn input_digest(job: &Job) -> Result<String, BoxError> {
+    Ok(sha256_hex(&serde_json::to_vec(&job.input)?))
 }
 
 impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> {
@@ -151,6 +173,8 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             reported: Reported::new(),
             push: None,
             unit: false,
+            attempt: 0,
+            diverged: false,
         }
     }
 
@@ -164,7 +188,85 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             .step(move |_| async move { log.next_seq(&id).await })
             .name("log/resume")
             .await?;
+        let packets = self.services.packets.clone();
+        let id = self.id.clone();
+        self.attempt = self
+            .ctx
+            .step(move |_| async move { packets.attempt(id).await })
+            .name("run/attempt")
+            .await?;
         Ok(())
+    }
+
+    /// An earlier attempt's result of `job`, when it may be reused: this attempt hasn't run a
+    /// job afresh yet, and an earlier attempt completed the same operation with the same input,
+    /// and every artifact it reported still matches its SHA-256 and size. A job recorded from an
+    /// execution's history (no input digest) matches on its operation alone.
+    async fn reusable(&self, job: &Job) -> Result<Option<CompletedJob>, BoxError> {
+        if self.attempt == 0 || self.diverged {
+            return Ok(None);
+        }
+        let op = job.operation_name();
+        let digest = input_digest(job)?;
+        let packets = self.services.packets.clone();
+        let store = self.services.store.clone();
+        let id = self.id.clone();
+        let attempt = self.attempt;
+        let found: Option<CompletedJob> = self
+            .ctx
+            .step(move |_| async move {
+                let Some(done) = packets.completed_job(id, op).await? else {
+                    return Ok(None);
+                };
+                let matches = done.digest.as_ref().is_none_or(|d| *d == digest);
+                if !matches || done.attempt >= attempt || done.result.outcome != Outcome::Completed
+                {
+                    return Ok(None);
+                }
+                for artifact in &done.result.artifacts {
+                    let Ok(bytes) = store.get(&artifact.uri).await else {
+                        return Ok(None);
+                    };
+                    let sha = sha256_hex(&bytes);
+                    if sha != artifact.sha256 || bytes.len() as u64 != artifact.bytes {
+                        return Ok(None);
+                    }
+                }
+                Ok::<_, BoxError>(Some(done))
+            })
+            .name(format!("reuse/{}", job.operation_name()))
+            .await?;
+        Ok(found)
+    }
+
+    /// Keeps `result` of `job` for a later attempt, when the job completed.
+    async fn keep(&self, job: &Job, result: &JobResult) -> Result<(), BoxError> {
+        if result.outcome != Outcome::Completed {
+            return Ok(());
+        }
+        let done = CompletedJob {
+            digest: Some(input_digest(job)?),
+            attempt: self.attempt,
+            result: result.clone(),
+        };
+        let packets = self.services.packets.clone();
+        let id = self.id.clone();
+        let op = job.operation_name();
+        self.ctx
+            .step(move |_| async move { packets.put_completed_job(id, op, done).await })
+            .name(format!("keep/{}", job.operation_name()))
+            .await?;
+        Ok(())
+    }
+
+    async fn reused(&mut self, name: &str, done: &CompletedJob) -> Result<(), BoxError> {
+        remember(&mut self.reported, &done.result);
+        self.event(
+            "reused",
+            Some(name),
+            json!({ "from_attempt": done.attempt, "attempt": self.attempt }),
+        )
+        .await
     }
 
     /// Records when the run started.
@@ -253,13 +355,19 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
     /// Runs one job and records it.
     pub(crate) async fn run_job(&mut self, job: Job) -> Result<JobResult, BoxError> {
         let name = job.operation_name();
+        if let Some(done) = self.reusable(&job).await? {
+            self.reused(&name, &done).await?;
+            return Ok(done.result);
+        }
         self.event(
             "dispatched",
             Some(&name),
             json!({ "executor": job.executor }),
         )
         .await?;
-        let result = send(&self.ctx, &self.services.jobs, job).await?;
+        let result = send(&self.ctx, &self.services.jobs, job.clone()).await?;
+        self.keep(&job, &result).await?;
+        self.diverged = true;
         self.completed(&name, &result).await?;
         Ok(result)
     }
@@ -271,19 +379,46 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
         jobs: Vec<Job>,
     ) -> Result<Vec<JobResult>, BoxError> {
         let names: Vec<String> = jobs.iter().map(Job::operation_name).collect();
-        for (job, op) in jobs.iter().zip(&names) {
-            self.event("dispatched", Some(op), json!({ "executor": job.executor }))
-                .await?;
+        // Siblings are independent: each is reused or sent on its own.
+        let mut reused = Vec::with_capacity(jobs.len());
+        for job in &jobs {
+            reused.push(self.reusable(job).await?);
         }
-        let branches = jobs.into_iter().map(|job| {
-            let transport = self.services.jobs.clone();
-            Branch::new(job.role.clone(), move |child: DurableContext| async move {
-                Ok(send(&child, &transport, job).await?)
-            })
-        });
-        let results = self.ctx.parallel(branches).name(name).await?;
-        for (op, result) in names.iter().zip(&results) {
-            self.completed(op, result).await?;
+        let mut fresh = Vec::new();
+        for ((job, op), done) in jobs.iter().zip(&names).zip(&reused) {
+            if let Some(done) = done {
+                self.reused(op, done).await?;
+            } else {
+                self.event("dispatched", Some(op), json!({ "executor": job.executor }))
+                    .await?;
+                fresh.push(job.clone());
+            }
+        }
+        let mut sent = Vec::new();
+        if !fresh.is_empty() {
+            let branches = fresh.iter().map(|job| {
+                let job = job.clone();
+                let transport = self.services.jobs.clone();
+                Branch::new(job.role.clone(), move |child: DurableContext| async move {
+                    Ok(send(&child, &transport, job).await?)
+                })
+            });
+            sent = self.ctx.parallel(branches).name(name).await?;
+            for (job, result) in fresh.iter().zip(&sent) {
+                self.keep(job, result).await?;
+            }
+            self.diverged = true;
+        }
+        let mut sent = sent.into_iter();
+        let mut results = Vec::with_capacity(jobs.len());
+        for (op, done) in names.iter().zip(reused) {
+            if let Some(done) = done {
+                results.push(done.result);
+            } else {
+                let result = sent.next().ok_or("a parallel job returned no result")?;
+                self.completed(op, &result).await?;
+                results.push(result);
+            }
         }
         Ok(results)
     }
