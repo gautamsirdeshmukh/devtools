@@ -591,6 +591,16 @@ def _modal(
     }
 
 
+def loading_modal() -> dict[str, Any]:
+    """What a modal shows for the moment it takes to read the packet."""
+    return {
+        "type": "modal",
+        "title": plain("Loading", TITLE_LIMIT),
+        "close": plain("Close", TITLE_LIMIT),
+        "blocks": [context("Loading…")],
+    }
+
+
 def notes_input(optional: bool, label: str, hint: str | None = None) -> Block:
     block: Block = {
         "type": "input",

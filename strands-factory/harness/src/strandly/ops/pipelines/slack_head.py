@@ -41,6 +41,7 @@ from strandly.ops.pipelines.slack_blocks import (
     decided_message,
     details_modal,
     digest_message,
+    loading_modal,
     packet_message,
     parts_modal,
     sanitize,
@@ -56,8 +57,6 @@ WAKE_JOB = "__strands_factory_wake"
 DECISION_JOB = "__strands_factory_decision"
 
 NOTES_MAX = 4000
-#: Slack invalidates a click's trigger_id three seconds after the click.
-TRIGGER_SECONDS = 2.8
 _WORKER = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _RUN = re.compile(r"^r-[A-Za-z0-9-]{1,80}$")
 
@@ -574,11 +573,19 @@ class SlackHead:
             queue()
             return 200, ({"response_action": "clear"} if action.modal else {})
         try:
-            view = self._view(action)
-            if action.kind == "open":
+            if action.kind == "open" and action.view == "send_back":
+                view = self._view(action)
                 self._slack.call("views.open", {"trigger_id": action.trigger_id, "view": view})
+            elif action.kind == "open":
+                # The click's trigger expires in three seconds, and reading the packet may take
+                # longer: open a placeholder at once, then fill it in, which has no deadline.
+                opened = self._slack.call(
+                    "views.open", {"trigger_id": action.trigger_id, "view": loading_modal()}
+                )
+                view_id = str((opened.get("view") or {}).get("id") or "")
+                self._slack.call("views.update", {"view_id": view_id, "view": self._view(action)})
             else:
-                update: dict[str, Any] = {"view_id": action.view_id, "view": view}
+                update: dict[str, Any] = {"view_id": action.view_id, "view": self._view(action)}
                 if action.hash:
                     update["hash"] = action.hash
                 self._slack.call("views.update", update)
@@ -599,7 +606,7 @@ class SlackHead:
         assert target is not None
         if action.view == "send_back":
             return send_back_modal(target.token, target.channel, target.ts)
-        record = self._api.get_packet(target.run_id, target.seq, timeout=TRIGGER_SECONDS)
+        record = self._api.get_packet(target.run_id, target.seq)
         if action.view == "step":
             meta = action.meta or step_meta(record, target.token, target.channel, target.ts)
             if len(meta["answers"]) != len(record["packet"].get("needs_you") or []):

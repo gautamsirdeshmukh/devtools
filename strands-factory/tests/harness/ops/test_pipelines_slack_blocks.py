@@ -544,8 +544,8 @@ def test_the_head_shows_the_next_screen_in_place() -> None:
         "actions": [{"action_id": parts["action_id"], "value": parts["value"]}],
     }
     head.interact(click, lambda: None)
-    method, payload = calls[-1]
-    assert method == "views.open" and payload["view"]["title"]["text"] == "#6224 parts"
+    assert [m for m, _ in calls[-2:]] == ["views.open", "views.update"]
+    assert calls[-1][1]["view"]["title"]["text"] == "#6224 parts"
 
 
 # --- paging ----------------------------------------------------------------------------------
