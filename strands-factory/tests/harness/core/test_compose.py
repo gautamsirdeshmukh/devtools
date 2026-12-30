@@ -89,6 +89,14 @@ def test_slack_replies_are_short_and_lead_with_the_answer():
     assert "details only when asked" in out
 
 
+def test_factory_answers_are_five_lines_and_a_packet_is_shown_from_the_tool():
+    # In the code, not only the persona: every surface that has the tool gets the rule.
+    out = compose(tool_names=["factory_pipeline"])
+    assert "Every answer about the factory is at most 5 short lines" in out
+    assert 'factory_pipeline(action="packet"' in out and "buttons on its Slack message" in out
+    assert "Never point the owner to artifacts, S3 or the sandbox" in out
+
+
 def test_use_slack_capability_gated_on_tool_presence():
     with_slack = compose(tool_names=["shell", "use_slack"])
     without = compose(tool_names=["shell"])

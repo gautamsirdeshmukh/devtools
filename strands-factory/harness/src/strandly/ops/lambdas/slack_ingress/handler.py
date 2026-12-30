@@ -812,6 +812,18 @@ def _response(status_code: int, body: dict[str, Any] | None = None) -> dict[str,
 # ---------------------------------------------------------------------------
 PIPELINES_API_URL_ENV = "PIPELINES_API_URL"
 PIPELINES_OWNER_ENV = "PIPELINES_OWNER_SLACK_USER"
+#: The pipelines control table, where the head keeps each packet's screens (its own keys only).
+PIPELINES_CONTROL_TABLE_ENV = "PIPELINES_CONTROL_TABLE"
+_VIEWS_CLIENT: dict[str, Any] = {}
+
+
+def _views_client() -> Any:
+    """One DynamoDB client per container: a click has three seconds, and a client takes a while."""
+    if "client" not in _VIEWS_CLIENT:
+        import boto3
+
+        _VIEWS_CLIENT["client"] = boto3.client("dynamodb")
+    return _VIEWS_CLIENT["client"]
 
 
 def pipelines_head(secrets: Mapping[str, str]) -> Any | None:
@@ -821,6 +833,7 @@ def pipelines_head(secrets: Mapping[str, str]) -> Any | None:
         return None
     from strandly.ops.pipelines.api_client import PipelinesClient
     from strandly.ops.pipelines.slack_head import SlackApi, SlackHead
+    from strandly.ops.pipelines.slack_views import ViewStore
 
     def wake_agent(session_id: str, prompt: str, context: dict[str, Any]) -> None:
         result = dispatch(os.environ.get(RUNTIME_ARN_ENV), session_id, prompt, context)
@@ -832,6 +845,7 @@ def pipelines_head(secrets: Mapping[str, str]) -> Any | None:
         slack=SlackApi(token, _slack_post),
         api=PipelinesClient(url),
         wake_agent=wake_agent,
+        views=ViewStore(_views_client(), table) if (table := os.environ.get(PIPELINES_CONTROL_TABLE_ENV)) else None,
     )
 
 

@@ -61,6 +61,16 @@ def test_the_slack_head_may_call_the_pipelines_api_and_queue_on_itself(tmp_path:
     fn = next(iter(template.find_resources("AWS::Lambda::Function").values()))
     env = fn["Properties"]["Environment"]["Variables"]
     assert env["PIPELINES_API_URL"] == API_URL and env["PIPELINES_OWNER_SLACK_USER"] == "U0OWNER1"
+    # The kept screens: its own keys of the control table, nothing else there.
+    assert env["PIPELINES_CONTROL_TABLE"] == "example-agent-dev-pipelines-control"
+    kept = statements["PipelinesKeptScreens"]
+    assert sorted(kept["Action"]) == ["dynamodb:GetItem", "dynamodb:PutItem"]
+    assert kept["Resource"] == (
+        "arn:aws:dynamodb:us-east-1:111111111111:table/example-agent-dev-pipelines-control"
+    )
+    assert kept["Condition"] == {
+        "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["slack-view#*"]}
+    }
 
 
 def test_without_pipelines_the_slack_ingress_is_unchanged(tmp_path: Path) -> None:
