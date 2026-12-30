@@ -616,7 +616,9 @@ const VERSIONS_PER_ATTEMPT: u32 = 1_000_000;
 /// The digest version `k` of attempt `attempt`: above every version an earlier attempt wrote,
 /// so a redrive's digests update the epic's one message rather than being dropped as older.
 pub(crate) fn digest_version(attempt: u32, k: u32) -> u32 {
-    attempt.saturating_mul(VERSIONS_PER_ATTEMPT).saturating_add(k)
+    attempt
+        .saturating_mul(VERSIONS_PER_ATTEMPT)
+        .saturating_add(k)
 }
 
 fn digest(
