@@ -718,6 +718,7 @@ class SlackHead:
             queue()
             return 200, ({"response_action": "clear"} if action.modal else {})
         started = time.monotonic()
+        kept: dict[str, Any] | None = None
         try:
             kept = self._kept_view(action) if action.view != "send_back" else None
             if action.kind == "open" and kept is not None:
@@ -745,6 +746,14 @@ class SlackHead:
                     update["hash"] = action.hash
                 self._slack.call("views.update", update)
         except Exception as e:  # noqa: BLE001 — tell the owner in the thread instead of failing the click
+            logger.warning(
+                "pipelines: %s %s failed after %d ms (kept screens: %s): %s",
+                action.kind,
+                action.view,
+                (time.monotonic() - started) * 1000,
+                kept is not None,
+                str(e)[:300],
+            )
             if action.target is not None:
                 what = {"send_back": "Send back", "step": "the questions"}.get(
                     action.view, "the details"
