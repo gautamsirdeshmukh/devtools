@@ -502,7 +502,7 @@ def test_every_kept_screen_fits_slacks_limits() -> None:
     views = FakeViews()
     _kept_head(FakeApi(record), FakeSlack(), views).deliver_packet({"run_id": RUN, "seq": 3})
     kept = views.items[(RUN, "packet#0000000003")]
-    meta = slack_head.step_start(kept["step"], _digest_token("d" * 64), "D0BJEMS8GCT", "1798577726.816429")
+    meta = slack_head.step_start(kept["step"], _digest_token("d" * 64), "D0OWNERDM1", "1700000000.000100")
     for at in range(16):
         view = slack_head.step_view(kept["step"], {**meta, "at": at})
         assert len(view["blocks"]) <= 100 and len(view["private_metadata"]) <= 3000
