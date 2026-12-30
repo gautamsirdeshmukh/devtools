@@ -997,6 +997,23 @@ async fn early_starts_replay_the_same_way_and_survive_a_redrive() {
         *second.fake.report_reads.lock().expect("lock") - reads,
         steps_reading
     );
+    // Every digest the redrive writes is newer than the first attempt's, so each one updates the
+    // epic's one message instead of being dropped as older.
+    let versions: Vec<u32> = second
+        .fake
+        .digests
+        .lock()
+        .expect("lock")
+        .iter()
+        .map(|d| d.version)
+        .collect();
+    let (before, after) = versions.split_at(1);
+    assert_eq!(before, [1]);
+    assert!(
+        !after.is_empty() && after.iter().all(|v| *v > 1_000_000),
+        "{versions:?}"
+    );
+    assert!(after.windows(2).all(|w| w[0] < w[1]), "{versions:?}");
 }
 
 // ---------------------------------------------------------------------------------------------

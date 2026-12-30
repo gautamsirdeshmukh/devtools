@@ -136,9 +136,10 @@ impl PacketStore for Fake {
     async fn put_notice(&self, notice: StoredNotice) -> Result<(), BoxError> {
         // As the control table: one notice per (run, seq), and per (run, key) across attempts.
         let mut notices = self.notices.lock().expect("lock");
-        if !notices.iter().any(|n| {
-            n.run_id == notice.run_id && (n.seq == notice.seq || n.key == notice.key)
-        }) {
+        if !notices
+            .iter()
+            .any(|n| n.run_id == notice.run_id && (n.seq == notice.seq || n.key == notice.key))
+        {
             notices.push(notice);
         }
         Ok(())
