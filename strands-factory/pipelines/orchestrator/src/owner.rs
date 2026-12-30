@@ -59,11 +59,14 @@ pub trait PacketStore: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, BoxError>> + Send;
 
     /// Stores the latest `digest` of an epic, which delivery keeps the owner's message in step
-    /// with.
+    /// with. Only the digest changes: the message it was delivered as stays recorded, so every
+    /// version, from any attempt, edits that one message.
     fn put_digest(&self, digest: Digest) -> impl Future<Output = Result<(), BoxError>> + Send;
 
     /// Stores a milestone notice of a run, which delivery hands to the Slack head to wake the agent
-    /// in the run's origin conversation. Storing the same `(run_id, seq)` twice keeps one.
+    /// in the run's origin conversation. Storing the same `(run_id, seq)` twice keeps one, and a
+    /// notice whose `key` the run already stored under another seq (an earlier attempt's, before
+    /// a redrive) isn't stored at all: one notice per key, ever.
     fn put_notice(&self, notice: StoredNotice)
     -> impl Future<Output = Result<(), BoxError>> + Send;
 
@@ -221,6 +224,9 @@ pub struct StoredNotice {
     pub run_id: String,
     /// The run event the notice was recorded as.
     pub seq: u32,
+    /// What the notice is about, which the run tells its origin once whatever its attempts:
+    /// `needs_you/packet-<n>`, `plan_ready` or `finished`.
+    pub key: String,
     /// The milestone.
     pub notice: pipelines_protocol::inputs::Notice,
     /// What the agent tells the owner: counts, titles, headlines. Small by construction.
@@ -236,6 +242,12 @@ pub fn notice_name(notice: pipelines_protocol::inputs::Notice) -> &'static str {
         Notice::NeedsYou => "needs_you",
         Notice::Finished => "finished",
     }
+}
+
+/// The sort key of the claim on a notice's `key`, under its run's partition.
+#[must_use]
+pub fn notice_once_sk(key: &str) -> String {
+    format!("once#notice#{key}")
 }
 
 /// The control-table item of `notice`.
@@ -664,6 +676,30 @@ impl PacketStore for DynamoPacketStore {
     }
 
     async fn put_notice(&self, notice: StoredNotice) -> Result<(), BoxError> {
+        // Claim the key for this seq first: a retry of this write finds its own claim, and any
+        // other attempt's notice of the same key finds the claim taken and stores nothing.
+        let claimed = self
+            .client
+            .put_item()
+            .table_name(&self.table)
+            .item("pk", AttributeValue::S(format!("run#{}", notice.run_id)))
+            .item("sk", AttributeValue::S(notice_once_sk(&notice.key)))
+            .item("seq", AttributeValue::N(notice.seq.to_string()))
+            .condition_expression("attribute_not_exists(pk) OR seq = :seq")
+            .expression_attribute_values(":seq", AttributeValue::N(notice.seq.to_string()))
+            .send()
+            .await;
+        match claimed {
+            Ok(_) => {}
+            Err(error)
+                if error.as_service_error().is_some_and(
+                    aws_sdk_dynamodb::operation::put_item::PutItemError::is_conditional_check_failed_exception,
+                ) =>
+            {
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
+        }
         let mut request = self
             .client
             .put_item()
@@ -705,23 +741,28 @@ impl PacketStore for DynamoPacketStore {
     }
 
     async fn put_digest(&self, digest: Digest) -> Result<(), BoxError> {
+        // An update, never a put: a put would drop the recorded `delivery`, and delivery would
+        // post the epic's digest as a new message on every version.
         self.client
-            .put_item()
+            .update_item()
             .table_name(&self.table)
-            .item("pk", AttributeValue::S(format!("run#{}", digest.run_id)))
-            .item("sk", AttributeValue::S("digest".into()))
-            .item("run_id", AttributeValue::S(digest.run_id.clone()))
-            .item("version", AttributeValue::N(digest.version.to_string()))
-            .item("digest", AttributeValue::S(serde_json::to_string(&digest)?))
+            .key("pk", AttributeValue::S(format!("run#{}", digest.run_id)))
+            .key("sk", AttributeValue::S("digest".into()))
+            .update_expression("SET run_id = :run, version = :version, digest = :digest")
             // An older update arriving late never replaces a newer one.
             .condition_expression("attribute_not_exists(version) OR version < :version")
+            .expression_attribute_values(":run", AttributeValue::S(digest.run_id.clone()))
             .expression_attribute_values(":version", AttributeValue::N(digest.version.to_string()))
+            .expression_attribute_values(
+                ":digest",
+                AttributeValue::S(serde_json::to_string(&digest)?),
+            )
             .send()
             .await
             .map(drop)
             .or_else(|error| {
                 if error.as_service_error().is_some_and(
-                    aws_sdk_dynamodb::operation::put_item::PutItemError::is_conditional_check_failed_exception,
+                    aws_sdk_dynamodb::operation::update_item::UpdateItemError::is_conditional_check_failed_exception,
                 ) {
                     Ok(())
                 } else {

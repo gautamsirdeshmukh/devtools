@@ -243,6 +243,7 @@ fn a_notice_is_a_control_item_delivery_streams() {
     let item: std::collections::HashMap<_, _> = notice_item(&StoredNotice {
         run_id: "r-1".into(),
         seq: 7,
+        key: "needs_you/packet-1".into(),
         notice: pipelines_protocol::inputs::Notice::NeedsYou,
         facts: serde_json::json!({ "headline": "Needs you: a dispute" }),
     })

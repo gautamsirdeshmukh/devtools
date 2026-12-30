@@ -321,9 +321,14 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             json!({ "notice": notice, "facts": facts.clone() }),
         )
         .await?;
+        let key = match notice {
+            Notice::NeedsYou => format!("needs_you/packet-{}", self.packets),
+            other => crate::owner::notice_name(other).to_owned(),
+        };
         let stored = crate::owner::StoredNotice {
             run_id: self.id.clone(),
             seq,
+            key,
             notice,
             facts,
         };
@@ -523,7 +528,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                 .collect();
             self.notify(
                 Notice::NeedsYou,
-                json!({ "headline": packet.headline, "verdict": packet.verdict, "items": items }),
+                json!({ "headline": packet.headline, "verdict": packet.verdict, "items": items, "packet": n }),
             )
             .await?;
         }
@@ -602,7 +607,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                 .collect();
             self.notify(
                 Notice::NeedsYou,
-                json!({ "headline": packet.headline, "verdict": packet.verdict, "items": items }),
+                json!({ "headline": packet.headline, "verdict": packet.verdict, "items": items, "packet": n }),
             )
             .await?;
         }
