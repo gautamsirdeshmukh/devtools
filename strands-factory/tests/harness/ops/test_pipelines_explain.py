@@ -104,6 +104,23 @@ def test_a_failed_run_and_an_offline_worker_are_called_broken() -> None:
     assert "desktop worker is offline (never seen)" in never["summary"]
 
 
+def test_a_stopped_attempt_is_not_blamed_on_an_earlier_attempts_error() -> None:
+    events = [
+        event("failed", 200, error="AccessDeniedException: not authorized to UpdateItem"),
+        event("started", 60),
+        event("dispatched", 30, "plan-7/planner"),
+        event("completed", 2, "plan-7/planner"),
+    ]
+
+    stopped = explained(status="STOPPED", events=events)
+
+    assert stopped["attempt_error"] is None
+    assert "AccessDenied" not in stopped["summary"] and "BROKEN" not in stopped["summary"]
+    assert "This attempt was stopped, not broken" in stopped["summary"]
+    failed = explained(status="FAILED", events=[*events, event("failed", 1, error="lost")])
+    assert "BROKEN: the run ended failed (lost)" in failed["summary"]
+
+
 def test_no_completed_job_and_no_owner_wait_for_two_hours_is_a_stall() -> None:
     events = [event("started", 200), event("dispatched", 150, "plan-6/planner")]
 
