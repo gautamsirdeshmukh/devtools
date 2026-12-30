@@ -145,6 +145,17 @@ def verify_signature(
 # Short-TTL cache so a hot Lambda container doesn't refetch per event, while an edit to the secret
 # (e.g. ``allowed_channels``) still propagates within minutes without a redeploy.
 _SECRET_CACHE: dict[str, Any] = {"value": None, "expires": 0.0}
+_CLIENTS: dict[str, Any] = {}
+
+
+def _client(service: str) -> Any:
+    """One boto3 client per service per container: making one takes a while, and a click has
+    three seconds."""
+    if service not in _CLIENTS:
+        import boto3
+
+        _CLIENTS[service] = boto3.client(service)
+    return _CLIENTS[service]
 _SECRET_CACHE_TTL_SECONDS = 300.0
 
 
@@ -161,10 +172,7 @@ def load_secrets(*, now: float | None = None) -> dict[str, str]:
     data: dict[str, str] = {}
     if arn:
         try:
-            import boto3
-
-            client = boto3.client("secretsmanager")
-            raw = client.get_secret_value(SecretId=arn).get("SecretString") or "{}"
+            raw = _client("secretsmanager").get_secret_value(SecretId=arn).get("SecretString") or "{}"
             parsed = json.loads(raw)
             if isinstance(parsed, dict):
                 data = {str(k): str(v) for k, v in parsed.items()}
@@ -814,16 +822,10 @@ PIPELINES_API_URL_ENV = "PIPELINES_API_URL"
 PIPELINES_OWNER_ENV = "PIPELINES_OWNER_SLACK_USER"
 #: The pipelines control table, where the head keeps each packet's screens (its own keys only).
 PIPELINES_CONTROL_TABLE_ENV = "PIPELINES_CONTROL_TABLE"
-_VIEWS_CLIENT: dict[str, Any] = {}
 
 
 def _views_client() -> Any:
-    """One DynamoDB client per container: a click has three seconds, and a client takes a while."""
-    if "client" not in _VIEWS_CLIENT:
-        import boto3
-
-        _VIEWS_CLIENT["client"] = boto3.client("dynamodb")
-    return _VIEWS_CLIENT["client"]
+    return _client("dynamodb")
 
 
 def pipelines_head(secrets: Mapping[str, str]) -> Any | None:
@@ -925,6 +927,7 @@ def _handle_pipelines_job(event: Mapping[str, Any], job: str, secrets: Mapping[s
 def lambda_handler(event: dict[str, Any], context: Any | None = None) -> dict[str, Any]:
     """AWS Lambda entrypoint — API Gateway (HTTP API, payload v2.0) proxy handler, plus the
     pipelines' direct invocations (packet, digest and notice delivery, queued decisions)."""
+    started = time.monotonic()
     configure_logging()
     secrets = load_secrets()
     job = _pipelines_job(event) if isinstance(event, dict) and "requestContext" not in event else None
@@ -952,7 +955,13 @@ def lambda_handler(event: dict[str, Any], context: Any | None = None) -> dict[st
         head = pipelines_head(secrets)
         if head is None or not is_factory_interaction(interaction):
             return _response(200, {})
+        reached = (time.monotonic() - started) * 1000
         status, answer = head.interact(interaction, lambda: _queue_decision(headers, body_raw))
+        logger.info(
+            "slack ingress: interaction reached the head in %d ms, answered in %d ms",
+            reached,
+            (time.monotonic() - started) * 1000,
+        )
         return _response(status, answer)
 
     try:
@@ -983,3 +992,19 @@ def lambda_handler(event: dict[str, Any], context: Any | None = None) -> dict[st
     # Step 9: 200 regardless of dispatch outcome — dedup rollback (not an HTTP retry) is the
     # fail-closed retry path; a non-2xx would make Slack re-deliver into the same failure.
     return _response(200, {"ok": True, "outcome": outcome})
+
+
+def _warm() -> None:
+    """In Lambda, during init (before any click is waiting on it): import boto3, make the clients
+    and read the secret, so a cold container's first click spends Slack's three seconds on Slack."""
+    if not os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+        return
+    load_secrets()  # fail-soft, and cached
+    if os.environ.get(PIPELINES_CONTROL_TABLE_ENV):
+        try:
+            _views_client()
+        except Exception:  # noqa: BLE001 — made again on first use
+            logger.warning("slack ingress: warming the DynamoDB client failed", exc_info=True)
+
+
+_warm()

@@ -607,3 +607,18 @@ def test_the_lambda_opens_a_kept_step_through_on_a_signed_click(
     assert response["statusCode"] == 200
     ((method, payload),) = ingress["slack"].calls
     assert method == "views.open" and payload["view"]["callback_id"] == slack_head.STEP
+
+
+def test_a_cold_container_reads_its_secret_and_makes_its_clients_during_init(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made: list[str] = []
+    monkeypatch.setattr(handler, "load_secrets", lambda: made.append("secret") or {})
+    monkeypatch.setattr(handler, "_client", lambda service: made.append(service))
+    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+    handler._warm()
+    assert made == []  # not outside Lambda (tests, local runs)
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "fn")
+    monkeypatch.setenv(handler.PIPELINES_CONTROL_TABLE_ENV, "control")
+    handler._warm()
+    assert made == ["secret", "dynamodb"]

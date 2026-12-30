@@ -141,7 +141,9 @@ class SlackStack(Stack):
             # covers one worst-case InvokeAgentRuntime (never auto-retried) + margin — at 30 s the
             # Lambda was killed mid-dispatch on every cold start (no ack, no metrics).
             timeout=Duration.seconds(SINGLE_INVOKE_LAMBDA_TIMEOUT_S),
-            memory_size=256,
+            # A packet button's modal must open within 3 s of the click, cold start included:
+            # more memory is more CPU for the imports and TLS a cold container does first.
+            memory_size=1024,
             environment={**env_vars, "STRANDLY_SLACK_HOME_CHANNEL_ENABLED": "false"},
             log_group=log_group,
         )
