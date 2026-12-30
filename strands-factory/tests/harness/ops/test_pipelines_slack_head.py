@@ -193,11 +193,13 @@ def test_a_click_queues_the_decision_and_answers_at_once() -> None:
     assert (status, body, queued) == (200, {}, [True])
 
 
-def test_details_opens_a_modal_from_the_api_packet() -> None:
+def test_details_opens_at_once_and_fills_in_from_the_api_packet() -> None:
     slack = FakeSlack()
     _head(FakeApi(), slack).interact(_click(DETAILS), lambda: None)
-    method, payload = slack.calls[0]
-    assert method == "views.open" and payload["view"]["callback_id"] == DETAILS
+    (opened, loading), (updated, filled) = slack.calls
+    assert (opened, loading["trigger_id"]) == ("views.open", "trigger-1")
+    assert loading["view"]["title"]["text"] == "Loading"
+    assert updated == "views.update" and filled["view"]["callback_id"] == DETAILS
 
 
 def test_a_queued_decision_is_recorded_and_the_buttons_go() -> None:
