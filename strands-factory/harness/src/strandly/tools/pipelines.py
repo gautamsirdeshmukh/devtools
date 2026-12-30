@@ -93,11 +93,12 @@ def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | Non
         notes: str = "",
         port_target: str = "",
         run_id: str = "",
+        seq: int = 0,
     ) -> dict[str, Any]:
         """Start a factory pipeline run, retry one that ended without a result, or report on runs.
 
         Args:
-            action: "start", "retry", "status" or "explain".
+            action: "start", "retry", "status", "explain" or "packet".
             pipeline: start: implement, port, review-own or review-others.
             repo: start: the repository, owner/name.
             number: start: the issue or pull request number.
@@ -109,6 +110,10 @@ def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | Non
                 owner, dependencies), attempts and reuse, the worker's health, the last errors,
                 and a plain-language summary.
                 retry: the run to try again (failed, expired or discarded).
+                packet: the run whose packet to show: what it asks, each question with its
+                options, the recommendation and why, and which buttons decide it. Show it in at
+                most 5 lines and point the owner to those buttons; you cannot decide it.
+            seq: packet: which packet; 0 is the one waiting on the owner (else the latest).
         """
         if not pipelines_owner(config, ctx):
             return _result("error", "Only the owner can use factory pipelines.")
@@ -121,12 +126,18 @@ def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | Non
                 if not run_id:
                     return _result("error", "explain needs the run_id of the run to explain.")
                 return _result("success", api.explain_run(run_id))
+            if action == "packet":
+                if not run_id:
+                    return _result("error", "packet needs the run_id of the run to show.")
+                return _result("success", _packet(api, run_id, seq))
             if action == "retry":
                 if not run_id:
                     return _result("error", "retry needs the run_id of the run to try again.")
                 return _result("success", api.retry_run(run_id))
             if action != "start":
-                return _result("error", 'action must be "start", "retry", "status" or "explain".')
+                return _result(
+                    "error", 'action must be "start", "retry", "status", "explain" or "packet".'
+                )
             if pipeline not in PIPELINES:
                 return _result("error", f"pipeline must be one of {', '.join(PIPELINES)}.")
             if not repo or repo.count("/") != 1 or number <= 0:
@@ -161,6 +172,20 @@ def make_factory_pipeline(config: Config, ctx: RuntimeContext, client: Any | Non
             return _result("error", f"factory_pipeline failed: {e}")
 
     return factory_pipeline
+
+
+def _packet(api: Any, run_id: str, seq: int) -> dict[str, Any]:
+    """Packet ``seq`` of the run (0: the one waiting on the owner, else the latest), as its face."""
+    from strandly.ops.pipelines.slack_blocks import packet_face
+
+    if seq <= 0:
+        run = api.get_run(run_id)
+        waiting = (run.get("run") or {}).get("awaiting")
+        packets = run.get("packets") or []
+        seq = waiting if isinstance(waiting, int) else (packets[-1]["seq"] if packets else 0)
+        if not seq:
+            return {"run_id": run_id, "packet": None, "note": "This run has no packet yet."}
+    return packet_face(api.get_packet(run_id, seq))
 
 
 def _result(status: str, value: Any) -> dict[str, Any]:

@@ -5,20 +5,28 @@ The Pipelines stack invokes the Slack head with only an address (``__strands_fac
 come from the Pipelines API, which this Lambda reads with its relay role. Every button carries the
 API's signed token, only the configured owner can act, and the API lets the first decision win.
 
-Slack must hear back within three seconds of a click. Opening a modal happens inline; recording a
-decision is queued as an asynchronous re-invocation that carries Slack's original signed request,
-which is verified again before anything is decided.
+Slack must hear back within three seconds of a click, and a ``trigger_id`` opens a modal only
+within those three seconds. A modal opens inline from the screens kept when its packet or digest
+was delivered (:mod:`.slack_views`): one control-table read, no API call. Without kept screens it
+opens a placeholder at once and fills it in from the API. Recording a decision is queued as an
+asynchronous re-invocation that carries Slack's original signed request, which is verified again
+before anything is decided.
+
+Delivery is idempotent: a packet or digest has one message, recorded by the API the first time; a
+delivery that loses a race deletes its own post and uses the recorded one.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from strandly.ops.pipelines.api_client import PipelinesClient, token_route
+from strandly.ops.pipelines.api_client import PipelinesClient, token_claims, token_route
 from strandly.ops.pipelines.slack_blocks import (
     APPROVE,
     BUTTON_VALUE_LIMIT,
@@ -40,15 +48,27 @@ from strandly.ops.pipelines.slack_blocks import (
     approve_summary,
     decided_message,
     details_modal,
+    details_view,
     digest_message,
+    fit,
     loading_modal,
+    md,
+    one_line,
     packet_message,
+    packet_views,
+    parts_doc,
     parts_modal,
+    parts_view,
     sanitize,
     send_back_modal,
     step_meta,
     step_modal,
+    step_start,
+    step_view,
 )
+from strandly.ops.pipelines.slack_views import DIGEST_KEY, ViewStore, packet_key
+
+logger = logging.getLogger(__name__)
 
 PACKET_JOB = "__strands_factory_packet"
 DIGEST_JOB = "__strands_factory_digest"
@@ -393,11 +413,31 @@ def wake_prompt(notice: Mapping[str, Any]) -> str:
         "[Factory pipeline update: from the factory, not a message from the owner]\n"
         f"Run {notice.get('run_id')} ({notice.get('pipeline')} on {item}): {event}.\n"
         f"Facts: {facts}\n"
-        "Tell the owner in this conversation, in your own voice and at most 5 short lines (lead "
-        "with what happened, then what, if anything, they need to do; bullets over paragraphs). "
+        "Tell the owner in this conversation, in your own voice, in ONE short line: what happened "
+        "and what, if anything, they need to do. Never a summary or a list. "
         "Approvals happen on the packet's buttons, not here. "
         "Use factory_pipeline explain for details before claiming anything beyond these facts."
     )
+
+
+#: How long a needs-you notice waits for its packet's message, to link to it.
+PACKET_WAIT_SECONDS = 30.0
+PACKET_POLL_SECONDS = 3.0
+
+
+def _headline_rest(headline: str) -> str:
+    """A packet headline without its verdict lead and subject number."""
+    text = re.sub(r"^[^:]{1,30}:\s*", "", one_line(headline))
+    return re.sub(r"\s*\(#\d+\)$", "", text)
+
+
+def needs_you_line(notice: Mapping[str, Any], link: str | None) -> str:
+    """A needs-you notice: one line and the packet's link, written here, never by an agent."""
+    subject = notice.get("subject") or {}
+    item = f"{str(subject.get('repo') or '').split('/')[-1]}#{subject.get('number')}"
+    what = fit(_headline_rest(str((notice.get("facts") or {}).get("headline") or "")), 80)
+    line = f"*{md(item)}* needs you" + (f": {md(what)}" if what else "")
+    return line + (f" · <{link}|Open the packet ▸>" if link else "")
 
 
 class SlackHead:
@@ -410,12 +450,17 @@ class SlackHead:
         slack: SlackApi,
         api: PipelinesClient,
         wake_agent: Callable[[str, str, dict[str, Any]], Any] | None = None,
+        views: ViewStore | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         if not owner:
             raise ValueError("the Slack head needs the owner's Slack user id")
         self._owner, self._slack, self._api = owner, slack, api
         # Dispatches one agent turn: (session_id, prompt, context keys).
         self._wake_agent = wake_agent
+        # Each packet's and digest's screens, kept at delivery for clicks to open at once.
+        self._views = views
+        self._sleep = sleep
 
     # ---- delivery -------------------------------------------------------------------------------
 
@@ -431,6 +476,11 @@ class SlackHead:
         token = record.get("token")
         if not token:
             raise RuntimeError("The factory returned this packet without a decision token.")
+        # Kept first, and on every delivery of an undecided packet (a re-delivery fills in a
+        # packet delivered before screens were kept).
+        views = packet_views(record)
+        if views is not None:
+            self._keep(run_id, packet_key(seq), views)
         card = packet_message(record, token)
         where = record.get("delivery")
         if where:
@@ -452,11 +502,30 @@ class SlackHead:
             posted = self._slack.call(
                 "chat.postMessage", {"channel": where["channel"], "thread_ts": where["ts"], **card}
             )
-            self._api.record_delivery(run_id, seq, where["channel"], posted["ts"])
-            return "delivered"
-        posted = self._slack.call("chat.postMessage", {"channel": self._owner, **card})
-        self._api.record_delivery(run_id, seq, posted["channel"], posted["ts"])
+            channel = where["channel"]
+        else:
+            posted = self._slack.call("chat.postMessage", {"channel": self._owner, **card})
+            channel = posted["channel"]
+        recorded = self._api.record_delivery(run_id, seq, channel, posted["ts"]) or {}
+        if recorded.get("recorded") is False:
+            # Another delivery posted it first: that message is the packet's.
+            self._delete(channel, posted["ts"])
+            return "already_delivered"
         return "delivered"
+
+    def _keep(self, run_id: str, key: str, doc: dict[str, Any]) -> None:
+        if self._views is None:
+            return
+        try:
+            self._views.put(run_id, key, doc)
+        except Exception:  # noqa: BLE001 — without kept screens a click reads the packet instead
+            logger.warning("pipelines: keeping the screens of %s/%s failed", run_id, key, exc_info=True)
+
+    def _delete(self, channel: str, ts: str) -> None:
+        try:
+            self._slack.call("chat.delete", {"channel": channel, "ts": ts})
+        except Exception:  # noqa: BLE001 — best effort; the recorded message is the one kept
+            logger.warning("pipelines: deleting duplicate message %s/%s failed", channel, ts, exc_info=True)
 
     def deliver_digest(self, job: Mapping[str, Any]) -> str:
         run_id = job.get("run_id")
@@ -467,15 +536,23 @@ class SlackHead:
         if record.get("run_id") != run_id or digest.get("run_id") != run_id:
             raise RuntimeError("The factory returned a different digest.")
         card = digest_message(digest)
+        self._keep(run_id, DIGEST_KEY, {"parts": parts_doc(digest)})
         where = record.get("delivery")
-        if where:
-            self._slack.call(
-                "chat.update", {"channel": where["channel"], "ts": where["ts"], **card}
+        if not where:
+            # The epic's one message, ever: posted once, then only updated, whichever attempt
+            # or redrive writes the digest.
+            posted = self._slack.call("chat.postMessage", {"channel": self._owner, **card})
+            recorded = (
+                self._api.record_digest_delivery(run_id, posted["channel"], posted["ts"]) or {}
             )
-            return "updated"
-        posted = self._slack.call("chat.postMessage", {"channel": self._owner, **card})
-        self._api.record_digest_delivery(run_id, posted["channel"], posted["ts"])
-        return "delivered"
+            if recorded.get("recorded") is not False:
+                return "delivered"
+            self._delete(posted["channel"], posted["ts"])
+            where = recorded.get("delivery")
+            if not where:
+                raise RuntimeError(f"The digest of epic {run_id} has no recorded message.")
+        self._slack.call("chat.update", {"channel": where["channel"], "ts": where["ts"], **card})
+        return "updated"
 
     def deliver_notice(self, job: Mapping[str, Any]) -> str:
         if (
@@ -490,7 +567,11 @@ class SlackHead:
         return "delivered"
 
     def deliver_wake(self, job: Mapping[str, Any]) -> str:
-        """Wake the agent in the run's origin conversation for one milestone, once.
+        """Tell the run's origin conversation about one milestone, once.
+
+        A needs-you notice is one line and the packet's link, posted by the head itself (in the
+        origin's Slack thread, or the owner's DM); the portal, and every other milestone, wakes
+        the agent instead.
 
         The notice, its run's origin and any wake target already recorded come from the Pipelines
         API, never from the invocation. A Slack or portal origin is woken in that exact thread or
@@ -501,13 +582,16 @@ class SlackHead:
         run_id, seq = job.get("run_id"), job.get("seq")
         if set(job) != {"run_id", "seq"} or not isinstance(run_id, str) or not isinstance(seq, int):
             raise ValueError("malformed wake job")
-        if self._wake_agent is None:
-            raise RuntimeError("this Slack head can't wake the agent")
         notice = self._api.get_notice(run_id, seq)
         if notice.get("run_id") != run_id or notice.get("seq") != seq:
             raise RuntimeError("The factory returned a different notice.")
         if notice.get("woken"):
             return "already_woken"
+        origin = (notice.get("origin") or {}).get("kind")
+        if notice.get("notice") == "needs_you" and origin != "portal":
+            return self._needs_you(notice)
+        if self._wake_agent is None:
+            raise RuntimeError("this Slack head can't wake the agent")
         wake = notice.get("wake") or self._claim(notice)
         context: dict[str, Any] = {
             "triggerSource": f"pipeline:{run_id}:{notice.get('notice')}",
@@ -527,7 +611,52 @@ class SlackHead:
         self._api.record_woken(run_id, seq)
         return "woken"
 
-    def _claim(self, notice: Mapping[str, Any]) -> dict[str, Any]:
+    def _needs_you(self, notice: Mapping[str, Any]) -> str:
+        """One line and the packet's link, in the run's origin thread or the owner's DM. No agent
+        turn: the packet itself says the rest."""
+        run_id, seq = notice["run_id"], notice["seq"]
+        text = needs_you_line(notice, self._packet_link(notice))
+        wake = notice.get("wake")
+        if wake is None:
+            wake = self._claim(notice, text)
+            if wake.get("kind") == "slack":
+                self._slack.call(
+                    "chat.postMessage",
+                    {"channel": wake["channel"], "thread_ts": wake["thread_ts"], "text": text},
+                )
+        self._api.record_woken(run_id, seq)
+        return "notified"
+
+    def _packet_link(self, notice: Mapping[str, Any]) -> str | None:
+        """The packet's Slack message, once delivered (waiting a little for it), else the portal."""
+        run_id = notice["run_id"]
+        seq = (notice.get("facts") or {}).get("packet")
+        if not isinstance(seq, int) or isinstance(seq, bool):
+            seq = (self._api.get_run(run_id).get("run") or {}).get("awaiting")
+        if not isinstance(seq, int) or isinstance(seq, bool):
+            return None
+        waited = 0.0
+        while True:
+            record = self._api.get_packet(run_id, seq)
+            where = record.get("delivery")
+            if where:
+                try:
+                    link = self._slack.call(
+                        "chat.getPermalink", {"channel": where["channel"], "message_ts": where["ts"]}
+                    ).get("permalink")
+                except Exception:  # noqa: BLE001 — the portal link instead
+                    link = None
+                if isinstance(link, str) and link.startswith("https://"):
+                    return link
+                break
+            if waited >= PACKET_WAIT_SECONDS:
+                break
+            self._sleep(PACKET_POLL_SECONDS)
+            waited += PACKET_POLL_SECONDS
+        portal = record.get("portal_url")
+        return portal if isinstance(portal, str) and portal.startswith("https://") else None
+
+    def _claim(self, notice: Mapping[str, Any], text: str | None = None) -> dict[str, Any]:
         origin = notice.get("origin") or {}
         if origin.get("kind") == "slack":
             wake = {
@@ -542,7 +671,10 @@ class SlackHead:
             event = NOTICE_HEADLINES.get(str(notice.get("notice")), "update")
             posted = self._slack.call(
                 "chat.postMessage",
-                {"channel": self._owner, "text": f"Pipeline update ({event}): {sanitize(item)}"},
+                {
+                    "channel": self._owner,
+                    "text": text or f"Pipeline update ({event}): {sanitize(item)}",
+                },
             )
             team = self._slack.call("auth.test", {}).get("team_id")
             wake = {
@@ -553,6 +685,9 @@ class SlackHead:
                 "session_id": f"pipeline-{notice['run_id']}",
             }
         claimed = self._api.claim_wake(notice["run_id"], notice["seq"], wake)
+        if wake["kind"] == "dm" and claimed["wake"].get("thread_ts") != wake["thread_ts"]:
+            # Another delivery of this notice posted first: its message is the notice's.
+            self._delete(wake["channel"], wake["thread_ts"])
         return claimed["wake"]
 
     # ---- interactions ---------------------------------------------------------------------------
@@ -572,8 +707,17 @@ class SlackHead:
         if action.kind == "decide":
             queue()
             return 200, ({"response_action": "clear"} if action.modal else {})
+        started = time.monotonic()
         try:
-            if action.kind == "open" and action.view == "send_back":
+            kept = self._kept_view(action) if action.view != "send_back" else None
+            if action.kind == "open" and kept is not None:
+                self._slack.call("views.open", {"trigger_id": action.trigger_id, "view": kept})
+                logger.info(
+                    "pipelines: opened %s from kept screens in %d ms",
+                    action.view,
+                    (time.monotonic() - started) * 1000,
+                )
+            elif action.kind == "open" and action.view == "send_back":
                 view = self._view(action)
                 self._slack.call("views.open", {"trigger_id": action.trigger_id, "view": view})
             elif action.kind == "open":
@@ -585,7 +729,8 @@ class SlackHead:
                 view_id = str((opened.get("view") or {}).get("id") or "")
                 self._slack.call("views.update", {"view_id": view_id, "view": self._view(action)})
             else:
-                update: dict[str, Any] = {"view_id": action.view_id, "view": self._view(action)}
+                view = kept if kept is not None else self._view(action)
+                update: dict[str, Any] = {"view_id": action.view_id, "view": view}
                 if action.hash:
                     update["hash"] = action.hash
                 self._slack.call("views.update", update)
@@ -596,6 +741,44 @@ class SlackHead:
                 )
                 self._reply(action.target, f"Could not open {what}: {str(e)[:500]}. Try again.")
         return 200, {}
+
+    def _kept_view(self, action: Interaction) -> dict[str, Any] | None:
+        """The screen ``action`` asks for, from the screens kept at delivery; ``None`` when none
+        are kept for it, or they are of another version of the packet than the click's token."""
+        if self._views is None:
+            return None
+        if action.view == "parts":
+            kept = self._views.get(str(action.meta["run"]), DIGEST_KEY)
+            parts = (kept or {}).get("parts")
+            return parts_view(parts, int(action.meta["page"])) if parts else None
+        target = action.target
+        if target is None:
+            return None
+        kept = self._views.get(target.run_id, packet_key(target.seq))
+        try:
+            digest = token_claims(target.token).get("digest")
+        except (ValueError, json.JSONDecodeError):
+            return None
+        if kept is None or not digest or kept.get("digest") != digest:
+            return None
+        if action.view == "step":
+            step = kept.get("step")
+            if not step:
+                return None
+            meta = action.meta or step_start(step, target.token, target.channel, target.ts)
+            if len(meta["answers"]) != len(step["items"]):
+                return None
+            return step_view(step, meta)
+        details = kept.get("details")
+        if not details:
+            return None
+        meta = action.meta or {
+            "token": target.token,
+            "channel": target.channel,
+            "ts": target.ts,
+            "page": 0,
+        }
+        return details_view(details, meta)
 
     def _view(self, action: Interaction) -> dict[str, Any]:
         """The modal screen ``action`` asks for, from the packet or digest the API holds now."""

@@ -629,19 +629,52 @@ def send_back_modal(token: str, channel: str, ts: str) -> dict[str, Any]:
     )
 
 
-def step_meta(record: Mapping[str, Any], token: str, channel: str, ts: str) -> dict[str, Any]:
-    """A fresh step-through: at the first screen, nothing answered."""
+def step_doc(record: Mapping[str, Any]) -> dict[str, Any]:
+    """What the step-through shows of a packet, cut to the face limits: every screen renders
+    from this alone, so the Slack head can keep it and open a screen without reading the packet."""
     packet = record["packet"]
-    items = packet.get("needs_you") or []
+    items = []
+    for item in packet.get("needs_you") or []:
+        face = face_of(item)
+        parts = [str(p) for p in item.get("parts") or []]
+        items.append(
+            {
+                "topic": face["topic"],
+                "question": face["question"],
+                "options": face["options"],
+                "why": face["why"],
+                "why_label": face["why_label"],
+                "parts": parts[:3],
+                "more": max(len(parts) - 3, 0),
+            }
+        )
+    return {
+        "accept": packet_kind(packet) == "questions",
+        "portal": record.get("portal_url"),
+        "items": items,
+    }
+
+
+def step_start(doc: Mapping[str, Any], token: str, channel: str, ts: str) -> dict[str, Any]:
+    """A fresh step-through of ``doc``: at the first screen, nothing answered."""
+    items = doc["items"]
+    rec = [
+        next((k for k, o in enumerate(item["options"]) if o["recommended"]), -1) for item in items
+    ]
     return {
         "token": token,
         "channel": channel,
         "ts": ts,
         "at": 0,
         "answers": [None] * len(items),
-        "accept": packet_kind(packet) == "questions",
-        "rec": [recommended_index(item) for item in items],
+        "accept": bool(doc["accept"]),
+        "rec": rec,
     }
+
+
+def step_meta(record: Mapping[str, Any], token: str, channel: str, ts: str) -> dict[str, Any]:
+    """A fresh step-through of the packet: at the first screen, nothing answered."""
+    return step_start(step_doc(record), token, channel, ts)
 
 
 def _answer_counts(meta: Mapping[str, Any]) -> tuple[int, int, int]:
@@ -658,10 +691,14 @@ def _answer_counts(meta: Mapping[str, Any]) -> tuple[int, int, int]:
 
 
 def step_modal(record: Mapping[str, Any], meta: Mapping[str, Any]) -> dict[str, Any]:
-    """Screen ``meta["at"]`` of the step-through: one question, or the closing screen that sends
-    every answer."""
-    packet = record["packet"]
-    items = packet.get("needs_you") or []
+    """Screen ``meta["at"]`` of the packet's step-through."""
+    return step_view(step_doc(record), meta)
+
+
+def step_view(doc: Mapping[str, Any], meta: Mapping[str, Any]) -> dict[str, Any]:
+    """Screen ``meta["at"]`` of the step-through of ``doc``: one question, or the closing screen
+    that sends every answer."""
+    items = doc["items"]
     n, at, answers = len(items), meta["at"], meta["answers"]
     title = "Decisions" if meta.get("accept") else "Needs you"
     if at >= n:
@@ -691,8 +728,7 @@ def step_modal(record: Mapping[str, Any], meta: Mapping[str, Any]) -> dict[str, 
             ],
             submit=plain("Accept all" if accepts_all else "Send answers", TITLE_LIMIT),
         )
-    item = items[at]
-    face = face_of(item)
+    face = items[at]
     options = []
     for k, option in enumerate(face["options"]):
         label = ("★ " if option["recommended"] else "") + option["label"]
@@ -713,11 +749,9 @@ def step_modal(record: Mapping[str, Any], meta: Mapping[str, Any]) -> dict[str, 
             "value": "skip",
         }
     )
-    parts = [str(p) for p in item.get("parts") or []]
-    where = ", ".join(md(p) for p in parts[:3]) + (
-        f" +{len(parts) - 3} more" if len(parts) > 3 else ""
-    )
-    more = _portal_link(record.get("portal_url"), "More details ▸")
+    parts = face["parts"]
+    where = ", ".join(md(p) for p in parts) + (f" +{face['more']} more" if face["more"] else "")
+    more = _portal_link(doc.get("portal"), "More details ▸")
     footer = " · ".join(x for x in (f"Parts: {where}" if parts else "", more) if x)
     return _modal(
         STEP,
@@ -790,11 +824,20 @@ def detail_pages(packet: Mapping[str, Any]) -> list[list[Block | None]]:
     return pages
 
 
+def details_doc(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The packet's detail pages, rendered, and its portal link: what a details screen shows."""
+    pages = [[b for b in page if b is not None] for page in detail_pages(record["packet"])]
+    return {"pages": pages, "portal": record.get("portal_url")}
+
+
 def details_modal(record: Mapping[str, Any], meta: Mapping[str, Any]) -> dict[str, Any]:
-    packet = record["packet"]
-    pages = detail_pages(packet)
+    return details_view(details_doc(record), meta)
+
+
+def details_view(doc: Mapping[str, Any], meta: Mapping[str, Any]) -> dict[str, Any]:
+    pages = doc["pages"]
     page = max(0, min(int(meta.get("page", 0)), len(pages) - 1))
-    portal = _portal_link(record.get("portal_url"), "Full diff and evidence in the portal ▸")
+    portal = _portal_link(doc.get("portal"), "Full diff and evidence in the portal ▸")
     return _modal(
         DETAILS,
         "Details",
@@ -835,16 +878,94 @@ def parts_pages(digest: Mapping[str, Any]) -> list[list[Block | None]]:
     return pages or [[section("No parts yet.")]]
 
 
+def parts_doc(digest: Mapping[str, Any]) -> dict[str, Any]:
+    """The epic's parts pages, rendered: what a parts screen shows."""
+    return {
+        "run": digest["run_id"],
+        "number": digest["subject"]["number"],
+        "pages": [[b for b in page if b is not None] for page in parts_pages(digest)],
+    }
+
+
 def parts_modal(digest: Mapping[str, Any], page: int) -> dict[str, Any]:
-    pages = parts_pages(digest)
+    return parts_view(parts_doc(digest), page)
+
+
+def parts_view(doc: Mapping[str, Any], page: int) -> dict[str, Any]:
+    pages = doc["pages"]
     page = max(0, min(page, len(pages) - 1))
     return _modal(
         PARTS,
-        f"#{digest['subject']['number']} parts",
-        {"run": digest["run_id"], "page": page},
+        f"#{doc['number']} parts",
+        {"run": doc["run"], "page": page},
         [
             context(f"{page + 1} of {len(pages)}"),
             *pages[page],
             _nav(page, len(pages) - 1, PAGE_BACK, PAGE_NEXT),
         ],
     )
+
+
+#: The most a packet's or digest's kept screens may take: well inside a control-table item.
+VIEWS_LIMIT = 200_000
+
+
+def packet_views(record: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Everything a packet's modals show, rendered when the packet is delivered so a click opens
+    its modal from this alone, inside Slack's three seconds. ``None`` when it is too big to keep
+    (the modal then reads the packet)."""
+    doc: dict[str, Any] = {
+        "digest": record.get("digest"),
+        "revision": int(record.get("revision") or 0),
+        "step": step_doc(record) if record["packet"].get("needs_you") else None,
+        "details": details_doc(record),
+    }
+    if len(json.dumps(doc, separators=(",", ":"))) > VIEWS_LIMIT:
+        doc["details"] = None
+        if len(json.dumps(doc, separators=(",", ":"))) > VIEWS_LIMIT:
+            return None
+    return doc
+
+
+#: What each kind of packet's buttons are, for an agent to point the owner to.
+BUTTONS = {
+    "questions": "✅ Accept all recommendations, Review one by one, or Send back",
+    "needs_you": "Approve, Review one by one, Send back or Discard",
+    "stuck": "Send back, Details or Discard",
+}
+
+
+def packet_face(record: Mapping[str, Any]) -> dict[str, Any]:
+    """A packet as an agent shows it: its face fields only, within the face limits (what it is,
+    each question with its options and recommendation, why), and where the owner decides."""
+    packet = record["packet"]
+    lead, rest = face_line(packet)
+    kind = packet_kind(packet)
+    questions = []
+    for n, item in enumerate(packet.get("needs_you") or [], start=1):
+        face = face_of(item)
+        recommended = [o["label"] for o in face["options"] if o["recommended"]]
+        questions.append(
+            {
+                "n": n,
+                "topic": face["topic"],
+                "question": face["question"],
+                "options": [o["label"] for o in face["options"]],
+                "recommendation": recommended[0] if recommended else None,
+                "why": face["why"] or None,
+            }
+        )
+    return {
+        "run_id": record.get("run_id"),
+        "seq": record.get("seq"),
+        "state": record.get("state"),
+        "what": f"{lead} · {rest}" if rest else lead,
+        "approve": approve_summary(packet),
+        "questions": questions,
+        "decide": (
+            f"On the packet's Slack message: {BUTTONS.get(kind, 'Approve, Details, Send back or Discard')}."
+            if record.get("state") == "awaiting"
+            else "Already decided."
+        ),
+        "portal_url": record.get("portal_url"),
+    }

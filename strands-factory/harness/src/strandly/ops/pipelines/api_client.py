@@ -32,13 +32,21 @@ class PipelinesApiError(RuntimeError):
         self.status = status
 
 
-def token_route(token: str) -> tuple[str, int]:
-    """The run and packet a decision token names. Only the API verifies the token itself."""
+def token_claims(token: str) -> dict[str, Any]:
+    """A decision token's claims, unverified: only the API verifies the token itself."""
     parts = token.split(".")
     if len(parts) != 3 or parts[0] != "v1" or not parts[1] or not parts[2]:
         raise ValueError("invalid factory decision token")
     padded = parts[1] + "=" * (-len(parts[1]) % 4)
     claims = json.loads(base64.urlsafe_b64decode(padded))
+    if not isinstance(claims, dict):
+        raise ValueError("invalid factory decision token")
+    return claims
+
+
+def token_route(token: str) -> tuple[str, int]:
+    """The run and packet a decision token names. Only the API verifies the token itself."""
+    claims = token_claims(token)
     run_id, seq = claims.get("run_id"), claims.get("seq")
     if not isinstance(run_id, str) or not RUN_ID_RE.match(run_id):
         raise ValueError("invalid factory decision token")
@@ -135,18 +143,20 @@ class PipelinesClient:
             "decision": result.get("decision"),
         }
 
-    def record_delivery(self, run_id: str, seq: int, channel: str, ts: str) -> None:
-        self._request(
+    def record_delivery(self, run_id: str, seq: int, channel: str, ts: str) -> dict[str, Any]:
+        """``{"recorded": True}``, or ``{"recorded": False, "delivery": the one recorded first}``."""
+        return self._request(
             "PUT", f"{self._packet_path(run_id, seq)}/delivery", body={"channel": channel, "ts": ts}
-        )
+        )[1]
 
     def get_digest(self, run_id: str) -> dict[str, Any]:
         return self._request("GET", f"/runs/{_run(run_id)}/digest")[1]
 
-    def record_digest_delivery(self, run_id: str, channel: str, ts: str) -> None:
-        self._request(
+    def record_digest_delivery(self, run_id: str, channel: str, ts: str) -> dict[str, Any]:
+        """``{"recorded": True}``, or ``{"recorded": False, "delivery": the one recorded first}``."""
+        return self._request(
             "PUT", f"/runs/{_run(run_id)}/digest/delivery", body={"channel": channel, "ts": ts}
-        )
+        )[1]
 
     # ---- transport ------------------------------------------------------------------------------
 

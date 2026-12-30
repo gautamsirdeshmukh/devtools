@@ -197,6 +197,21 @@ class SlackStack(Stack):
                 conditions={"StringEquals": {"lambda:FunctionUrlAuthType": "AWS_IAM"}},
             )
         )
+        # Each packet's and digest's screens, kept at delivery so a click opens its modal within
+        # Slack's three seconds: only the head's own partition keys in the control table, which
+        # lives with the API (its account and region).
+        account = pipelines.api_function_arn.split(":")[4]
+        region = pipelines.api_url.split(".lambda-url.")[1].split(".")[0]
+        control = f"{naming.hyphen}-pipelines-control"
+        fn.add_environment("PIPELINES_CONTROL_TABLE", control)
+        fn.add_to_role_policy(
+            iam.PolicyStatement(
+                sid="PipelinesKeptScreens",
+                actions=["dynamodb:GetItem", "dynamodb:PutItem"],
+                resources=[dynamodb_table_arn(control, region=region, account=account)],
+                conditions={"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["slack-view#*"]}},
+            )
+        )
         # A decision is recorded by an asynchronous re-invocation that re-verifies Slack's signature.
         own_arn = self.format_arn(service="lambda", resource="function", resource_name=naming.slack_function, arn_format=ArnFormat.COLON_RESOURCE_NAME)
         fn.add_to_role_policy(

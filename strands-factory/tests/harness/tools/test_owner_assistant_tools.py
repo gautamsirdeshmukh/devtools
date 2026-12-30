@@ -118,6 +118,71 @@ def test_status_reports_from_the_api() -> None:
     assert _text(tool(action="status")) == {"runs": [{"run_id": "r-1"}]}
 
 
+class PacketApi(FakeApi):
+    """A run waiting on packet 1: fifteen design questions, with full text far past the faces."""
+
+    def get_run(self, run_id: str) -> dict[str, Any]:
+        return {"run": {"run_id": run_id, "awaiting": 1}, "packets": [{"seq": 1}]}
+
+    def get_packet(self, run_id: str, seq: int) -> dict[str, Any]:
+        assert seq == 1
+        item = {
+            "kind": "open_question",
+            "summary": "Which loader API should carry the callbacks? " + "Long detail. " * 200,
+            "detail": "x" * 5000,
+            "choices": ["two keywords", "one defaults mapping"],
+            "face": {
+                "topic": "Loader API",
+                "question": "Which loader API should carry the callbacks?",
+                "options": [
+                    {"label": "two keywords", "recommended": True},
+                    {"label": "one defaults mapping", "recommended": False},
+                ],
+                "why": "Keeps every call site short.",
+            },
+            "parts": ["a"],
+        }
+        return {
+            "run_id": run_id,
+            "seq": 1,
+            "state": "awaiting",
+            "packet": {
+                "subject": {"repo": "o/r", "number": 6224, "title": "Epic"},
+                "verdict": "needs_decision",
+                "headline": "Needs your call: 15 design questions on 18 parts (#6224)",
+                "needs_you": [{**item, "id": f"question-{k}"} for k in range(15)],
+                "details": {},
+                "on_approve": [],
+            },
+            "portal_url": "https://portal.example/#/pipelines/r?packet=1",
+        }
+
+
+def test_packet_shows_the_waiting_packets_face_and_its_buttons_through_the_api() -> None:
+    result = make_factory_pipeline(_config(), _dm(), client=PacketApi())(
+        action="packet", run_id="r-" + "a" * 32
+    )
+    face = _text(result)
+    assert result["status"] == "success" and face["seq"] == 1
+    assert face["what"] == "#6224 needs 15 decisions · 1 part waiting"
+    assert face["questions"][0] == {
+        "n": 1,
+        "topic": "Loader API",
+        "question": "Which loader API should carry the callbacks?",
+        "options": ["two keywords", "one defaults mapping"],
+        "recommendation": "two keywords",
+        "why": "Keeps every call site short.",
+    }
+    assert "Review one by one" in face["decide"]
+    # Compact: faces only, never the questions' full text or details.
+    assert "Long detail" not in result["content"][0]["text"] and len(result["content"][0]["text"]) < 6000
+
+
+def test_packet_needs_a_run() -> None:
+    result = make_factory_pipeline(_config(), _dm(), client=PacketApi())(action="packet")
+    assert result["status"] == "error"
+
+
 def test_someone_else_cannot_use_the_tool_even_if_it_was_built() -> None:
     result = make_factory_pipeline(_config(), _dm("U0SOMEONE"), client=FakeApi())(action="status")
     assert result["status"] == "error"

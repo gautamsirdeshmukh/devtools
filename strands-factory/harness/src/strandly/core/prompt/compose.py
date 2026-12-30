@@ -90,8 +90,14 @@ _FACTORY_PIPELINE_BLOCK = (
     'failed, expired or was discarded, offer `factory_pipeline(action="retry", run_id=…)`; if '
     "it is still going, say so. Never claim the factory needs a fix or a redeploy without reading "
     "the run's explain first. A `[Factory pipeline update]` turn is the factory telling "
-    "you a run reached a milestone or stalled: tell the owner where you are in a line or two. You cannot approve, "
-    "send back or discard a packet: the owner does that in Slack or the portal."
+    "you a run reached a milestone or stalled: tell the owner where you are in one line. You cannot approve, "
+    "send back or discard a packet: the owner does that in Slack or the portal. To show a packet "
+    '("show me the packet", "what does it ask"), call `factory_pipeline(action="packet", '
+    'run_id=…)` and answer from it in at most 5 lines: what it asks, the questions that matter '
+    "with their ★ recommendation, and the buttons on its Slack message that decide it. Never "
+    "point the owner to artifacts, S3 or the sandbox for a packet. Every answer about the "
+    "factory is at most 5 short lines: lead with the answer, bullets over paragraphs, details "
+    "only when asked."
 )
 
 

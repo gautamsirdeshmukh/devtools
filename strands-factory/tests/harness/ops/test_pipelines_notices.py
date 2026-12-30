@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from fake_pipelines import FakeKms, FakeLambda, MemoryStore
-from strandly.ops.pipelines import delivery, model
+from strandly.ops.pipelines import delivery, model, slack_head
 from strandly.ops.pipelines.api import Api, Caller, Settings
 from strandly.ops.pipelines.decisions import Decisions
 from strandly.ops.pipelines.runs import Runs
@@ -415,3 +415,85 @@ def test_the_tool_retries_a_run_for_the_owner() -> None:
     assert result["status"] == "success" and client.retried == ["r-1"]
     assert tool(action="retry")["status"] == "error"
     assert model.NOTICES == ("plan_ready", "needs_you", "finished")
+
+
+# ---- a needs-you notice: one line and the packet's link, once ----------------------------------
+
+
+class PacketApi(FakeApi):
+    def __init__(self, notice: dict[str, Any], deliveries: list[dict[str, str] | None]) -> None:
+        super().__init__(notice)
+        self.deliveries = deliveries
+
+    def get_packet(self, run_id: str, seq: int) -> dict[str, Any]:
+        assert (run_id, seq) == ("r-1", 1)
+        delivery = self.deliveries.pop(0) if len(self.deliveries) > 1 else self.deliveries[0]
+        return {"delivery": delivery, "portal_url": "https://portal.example/#/pipelines/r-1?packet=1"}
+
+
+class LinkSlack(FakeSlack):
+    def __call__(self, method: str, payload: dict[str, Any], token: str) -> dict[str, Any]:
+        if method == "chat.getPermalink":
+            self.calls.append((method, payload))
+            return {"ok": True, "permalink": "https://acme.slack.com/archives/D0OWNERDM1/p1"}
+        return super().__call__(method, payload, token)
+
+
+NEEDS_YOU_FACTS = {
+    "headline": "Needs your call: 15 design questions on 18 parts (#7)",
+    "items": ["a long question " * 10] * 5,
+    "packet": 1,
+}
+
+
+def _needs_you(origin: dict[str, Any] | None) -> dict[str, Any]:
+    return _notice(origin, notice="needs_you", facts=NEEDS_YOU_FACTS)
+
+
+def test_a_needs_you_notice_is_one_line_with_the_packets_link_and_no_agent_turn() -> None:
+    sleeps: list[float] = []
+    api = PacketApi(_needs_you(None), [None, {"channel": "D0OWNERDM1", "ts": "1.5"}])
+    slack, wakes = LinkSlack(), []
+    head = SlackHead(
+        owner=OWNER_SLACK, slack=SlackApi("xoxb", slack), api=api,  # type: ignore[arg-type]
+        wake_agent=lambda *a: wakes.append(a), sleep=sleeps.append,
+    )
+    assert head.deliver_wake({"run_id": "r-1", "seq": 4}) == "notified"
+    (post,) = [p for m, p in slack.calls if m == "chat.postMessage"]
+    assert post["channel"] == OWNER_SLACK
+    assert post["text"] == (
+        "*widgets#7* needs you: 15 design questions on 18 parts"
+        " · <https://acme.slack.com/archives/D0OWNERDM1/p1|Open the packet ▸>"
+    )
+    assert "\n" not in post["text"] and wakes == [] and api.woken == [("r-1", 4)]
+    assert sleeps == [slack_head.PACKET_POLL_SECONDS]  # it waited once for the packet's message
+    # A retried delivery (the woken mark was lost) posts nothing new.
+    api.notice["woken"] = None
+    head.deliver_wake({"run_id": "r-1", "seq": 4})
+    assert len([m for m, _ in slack.calls if m == "chat.postMessage"]) == 1
+
+
+def test_a_needs_you_notice_links_the_portal_when_the_packet_is_not_posted_in_time() -> None:
+    api = PacketApi(_needs_you(SLACK_ORIGIN), [None])
+    slack = LinkSlack()
+    head = SlackHead(
+        owner=OWNER_SLACK, slack=SlackApi("xoxb", slack), api=api,  # type: ignore[arg-type]
+        wake_agent=lambda *a: None, sleep=lambda s: None,
+    )
+    head.deliver_wake({"run_id": "r-1", "seq": 4})
+    (post,) = [p for m, p in slack.calls if m == "chat.postMessage"]
+    # In the run's origin thread, not the DM root.
+    assert (post["channel"], post["thread_ts"]) == (SLACK_ORIGIN["channel"], SLACK_ORIGIN["thread_ts"])
+    assert post["text"].endswith("<https://portal.example/#/pipelines/r-1?packet=1|Open the packet ▸>")
+
+
+def test_a_second_delivery_of_the_same_notice_deletes_its_own_dm_post() -> None:
+    api = PacketApi(_needs_you(None), [{"channel": "D0OWNERDM1", "ts": "1.5"}])
+    api.claim_wake = lambda run_id, seq, wake: {  # type: ignore[method-assign]
+        "claimed": False,
+        "wake": {**wake, "thread_ts": "1798400000.000001"},
+    }
+    slack = LinkSlack()
+    head = SlackHead(owner=OWNER_SLACK, slack=SlackApi("xoxb", slack), api=api, sleep=lambda s: None)  # type: ignore[arg-type]
+    head.deliver_wake({"run_id": "r-1", "seq": 4})
+    assert ("chat.delete", {"channel": "D0OWNERDM1", "ts": "1798500000.000100"}) in slack.calls
