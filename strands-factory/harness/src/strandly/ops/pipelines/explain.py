@@ -180,6 +180,10 @@ def explain(
         for e in events
         if e.get("kind") == "failed"
     ][-LAST_ERRORS:]
+    # How this attempt ended is its own error, never an earlier attempt's.
+    ended_with = [
+        (e.get("detail") or {}).get("error") for e in attempt_events if e.get("kind") == "failed"
+    ]
     progress = [_parse(e.get("at")) for e in attempt_events if e.get("kind") in PROGRESS]
     last_progress = max((p for p in progress if p), default=None)
     live = worker_state(worker, now)
@@ -219,6 +223,7 @@ def explain(
         "reuse": {"reused_this_attempt": reused, "earlier_attempts": attempts},
         "worker": live,
         "last_errors": errors,
+        "attempt_error": ended_with[-1] if ended_with else None,
         "last_progress": _iso(last_progress),
         "stalled": stalled,
     }
@@ -236,10 +241,16 @@ def summarize(facts: dict[str, Any], now: datetime, last_progress: datetime | No
         f"Run {facts['run_id']} ({facts.get('pipeline')} on {item}), attempt {facts['attempt']}: "
         f"{status.lower()}, {facts['phase']}."
     ]
-    if status in ("FAILED", "TIMED_OUT", "STOPPED"):
-        error = facts["last_errors"][-1]["error"] if facts["last_errors"] else "no error recorded"
+    error = facts.get("attempt_error")
+    if status == "STOPPED" and not error:
         lines.append(
-            f"BROKEN: the run ended {status.lower()} ({error}). It needs a fix and a retry."
+            "This attempt was stopped, not broken: it recorded no error (an operator stop, "
+            "usually right before a redrive). Redrive it to resume."
+        )
+    elif status in ("FAILED", "TIMED_OUT", "STOPPED"):
+        lines.append(
+            f"BROKEN: the run ended {status.lower()} ({error or 'no error recorded'}). It needs a "
+            "fix and a retry."
         )
     if not worker.get("online") and jobs["in_flight"]:
         seen = (
