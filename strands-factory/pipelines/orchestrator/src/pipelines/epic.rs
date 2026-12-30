@@ -242,7 +242,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
                 &units,
                 &state.status,
                 &state.runs,
-                state.version,
+                digest_version(self.attempt, state.version),
             );
             let packets = self.services.packets.clone();
             self.ctx
@@ -325,7 +325,7 @@ impl<T: Transport, L: RunLog, A: ArtifactStore, P: PacketStore> Run<T, L, A, P> 
             units,
             &state.status,
             &state.runs,
-            state.version,
+            digest_version(self.attempt, state.version),
         );
         let packets = self.services.packets.clone();
         self.ctx
@@ -608,6 +608,15 @@ fn block_unreachable(units: &[UnitRef], status: &mut BTreeMap<String, UnitStatus
             break;
         }
     }
+}
+
+/// How many digest versions an attempt may write before the next attempt's start above them.
+const VERSIONS_PER_ATTEMPT: u32 = 1_000_000;
+
+/// The digest version `k` of attempt `attempt`: above every version an earlier attempt wrote,
+/// so a redrive's digests update the epic's one message rather than being dropped as older.
+pub(crate) fn digest_version(attempt: u32, k: u32) -> u32 {
+    attempt.saturating_mul(VERSIONS_PER_ATTEMPT).saturating_add(k)
 }
 
 fn digest(

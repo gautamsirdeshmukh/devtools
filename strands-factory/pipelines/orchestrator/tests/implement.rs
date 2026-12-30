@@ -287,6 +287,40 @@ async fn an_unresolved_dispute_needs_the_owner_who_can_send_it_back_to_be_fixed(
 }
 
 #[tokio::test]
+async fn a_redriven_run_tells_its_origin_about_a_packet_once() {
+    use pipelines_protocol::roles::RulingOutcome;
+    let mut h = Harness::default();
+    disputed_finding(&mut h, RulingOutcome::Unresolved);
+    // The first attempt reaches the owner and stops there, as a redrive's earlier attempt does.
+    let first = h.run(implement()).await;
+    assert_eq!(first.notices(), ["plan_ready", "needs_you"]);
+    assert_eq!(first.notice_facts(1)["packet"], 1);
+
+    // Two redrives replay to the same packet: each records its notify event, none stores one.
+    for _ in 0..2 {
+        h.redrive();
+        disputed_finding(&mut h, RulingOutcome::Unresolved);
+        h.run(implement()).await;
+    }
+    let notices: Vec<_> = h
+        .fake()
+        .notices
+        .lock()
+        .expect("lock")
+        .iter()
+        .map(|n| (n.seq, n.key.clone()))
+        .collect();
+    let first_seqs: Vec<u32> = first.notify_events().iter().map(|(seq, _)| *seq).collect();
+    assert_eq!(
+        notices,
+        [
+            (first_seqs[0], "plan_ready".to_owned()),
+            (first_seqs[1], "needs_you/packet-1".to_owned())
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_surviving_mutant_argued_equivalent_goes_to_the_adversarial_tester() {
     use pipelines_protocol::roles::RulingOutcome;
     let mut h = Harness::default();
