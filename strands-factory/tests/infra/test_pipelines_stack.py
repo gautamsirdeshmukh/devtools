@@ -350,6 +350,7 @@ def test_worker_policy_grants_exactly_what_the_worker_uses(template: Template) -
         "Callbacks",
         "DesktopJobs",
         "Artifacts",
+        "GateReports",
         "Heartbeat",
         "RunRecord",
         "AgentToken",
@@ -385,6 +386,24 @@ def test_worker_policy_grants_exactly_what_the_worker_uses(template: Template) -
     )
     assert statements["AgentToken"]["Action"] == "secretsmanager:GetSecretValue"
     assert statements["AgentToken"]["Resource"] == {"Ref": secret}
+
+
+def test_worker_reads_runs_and_gates_and_writes_only_runs_and_its_heartbeat(
+    template: Template,
+) -> None:
+    by_action: dict[str, set[str]] = {}
+    for st in _worker_statements(template).values():
+        actions = st["Action"] if isinstance(st["Action"], list) else [st["Action"]]
+        resources = st["Resource"] if isinstance(st["Resource"], list) else [st["Resource"]]
+        for action in actions:
+            if action.startswith("s3:"):
+                by_action.setdefault(action, set()).update(
+                    r["Fn::Join"][1][-1] for r in resources
+                )
+    assert by_action == {
+        "s3:GetObject": {"/runs/*", "/gates/*"},
+        "s3:PutObject": {"/runs/*", "/workers/*"},
+    }
 
 
 def test_worker_policy_and_its_resources_are_outputs(template: Template) -> None:

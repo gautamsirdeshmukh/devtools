@@ -18,7 +18,8 @@ the executor completes the callback.
   waits on), watched pull requests and the trigger poller's state (``strandly.ops.pipelines.store``).
   Its stream feeds delivery.
 - The artifacts bucket holds every job's outputs: the desktop worker's under ``runs/<run_id>/``,
-  the checks runtime's under ``gates/<run_id>/``. The orchestrator reads both to branch on results.
+  the checks runtime's under ``gates/<run_id>/``. The orchestrator reads both to branch on results;
+  the worker reads both to hand them to agents (a gate failure to the fixer).
 - The edges: the Pipelines API, delivery, the publish executor and the GitHub triggers
   (``pipelines_edges.py``).
 
@@ -411,6 +412,13 @@ class PipelinesStack(Stack):
                     sid="Artifacts",
                     actions=["s3:GetObject", "s3:PutObject"],
                     resources=[self.artifacts.arn_for_objects("runs/*")],
+                ),
+                # The checks relay stores gate reports and logs under the gates prefix; the
+                # fixer reads them to fix what failed. Read only: the worker never writes there.
+                iam.PolicyStatement(
+                    sid="GateReports",
+                    actions=["s3:GetObject"],
+                    resources=[self.artifacts.arn_for_objects(f"{REPORT_PREFIX}*")],
                 ),
                 iam.PolicyStatement(
                     sid="Heartbeat",
