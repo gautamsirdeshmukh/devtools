@@ -687,7 +687,7 @@ class SlackHead:
         claimed = self._api.claim_wake(notice["run_id"], notice["seq"], wake)
         if wake["kind"] == "dm" and claimed["wake"].get("thread_ts") != wake["thread_ts"]:
             # Another delivery of this notice posted first: its message is the notice's.
-            self._delete(wake["channel"], wake["thread_ts"])
+            self._delete(str(wake["channel"]), str(wake["thread_ts"]))
         return claimed["wake"]
 
     # ---- interactions ---------------------------------------------------------------------------
