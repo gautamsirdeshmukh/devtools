@@ -536,8 +536,14 @@ class SlackHead:
         if record.get("run_id") != run_id or digest.get("run_id") != run_id:
             raise RuntimeError("The factory returned a different digest.")
         card = digest_message(digest)
-        self._keep(run_id, DIGEST_KEY, {"parts": parts_doc(digest)})
         where = record.get("delivery")
+        kept = (self._views.get(run_id, DIGEST_KEY) if self._views is not None else None) or {}
+        if not where and kept.get("delivery"):
+            # An orchestrator that replaced the digest item dropped its recorded message: the
+            # head kept it too, and records it again.
+            where = kept["delivery"]
+            self._api.record_digest_delivery(run_id, where["channel"], where["ts"])
+        outcome = "updated"
         if not where:
             # The epic's one message, ever: posted once, then only updated, whichever attempt
             # or redrive writes the digest.
@@ -546,13 +552,17 @@ class SlackHead:
                 self._api.record_digest_delivery(run_id, posted["channel"], posted["ts"]) or {}
             )
             if recorded.get("recorded") is not False:
-                return "delivered"
-            self._delete(posted["channel"], posted["ts"])
-            where = recorded.get("delivery")
-            if not where:
-                raise RuntimeError(f"The digest of epic {run_id} has no recorded message.")
-        self._slack.call("chat.update", {"channel": where["channel"], "ts": where["ts"], **card})
-        return "updated"
+                where, outcome = {"channel": posted["channel"], "ts": posted["ts"]}, "delivered"
+            else:
+                self._delete(posted["channel"], posted["ts"])
+                where = recorded.get("delivery")
+                if not where:
+                    raise RuntimeError(f"The digest of epic {run_id} has no recorded message.")
+        where = {"channel": where["channel"], "ts": where["ts"]}
+        self._keep(run_id, DIGEST_KEY, {"parts": parts_doc(digest), "delivery": where})
+        if outcome == "updated":
+            self._slack.call("chat.update", {**where, **card})
+        return outcome
 
     def deliver_notice(self, job: Mapping[str, Any]) -> str:
         if (
