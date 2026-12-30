@@ -147,9 +147,9 @@ class PacketApi(FakeApi):
             "seq": 1,
             "state": "awaiting",
             "packet": {
-                "subject": {"repo": "o/r", "number": 6224, "title": "Epic"},
+                "subject": {"repo": "o/r", "number": 6037, "title": "Epic"},
                 "verdict": "needs_decision",
-                "headline": "Needs your call: 15 design questions on 18 parts (#6224)",
+                "headline": "Needs your call: 15 design questions on 18 parts (#6037)",
                 "needs_you": [{**item, "id": f"question-{k}"} for k in range(15)],
                 "details": {},
                 "on_approve": [],
@@ -164,7 +164,7 @@ def test_packet_shows_the_waiting_packets_face_and_its_buttons_through_the_api()
     )
     face = _text(result)
     assert result["status"] == "success" and face["seq"] == 1
-    assert face["what"] == "#6224 needs 15 decisions · 1 part waiting"
+    assert face["what"] == "#6037 needs 15 decisions · 1 part waiting"
     assert face["questions"][0] == {
         "n": 1,
         "topic": "Loader API",
