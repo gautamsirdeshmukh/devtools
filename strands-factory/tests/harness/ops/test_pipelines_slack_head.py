@@ -570,6 +570,20 @@ def test_an_epic_has_one_digest_message_that_every_update_edits() -> None:
     assert {p["ts"] for m, p in slack.calls if m == "chat.update"} == {"1700000000.000100"}
 
 
+def test_a_digest_whose_recorded_message_an_older_orchestrator_dropped_keeps_its_message() -> None:
+    api, slack, views = FakeApi(digest=_digest_record(None)), FakeSlack(), FakeViews()
+    head = _kept_head(api, slack, views)
+    assert head.deliver_digest({"run_id": EPIC, "version": 1}) == "delivered"
+    # The digest item is replaced without its delivery (a put), as before the update fix.
+    for version in (2, 3):
+        api.digest = _digest_record(None)
+        assert head.deliver_digest({"run_id": EPIC, "version": version}) == "updated"
+    assert [m for m, _ in slack.calls] == ["chat.postMessage", "chat.update", "chat.update"]
+    assert {p["ts"] for m, p in slack.calls if m == "chat.update"} == {"1700000000.000100"}
+    # ...and the message is recorded with the API again.
+    assert api.deliveries[-1] == ("digest", EPIC, OWNER, "1700000000.000100")
+
+
 def test_a_digest_delivery_that_loses_the_race_edits_the_recorded_message() -> None:
     slack = FakeSlack()
     api = RacingApi(digest=_digest_record(None))
